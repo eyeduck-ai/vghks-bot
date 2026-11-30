@@ -437,8 +437,10 @@ class Analysis:
             else:
                 indexed = all(self.store.step(mrn, "orders-history:" + category) is not None for category in ("*", "OR"))
             numeric = self.store.step(mrn, "numeric-history")
+            coverage = self.store.step(mrn, "coverage")
             ready = (visits is not None and numeric is not None and indexed
                      and numeric.get("assessment", {}).get("complete") is not False)
+            ready = ready and (not coverage or coverage["payload"].get("numeric_cases_complete") is not False)
             ready = ready and soap_status in {"ready", "missing", "no_visit"}
             ready = ready and (soap_status != "ready" or soap_record is not None)
             orders = self.cataract_orders(mrn) if ready else []
@@ -574,14 +576,22 @@ class Analysis:
         self.options({"modules": [module], "start": start, "end": end})
         steps = self.store.steps(member["mrn"])
         numeric_rows = []
+        numeric_steps = {step["key"]: step for step in steps if step["kind"] == "numeric"}
+        history = getattr(getattr(self.app, "review", None), "history", None)
+        if module == "cataract" and history:
+            for source, _, _, acquired in history.saved_eye_numeric_cases(member["mrn"], numeric_steps):
+                # Older review versions persisted a single-visit document only.
+                if source not in numeric_steps:
+                    numeric_steps[source] = {"key": source, "mrn": member["mrn"], "payload": acquired.value,
+                                             "saved_at": acquired.saved_at}
         # A table row repeated in a history and a case view is the same source
         # observation; preserve the greatest multiplicity within any one source.
         seen_counts = Counter()
-        for step in sorted((s for s in steps if s["kind"] == "numeric"),
+        for step in sorted(numeric_steps.values(),
                            key=lambda s: (s["key"] != "numeric-history", s["key"])):
             local_counts = Counter()
             writable = not getattr(getattr(self.app, "root", None), "read_only", False)
-            for row in self.store.numeric_rows(step, persist=writable):
+            for row in self.store.numeric_rows(step, persist=writable and "account" in step):
                 key = digest([row["title"], row["headers"], row["values"], row["date"]])
                 local_counts[key] += 1
                 if local_counts[key] <= seen_counts[key]:

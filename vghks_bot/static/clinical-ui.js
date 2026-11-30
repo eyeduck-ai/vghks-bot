@@ -1,5 +1,37 @@
 "use strict";
 window.ClinicalUI = (() => {
+  function versionLabel({version, biometry_variant_label:variant}) {
+    return [variant, `v${version}`].filter(Boolean).join(" · ");
+  }
+  function zoomInput(className, label, applyScale) {
+    const input = document.createElement("input");
+    input.type = "text";input.inputMode = "decimal";input.enterKeyHint = "done";
+    input.className = `clinical-zoom-input ${className}`;
+    input.setAttribute("aria-label", label);
+    input.autocomplete = "off";input.spellcheck = false;input.placeholder = "…";
+    let scale = null, editing = false;
+    const show = () => {input.value = scale === null ? "" : `${Number((scale * 100).toFixed(scale < .01 ? 6 : 2))}%`;};
+    input.showScale = next => {scale = next;if (!editing) show();};
+    function commit() {
+      if (!editing) return;
+      editing = false;
+      const value = input.value.normalize("NFKC").trim();
+      const percent = /^(?:\d+(?:\.\d*)?|\.\d+)\s*%?$/.test(value) ? parseFloat(value) : NaN;
+      if (Number.isFinite(percent) && percent > 0) scale = applyScale(percent / 100) ?? scale;
+      show();
+    }
+    input.addEventListener("focus", () => input.select());
+    input.addEventListener("input", () => {editing = true;});
+    input.addEventListener("blur", commit);
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      if (event.key === "Escape" && !editing) return;
+      event.preventDefault();event.stopPropagation();
+      if (event.key === "Enter") commit();
+      else {editing = false;show();}
+    });
+    return input;
+  }
   let patientNames = {source: "", version: "", mapping: Object.freeze(Object.create(null))};
   function configurePatientNames(profile) {
     const mapping = Object.create(null), supplied = profile?.mapping;
@@ -344,5 +376,5 @@ window.ClinicalUI = (() => {
     return area;
   }
   window.addEventListener("filecomparechange", syncComparison);
-  return {configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
+  return {versionLabel, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
 })();

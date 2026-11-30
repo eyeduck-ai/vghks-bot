@@ -22,7 +22,7 @@ from vghks_sdk.models import (
 )
 from vghks_sdk.order_status import classify_order_execution
 
-from .analysis_numeric import MODULES, iso_day, term_match
+from .analysis_numeric import MODULES, eye_numeric_history_days, iso_day, term_match
 from .analysis_store import digest
 from .connection_state import require_ready, should_pause
 from .library import current_cache
@@ -31,6 +31,7 @@ from .ophthalmic_orders import (
     eye_order_contexts,
     eye_visit_signature,
     is_eye_visit,
+    latest_eye_outpatient,
     order_in_eye_context,
 )
 from .report_cache import branch_complete, result_complete
@@ -243,6 +244,8 @@ class PatientCollector:
             cached = None
         if cached and kind == "order_index" and not order_index_complete(cached):
             cached = None
+        if cached and key.startswith("numeric-case:") and cached.get("assessment", {}).get("complete") is False:
+            cached = None
         if cached and not (refresh or self.options["force"]):
             if not binary:
                 try:
@@ -331,6 +334,7 @@ class PatientCollector:
     def examinations(self, terms, *, prioritize_soap=False):
         refresh = self.options["refresh"]
         eye_only = self.options["modules"] == ["cataract"]
+        cataract = "cataract" in self.options["modules"]
         resources = getattr(getattr(self.review, "app", None), "resources", None)
         visits = self.query("visits", "visits", lambda: self.shared(resources.visits, self.mrn,
             force=refresh or self.options["force"]) if resources else self.sdk().records.get_visit_cases(self.mrn),
@@ -341,13 +345,15 @@ class PatientCollector:
         case_sources = {key: case.mrn for key, case in case_models.items()}
         self.allowed_mrns = {self.mrn, *case_sources.values()}
         eye_contexts = eye_order_contexts(visits, self.mrn)
+        history_filter = NumericHistoryFilter()
         numeric = self.query("numeric-history", "numeric", lambda: self.sdk().records.get_numeric_history(
-            self.mrn, NumericHistoryFilter()), refresh=refresh)
+            self.mrn, history_filter), refresh=refresh)
         if prioritize_soap:
             # The first view uses SOAP and numeric history. Save them before
             # requesting any order index, report, or attachment.
             self.latest_eye_soap(visits)
-        numeric_cutoff = (today() - timedelta(days=3650)).isoformat()
+        numeric_cutoff = (today() - timedelta(days=history_filter.lookback_days)).isoformat()
+        eye_history_days = eye_numeric_history_days(numeric) if numeric and cataract else set()
         order_cutoff = (today() - timedelta(days=4000)).isoformat()
         backfilled = set()
         unsupported = {}
@@ -362,7 +368,6 @@ class PatientCollector:
                 unknown_dates += 1
             elif self.in_range(day) and day <= today().isoformat():
                 eligible.append(raw)
-
         def backfill_case(raw):
             case = model(VisitCase, raw)
             key = digest(case.identity)
@@ -379,22 +384,40 @@ class PatientCollector:
             backfilled.add(key)
             return case, key
 
-        # Older encounters beyond the SDK history window are also numeric
-        # data for the opening view; finish them before order work begins.
-        for raw in eligible:
-            self.state.check_cancel()
-            if raw["visit_date"] >= numeric_cutoff and numeric is not None:
-                continue
-            selected = backfill_case(raw)
-            if selected is None:
-                continue
-            case, key = selected
-            self.query("numeric-case:" + key, "numeric",
-                       lambda case=case: self.shared(resources.case_numeric, self.mrn, case, force=self.options["force"])
-                       if resources else self.sdk().records.get_numeric_report(case),
-                       expected_mrn=case.mrn,
-                       validator=lambda value, _, case=case: validate_case_report(value, self.mrn, case),
-                       canonical=bool(resources))
+        def fetch_case_numeric(case, key, *, refresh_case=False):
+            source_key = "numeric-case:" + key
+            issue_count = len(self.issues)
+            force_case = refresh_case or self.options["force"]
+            result = self.query(source_key, "numeric",
+                                lambda: self.shared(resources.case_numeric, self.mrn, case, force=force_case)
+                                if resources else self.sdk().records.get_numeric_report(case),
+                                expected_mrn=case.mrn, refresh=refresh_case,
+                                validator=lambda value, _, case=case: validate_case_report(value, self.mrn, case),
+                                canonical=bool(resources))
+            return result is not None and len(self.issues) == issue_count
+
+        # The latest eye clinic report can carry prior measurement dates. Only
+        # request it when the bulk response has no usable eye data in scope.
+        numeric_cases_complete = True
+        has_eye_values = any(self.in_range(day) for day in eye_history_days)
+        if cataract and not has_eye_values:
+            case = latest_eye_outpatient(visits, self.mrn)
+            if case:
+                key = digest(case.identity)
+                backfilled.add(key)
+                numeric_cases_complete = fetch_case_numeric(case, key, refresh_case=refresh)
+
+        if not eye_only:
+            for raw in eligible:
+                self.state.check_cancel()
+                old_visit = raw["visit_date"] < numeric_cutoff
+                if cataract and is_eye_visit(raw) and not (has_eye_values and old_visit):
+                    continue
+                if not old_visit and numeric is not None:
+                    continue
+                selected = backfill_case(raw)
+                if selected:
+                    numeric_cases_complete = fetch_case_numeric(*selected) and numeric_cases_complete
 
         sources = {}
         categories = ("*",) if eye_only else ("*", "OR")
@@ -501,6 +524,7 @@ class PatientCollector:
             "earliest_visit": min(available_dates) if available_dates else "",
             "latest_visit": max(available_dates) if available_dates else "",
             "backfilled_cases": len(backfilled), "unsupported_cases": list(unsupported.values()),
+            "numeric_cases_complete": numeric_cases_complete,
             "unknown_date_cases": unknown_dates, "issues": self.issues,
             "requested_start": self.options.get("start", ""), "requested_end": self.options.get("end", ""),
             "order_scope": "ophthalmology" if eye_only else "all",

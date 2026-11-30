@@ -9,7 +9,8 @@ import secrets
 from contextlib import contextmanager
 from pathlib import Path
 
-from .storage import atomic_json
+from .biometry import BIOMETRY_VARIANT_LABELS
+from .storage import StorageError, atomic_json
 
 INSTANCE_FILE = ".instance.json"
 REOPEN_PATH = "/api/launcher"
@@ -43,8 +44,8 @@ def publish_instance(home, server):
             pass
 
 
-def running_url(home):
-    """Return a verified loopback launch URL, or None while the owner is unavailable."""
+def running_url(home, *, expected_variant=None):
+    """Return a verified launch URL or reject an incompatible owner of this home."""
     home = Path(home).resolve()
     connection = None
     try:
@@ -68,11 +69,26 @@ def running_url(home):
         if (not isinstance(payload, dict) or payload.get("application") != "VGHKS-bot"
                 or not valid_token(payload.get("launch_token"))):
             return None
+        launch_token = payload["launch_token"]
+        signed_launch = challenge + ":" + launch_token
         proof = payload.get("proof")
-        expected = signature(secret, challenge + ":" + payload["launch_token"])
+        expected = signature(secret, signed_launch)
         if not isinstance(proof, str) or not hmac.compare_digest(proof, expected):
             return None
-        return f"http://127.0.0.1:{port}/#{payload['launch_token']}"
+        variant = payload.get("variant")
+        if variant is not None:
+            variant_proof = payload.get("variant_proof")
+            if not isinstance(variant, str) or variant not in BIOMETRY_VARIANT_LABELS:
+                return None
+            expected = signature(secret, signed_launch + ":" + variant)
+            if not isinstance(variant_proof, str) or not hmac.compare_digest(variant_proof, expected):
+                return None
+        if expected_variant is not None and variant != expected_variant:
+            running = BIOMETRY_VARIANT_LABELS.get(variant)
+            owner = f"同一資料目錄目前由{running}使用。" if running else "同一資料目錄已有舊版 VGHKS-bot 在執行。"
+            requested = BIOMETRY_VARIANT_LABELS[expected_variant]
+            raise StorageError(f"{owner}請在原網頁按「結束程式」，再開啟{requested}。")
+        return f"http://127.0.0.1:{port}/#{launch_token}"
     except (OSError, ValueError, TypeError, http.client.HTTPException):
         return None
     finally:

@@ -14,6 +14,7 @@ EYE_NUMERIC_EXAMS = (
     "VAcC", "配鏡", "Endothelial No", "CCT", "ACD", "LT", "AXL",
     "KM", "Basic Schirmer", "Ishihara",
 )
+EMPTY_MEASUREMENT = {"", "-", "--", "—", "n/a", "na"}
 CATARACT_NUMERIC_EXAMS = (
     "Va", "VAcC", "驗光-散瞳前", "KM", "Endothelial No", "IOP-pneumo",
     "IOP-recheck", "驗光-散瞳後", "配鏡", "CCT", "ACD", "LT", "AXL",
@@ -79,6 +80,12 @@ def numeric(value):
     return result if math.isfinite(result) else None
 
 
+def eye_numeric_history_days(payload):
+    """Dates for which the history response supplies a recognizable eye value."""
+    return {cell["date"] for row in extract_tables(payload, "numeric-history") for cell in row["cells"]
+            if cell["date"] and norm(cell["raw"]).casefold() not in EMPTY_MEASUREMENT}
+
+
 def extract_tables(payload, source_key, saved_at=""):
     """Support wide/date tables and named eye tables without guessing row context."""
     output = []
@@ -91,12 +98,18 @@ def extract_tables(payload, source_key, saved_at=""):
         aligned = bool(rows) and (bool(paths) and all(len(paths) == len(row) for row in rows)
                                   or not paths and not table.get("header_rows")
                                   and all(len(legacy_headers) == len(row) for row in rows))
-        headers = ([" / ".join(str(part) for part in path if str(part).strip()) for path in paths]
-                   if aligned and paths else legacy_headers if aligned else
+        original_headers = ([" / ".join(str(part) for part in path if str(part).strip()) for path in paths]
+                            if paths else legacy_headers)
+        headers = (original_headers if aligned else
                    [f"欄 {i + 1}" for i in range(max((len(row) for row in rows), default=0))])
         title_exam = exam_name(title)
+        header_days = [iso_day(header) for header in original_headers]
+        date_cols = [i for i, header in enumerate(original_headers) if not header_days[i]
+                     and re.search(r"date|日期|時間|就診日|檢查日|測量日", norm(header).casefold())]
+        # A single-case response can contain older measurements. Use the visit
+        # date only when the table has no date field or dated columns of its own.
+        table_day = iso_day(title) or (case_day if not date_cols and not any(header_days) else "")
         normalized = [norm(h).casefold() for h in headers]
-        date_cols = [i for i, h in enumerate(normalized) if re.search(r"date|日期|時間", h)]
         eye_cols = [i for i, h in enumerate(normalized) if h in {"eye", "眼別", "側別", "laterality"}]
         unit_cols = [i for i, h in enumerate(normalized) if h in {"unit", "units", "單位"}]
         item_cols = [i for i, h in enumerate(normalized) if h in {"item", "test", "項目", "檢查項目", "名稱"}]
@@ -110,13 +123,13 @@ def extract_tables(payload, source_key, saved_at=""):
                                    "source": source_key, "saved_at": saved_at, "title": title,
                                    "headers": headers, "header_rows": table.get("header_rows", []),
                                    "parsing_issues": table.get("parsing_issues", []),
-                                   "values": values, "date": case_day, "exams": sorted(exams),
+                                   "values": values, "date": table_day, "exams": sorted(exams),
                                    "cells": [], "unparsed": True})
                 continue
             def get(i, values=values):
                 return values[i] if i < len(values) else ""
             row_exam = next((exam_name(get(i)) for i in item_cols if exam_name(get(i))), "")
-            row_day = next((iso_day(get(i)) for i in date_cols if iso_day(get(i))), "") or case_day or iso_day(title)
+            row_day = next(filter(None, (iso_day(get(i)) for i in date_cols)), "")
             row_side = next((side(get(i)) for i in eye_cols + item_cols if side(get(i))), "") or side(title)
             row_unit = next((get(i) for i in unit_cols if get(i)), "")
             cells = []
@@ -128,11 +141,11 @@ def extract_tables(payload, source_key, saved_at=""):
                 # Never infer a measurement from a bare unrelated numeric column.
                 if not category:
                     continue
-                when = row_day or iso_day(header)
+                when = row_day or header_days[ci] or table_day
                 eye = side(header) or row_side
                 units = re.search(r"[\[(]([^\])]+)[\])]", header)
                 unit = row_unit or (units.group(1) if units and not side(units.group(1)) else "")
-                metric = (next((get(i) for i in item_cols if get(i)), "") or title) if iso_day(header) else norm(header) or title
+                metric = (next((get(i) for i in item_cols if get(i)), "") or title) if header_days[ci] else norm(header) or title
                 # Preserve correction/measurement subtype in the trend key.
                 trend = "|".join((category, metric.casefold(), unit.casefold(), eye))
                 cells.append({"exam": category, "date": when, "side": eye, "unit": unit,
@@ -143,7 +156,7 @@ def extract_tables(payload, source_key, saved_at=""):
                 continue
             # Transposed tables put dates in columns; make each date selectable
             # and filterable, while retaining the complete source row.
-            days = sorted({c["date"] for c in cells}) or [row_day]
+            days = sorted({c["date"] for c in cells}) or [row_day or table_day]
             for day in days:
                 dated = [c for c in cells if c["date"] == day]
                 output.append({"id": digest([source_key, ti, ri, day])[:24], "source": source_key,

@@ -94,6 +94,16 @@ fixture 印出本機 URL；結束測試服務後清除其暫存資料庫。`--lo
 
 所有公開測試只使用合成資料、一次性金鑰及暫存資料庫。院內權限／真實回應、Google 分享／保護範圍及實際寫入須另在授權環境及測試副本驗收；合成測試不代表取得這些權限。日曆網路操作與常駐服務由獨立 [vghks-sheet2cal](https://github.com/eyeduck-ai/vghks-sheet2cal) 驗證。
 
+### 眼科數值診斷 EXE
+
+在已安裝固定依賴的 Windows 環境執行 `.venv/Scripts/python.exe tools/build_ophthalmic_numeric_probe.py`。成品為 `dist/VGHKS-Ophthalmic-Numeric-Diagnostic.exe`。建置會用合成資料驗證三層比對、報告遮蔽及內嵌的 SDK commit。
+
+在可寫入的本機資料夾開啟 EXE，輸入單一病歷號、已知有單次數值的就診日（可留空）和院內 Portal 帳密。工具會比對 SDK 的 3650 天歷年查詢、最近最多 10 筆眼科門診的單次查詢，以及專案的白內障數值整理。`--visit-date YYYY-MM-DD` 可指定日期，`--max-cases` 可調整抽查上限至 30 筆。
+
+預設報告為執行目錄內的 `VGHKS-Ophthalmic-Numeric-*.json`。報告只保留計數、結構線索和錯誤代碼，無病歷號、日期、檢查值、原始回應及帳密。`PRQ_HISTORY_LABELS_MISSING_FROM_SDK_TABLES` 可優先核對 SDK 表格解析，`BOT_CATARACT_PROJECTION_GAP` 指向專案的數值辨識，`HISTORY_QUERY_OR_RESPONSE_GAP` 需比對院方歷年頁面與 SDK 查詢條件。沒有可比對的單次項目時，指定已知有資料的就診日再測。
+
+報告格式 v2 的 `measurement_comparison` 在記憶體內依日期、檢查項目、眼別及測量欄位比對資料。`missing_eye`、`missing_field` 或 `value_not_found` 大於零，表示已擷取的歷年結果中有對應差異。驗光與角膜曲率使用已辨識的原始測量欄位，欄位格式或單位無法核對時可查看 `context_unresolved` 及各查詢的解析狀態。歷年結果以日期核對，沒有可驗證的就診識別時，同日重複的相同資料只計一次。差異的來源仍須結合院方回應、SDK 解析及專案數值擷取判定。
+
 ## 建置、CI 與發布
 
 ```powershell
@@ -122,6 +132,14 @@ actionlint 固定為 1.7.12，下載壓縮檔及解出的工具均核對固定 S
 發布時同步更新 `pyproject.toml`、`vghks_bot/__init__.py`、README 與 CHANGELOG，完成該 commit 的 `main` 驗證後再推送版本標籤。確認 Release workflow 及 EXE／ZIP／校驗檔齊全。Artifact 保留 14 天，Release 為長期入口；產物過期須使用同 commit 的完整重跑結果。版本不覆蓋，修正使用新版本。目前沒有 Windows 程式碼簽章。
 
 更新本機 EXE 前先結束舊程式，保留完整資料目錄。下載後可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 獨立核對；只需驗證下載時不必執行成品。
+
+### Windows 安全性判定
+
+三版均用 PyInstaller 單檔模式且停用 UPX。各版內嵌依賴不同，SHA-256 也不同。Windows 檔案內容的「詳細資料」可查看產品、版本、原始檔名與版本類型。這些是檔案識別資訊，正式發布者可再以受信任的 Authenticode 憑證識別。單檔在執行時會將依賴解到暫存目錄。若事件指向解包行為，後續可在同一台受管理電腦上比較 PyInstaller 的單目錄包。 [PyInstaller 封裝運作方式](https://pyinstaller.org/en/v6.14.2/operating-mode.html)
+
+若 EXE 下載或執行時遭隔離或移除，從「Windows 安全性 → 病毒與威脅防護 → 保護歷程」記下偵測名稱、檔案路徑與時間，核對官方發布的 SHA-256。確認應交由 Microsoft 複查時，以軟體開發者身分提交被判定的公開發行檔，附上雜湊和偵測名稱。 [Microsoft 保護歷程](https://support.microsoft.com/zh-tw/windows/security/windows-security/protection-history-in-the-windows-security-app) [Microsoft 檔案分析提交](https://www.microsoft.com/en-us/wdsi/filesubmission)
+
+導入正式簽章時，對每版成品使用同一受信任的發布者身分做 SHA-256 Authenticode 簽章與時間戳記，驗證簽章後才執行成品自測、封裝核對與產生發布雜湊。SmartScreen 的信譽依檔案雜湊及發布者評估。 [Microsoft SignTool 簽章流程](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file) [SmartScreen 信譽](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
 ## DEBUG 與問題定位
 

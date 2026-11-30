@@ -108,12 +108,9 @@ window.ReportGallery=(()=>{
   }
   function updateZoomControl(){
    if(!zoomControl)return;
-   const percent=Math.round(zoom*100),reset=pdfStage?"重設為 100%":"回到最適比例";
    const waiting=!pdfStage&&!file?.dataset.imageSized;
    for(const step of zoomSteps){step.disabled=waiting;if(step.dataset.fit)step.setAttribute("aria-pressed",String(imageFit===step.dataset.fit));}
-   zoomControl.textContent=waiting?"…":(percent||+(zoom*100).toPrecision(2))+"%";
-   zoomControl.title=reset;
-   zoomControl.setAttribute("aria-label",zoomControl.textContent==="…"?reset:"目前縮放 "+zoomControl.textContent+"，"+reset);
+   zoomControl.disabled=waiting;zoomControl.showScale(waiting?null:zoom);
   }
   function applyZoom(){
    if(!file)return;
@@ -149,16 +146,19 @@ window.ReportGallery=(()=>{
    fileActions.append(ClinicalUI.comparisonChoice(entry.comparison),ClinicalUI.assetTools({url,asset,name,image:()=>file}));
    const link=element("a","新視窗開啟","attachment-control");link.href=url;link.target="_blank";link.rel="noopener";fileActions.append(link);tools.append(fileActions);
    if(asset.mime?.startsWith("image/")||asset.mime==="application/pdf"){
-    const reset=()=>{if(pdfStage)zoom=1;else{imageFit=true;restorePosition({});}applyZoom();savePosition();};
-    const resize=direction=>{
-     if(pdfStage)zoom=Math.max(.25,Math.min(4,zoom+direction*.25));
-     else{if(!file?.dataset.imageSized)return;const minimum=Math.min(.01,(fitScale()??1)/2);imageFit=false;zoom=Math.max(minimum,Math.min(4,stepImage(direction)));}
+    const setScale=scale=>{
+     if(!pdfStage&&!file?.dataset.imageSized)return;
+     const minimum=pdfStage ? .25 : Math.min(.01,(fitScale()??1)/2);
+     imageFit=false;zoom=Math.max(minimum,Math.min(4,scale));
      applyZoom();savePosition();
     };
-    zoomControl=button("",reset);zoomControl.classList.add("report-gallery-zoom");
+    zoomControl=ClinicalUI.zoomInput("report-gallery-zoom","附件縮放百分比",setScale);
+    const resize=direction=>setScale(pdfStage?zoom+direction*.25:stepImage(direction));
     const less=button("−",()=>resize(-1)),more=button("＋",()=>resize(1));less.setAttribute("aria-label","縮小附件");more.setAttribute("aria-label","放大附件");
-    zoomSteps=[less,more];
-    const group=element("div",undefined,"report-gallery-zoom-group");group.setAttribute("role","group");group.setAttribute("aria-label","附件縮放");group.append(less,zoomControl,more);tools.append(group);
+    const reset=button(pdfStage?"100%":"最適比例",()=>{if(pdfStage)zoom=1;else{imageFit=true;restorePosition({});}applyZoom();savePosition();});
+    reset.classList.add("report-gallery-reset");reset.setAttribute("aria-label",pdfStage?"重設為 100%":"回到最適比例");
+    zoomSteps=[less,more,reset];
+    const group=element("div",undefined,"report-gallery-zoom-group");group.setAttribute("role","group");group.setAttribute("aria-label","附件縮放");group.append(less,zoomControl,more,reset);tools.append(group);
     if(asset.mime?.startsWith("image/"))for(const [mode,label] of [["width","最適寬度"],["height","最適高度"]]){
      const fit=button(label,()=>{imageFit=mode;restorePosition({});applyZoom();savePosition();});fit.dataset.fit=mode;
      fit.classList.add("report-gallery-fit");zoomSteps.push(fit);group.append(fit);

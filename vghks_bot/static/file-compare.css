@@ -68,8 +68,6 @@
 .file-compare-pane-head{gap:3px 6px;padding:4px 6px;font-size:.78rem}
 .file-compare-pane-actions{gap:2px}.file-compare-pane-actions button{min-width:26px;min-height:26px;padding:1px 4px;font-size:.8rem}
 .file-compare-pane-actions span{font-size:.72rem}
-.file-compare-pane-actions .file-compare-zoom{min-width:44px;font-size:.72rem;font-variant-numeric:tabular-nums;text-align:center;color:#345d69}
-.file-compare-pane-actions .file-compare-zoom:hover,.file-compare-pane-actions .file-compare-zoom:focus-visible{background:#e5f1f3;border-color:#83aab4}
 
 /* The same numeric table is used in the embedded tool and comparison dialog. */
 .cataract-numeric{min-width:0;background:#fff}
@@ -116,6 +114,6 @@
 .file-compare-pane-actions .attachment-actions{gap:2px;flex-wrap:nowrap}.file-compare-pane-actions>span{min-width:4ch;text-align:center}
 .file-compare-pane-actions{flex-wrap:wrap;justify-content:flex-end;max-width:100%}
 @media(pointer:coarse){.file-compare-heading button{min-width:32px;min-height:32px}.file-compare-pane-actions :is(button,a.attachment-control){width:32px!important;height:32px!important;min-width:32px!important;min-height:32px!important;max-width:32px!important;max-height:32px!important}}
-.file-compare-pane-actions button.file-compare-zoom{width:44px!important;min-width:44px!important;max-width:44px!important}
+.file-compare-pane-actions button.file-compare-reset{width:40px!important;min-width:40px!important;max-width:40px!important}
 .file-compare-pane-actions button.file-compare-fit{width:auto!important;min-width:0!important;max-width:none!important;padding-inline:5px!important}
 .file-compare-pane-actions button.file-compare-fit[aria-pressed=true]{background:#e5f1f3;border-color:#83aab4}

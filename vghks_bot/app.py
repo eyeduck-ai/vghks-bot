@@ -7,6 +7,7 @@ import time
 import webbrowser
 from pathlib import Path
 
+from .biometry import biometry_variant
 from .bot_server import BotServer
 from .databases import DatabaseManager, ManagerInUseError
 from .launcher import publish_instance, running_url
@@ -15,12 +16,13 @@ from .storage import StorageError
 
 
 def connect_or_start(home, settings, *, timeout=15):
+    variant = biometry_variant()
     deadline = time.monotonic() + timeout
     while True:
         try:
             return DatabaseManager(home, settings), None
         except ManagerInUseError as exc:
-            url = running_url(home)
+            url = running_url(home, expected_variant=variant)
             if url:
                 return None, url
             if time.monotonic() >= deadline:

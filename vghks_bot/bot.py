@@ -13,7 +13,7 @@ from vghks_sdk import LoginRejectedError
 
 from . import __version__
 from .approvals import Approvals
-from .biometry import biometry_variant
+from .biometry import BIOMETRY_VARIANT_LABELS, biometry_variant
 from .bot_gateway import AccountGateway, NetworkGate
 from .bot_store import Registry
 from .database_format import manifest
@@ -277,8 +277,9 @@ class BotApplication:
                 for a in self.registry.accounts()]
 
     def bootstrap(self):
+        variant = biometry_variant()
         return {"version": __version__, "csrf": self.csrf_token, "today": today().isoformat(),
-                "biometry_variant": biometry_variant(),
+                "biometry_variant": variant, "biometry_variant_label": BIOMETRY_VARIANT_LABELS[variant],
                 "patient_name_profile": patient_name_display_profile(),
                 "accounts": self.public_accounts(), "last_account": self.registry.preference("last_account"),
                 "concurrency": self.gate.maximum, "data_dir": str(self.source_directory),

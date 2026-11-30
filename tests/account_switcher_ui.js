@@ -195,7 +195,7 @@ async function cancelledReconnectTests() {
     renderAccounts() {}, refresh: async () => {},});
   get("reconnectDialog").open = true;get("reconnectPassword").value = "synthetic";
   c.ra = async path => {calls.push(path);return gate.promise;};
-  const start = source.indexOf('$("#reconnectDialog").addEventListener("close"'), end = source.indexOf('$("#exit").addEventListener', start);
+  const start = source.indexOf('$("#reconnectDialog").addEventListener("close"'), end = source.indexOf('for(const button of [$("#exit")', start);
   vm.runInContext(source.slice(start, end), c);
   const button = get("reconnectSubmit");await get("reconnectForm").emit("submit", {submitter: button});await tick();
   assert.ok(calls.includes("/accounts/login"));
@@ -232,7 +232,20 @@ async function loginAndLogoutTests() {
   assert.equal(editing.c.account, "A", "editing credentials must preserve the workspace if its draft cannot be saved");
   assert.equal(editing.c.accountTransition, false);
 }
+async function programExitTests() {
+  const start = source.indexOf('for(const button of [$("#exit")'), end = source.indexOf('$("#dateMode").addEventListener', start);
+  for (const [account, button, expected] of [["", "entryExit", ["/shutdown"]], ["A", "exit", ["notes", "/draft/save:A", "/shutdown"]]]) {
+    const {c, get, calls} = workflow();c.account = account;
+    c.act = callback => callback();c.stopped = false;
+    c.document.body = get("body");c.empty = message => {const node = c.document.createElement("p");node.textContent = message;return node;};
+    vm.runInContext(source.slice(start, end), c);
+    await get(button).emit("click");
+    assert.deepEqual(calls, expected);assert.equal(c.stopped, true);
+    assert.match(c.document.body.children[0].textContent, /已結束/);
+  }
+}
 (async () => {
   await presentationTests(false);await presentationTests(true);await compactIdentityTests();await lifecycleTests();await failureTests();await savedLoginTests();await cancelledReconnectTests();await loginAndLogoutTests();
+  await programExitTests();
   console.log("Account cards, switching isolation, navigation memory and cancellation checks passed");
 })().catch(error => {console.error(error);process.exitCode = 1;});

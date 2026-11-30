@@ -20,6 +20,9 @@ from vghks_sdk import AuthenticationError, ParseError, VisitCase
 from vghks_sdk.models import (
     BinaryAsset,
     ClinicalOrder,
+    NumericHistoryReport,
+    NumericReport,
+    NumericTable,
     OrderDetail,
     OrderDetailRef,
     OrderReport,
@@ -370,6 +373,42 @@ class ReviewHistoryTests(unittest.TestCase):
                             if stage in {"numeric-history", "numeric"}))
         self.assertLess(order_start, stages.index("order-detail"))
 
+    def test_cataract_checks_only_latest_eye_visit_when_history_has_no_usable_eye_values(self):
+        cohort = self.work.analysis.save_cohort({"source": "manual", "account_id": self.key,
+                                                  "name": "數值缺漏", "mrns": MRN})
+        covered = (today() - timedelta(days=2)).isoformat()
+        records = self.work.gateway.connection.records
+        original = records.get_numeric_history
+        history_value = "—"
+
+        def unrelated_or_covered(mrn, filters):
+            return replace(original(mrn, filters), tables=(
+                NumericTable("Other lab", ("日期", "數值"), ((today().isoformat(), "7"),)),
+                NumericTable("Va", ("日期", "OD"), ((covered, history_value),)),
+            ))
+
+        def aggregated_report(case):
+            return NumericReport(case, (NumericTable("Va", ("日期", "OD"),
+                ((covered, "0.7"), (today().isoformat(), "0.5"))),))
+
+        values = {"cohort_id": cohort["id"], "modules": ["cataract"], "mrn": MRN}
+        with (patch.object(records, "get_numeric_history", side_effect=unrelated_or_covered),
+              patch.object(records, "get_numeric_report", side_effect=aggregated_report) as single):
+            run_id = self.work.analysis.start(values)["run_ids"][0]
+            drain_workspace(self.work, label="analysis queue finished")
+            self.assertEqual([call.args[0].case_no for call in single.call_args_list], ["EMPTY"])
+            initial = self.work.analysis.results({"cohort_id": cohort["id"], "mrn": MRN, "module": "cataract"})
+            self.assertEqual({row["date"] for row in initial["numeric"] if row["source"].startswith("numeric-case:")},
+                             {covered, today().isoformat()})
+            repeated = self.work.analysis.start(values)["run_ids"][0]
+            drain_workspace(self.work, label="repeat analysis queue finished")
+            history_value = "0.7"
+            refreshed = self.work.analysis.start({**values, "refresh": True})["run_ids"][0]
+            drain_workspace(self.work, label="refresh usable bulk history")
+            self.assertEqual(single.call_count, 1)
+        for key in (run_id, repeated, refreshed):
+            self.assertEqual(self.work.analysis.store.document("analysis_runs", key)["status"], "completed")
+
     def test_cataract_reuses_review_soap_without_fetching_it_again(self):
         cohort = self.work.analysis.save_cohort({"source": "manual", "account_id": self.key,
                                                   "name": "共用 SOAP", "mrns": MRN})
@@ -600,6 +639,7 @@ class ReviewHistoryTests(unittest.TestCase):
                 self.assertFalse(empty["complete"])
         self.assertEqual(HistorySDK.calls, before)
         self.assertEqual(self.fetch("numeric")["status"], "completed")
+        self.assertEqual(HistorySDK.calls[len(before):], [("TEST", "numeric-history", MRN)])
         numeric = self.history.read(self.request("numeric"))["data"]
         self.assertEqual(numeric["tables"][0]["rows"][0][0], "2025-01-01")
         self.assertEqual(self.fetch("orders")["status"], "completed")
@@ -624,6 +664,86 @@ class ReviewHistoryTests(unittest.TestCase):
         other = self.app.workspace(other_key)
         with self.assertRaises(ValueError):
             other.review.history.read(self.request("order_report", ref))
+
+    def test_numeric_history_supplements_only_latest_eye_visit_and_retries_cached_gap(self):
+        history = NumericHistoryReport(MRN, (NumericTable("一般檢驗", ("日期", "數值"),
+                                                           (("2025-01-01", "2"),)),))
+        store = self.work.analysis.store
+        store.save_step(MRN, "numeric-history", "numeric", clean(history), self.work.username)
+        records = self.work.gateway.connection.records
+        older_day = (today() - timedelta(days=7)).isoformat()
+        table = NumericTable("Va", ("日期", "OD"), ((older_day, "0.4"),))
+        request = self.request("numeric")
+        with patch.object(records, "get_numeric_history", side_effect=AssertionError("repeat bulk request")):
+            self.assertFalse(self.history.read(request)["complete"])
+            with patch.object(records, "get_numeric_report", side_effect=ValueError("synthetic numeric failure")) as fetch:
+                self.assertEqual(self.fetch("numeric")["status"], "partial")
+                self.assertEqual(fetch.call_count, 1)
+            retained = self.history.read(request)
+            self.assertFalse(retained["complete"])
+            self.assertEqual(retained["data"]["tables"][0]["rows"], [["2025-01-01", "2"]])
+            with patch.object(records, "get_numeric_report", side_effect=lambda case: NumericReport(case, (table,))) as fetch:
+                self.assertEqual(self.fetch("numeric")["status"], "completed")
+                self.assertEqual(self.fetch("numeric")["items"][0]["cached"], True)
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(fetch.call_args.args[0].case_no, "EMPTY")
+        result = self.history.read(request)
+        self.assertTrue(result["complete"])
+        supplement, = result["data"]["case_reports"]
+        self.assertEqual(supplement["section"], "眼科上午")
+        self.assertEqual(supplement["tables"][0]["rows"], [[older_day, "0.4"]])
+
+    def test_numeric_history_caches_empty_latest_case_after_one_bulk_and_one_index(self):
+        store = self.work.analysis.store
+        self.work.review.db.delete("visits", MRN)
+        with self.work.store.library.connect() as db:
+            db.execute("DELETE FROM analysis_steps WHERE mrn=? AND key='visits'", (MRN,))
+        records = self.work.gateway.connection.records
+        with (patch.object(records, "get_numeric_history", return_value=NumericHistoryReport(MRN, ())) as bulk,
+              patch.object(records, "get_visit_cases", wraps=records.get_visit_cases) as visits,
+              patch.object(records, "get_numeric_report", side_effect=lambda case: NumericReport(case, ())) as single):
+            self.assertEqual(self.fetch("numeric")["status"], "completed")
+            result = self.history.read(self.request("numeric"))
+            self.assertTrue(result["complete"])
+            self.assertEqual(result["data"]["case_reports"], [])
+            self.assertEqual(self.fetch("numeric")["items"][0]["cached"], True)
+            self.assertEqual((bulk.call_count, visits.call_count, single.call_count), (1, 1, 1))
+            self.assertEqual(single.call_args.args[0].case_no, "EMPTY")
+            self.assertIsNotNone(store.step(MRN, "visits"))
+
+    def test_numeric_history_skips_single_report_when_verified_index_has_no_eye_visit(self):
+        visits = clean([VisitCase(MRN, today(), "O", "OTHER", "20", "內科")])
+        self.work.review.db.save("visits", {"id": MRN, "mrn": MRN, "cases": visits})
+        self.work.analysis.store.save_step(MRN, "visits", "visits", visits, self.work.username)
+        records = self.work.gateway.connection.records
+        with (patch.object(records, "get_numeric_history", return_value=NumericHistoryReport(MRN, ())) as bulk,
+              patch.object(records, "get_visit_cases", side_effect=AssertionError("repeat visit index")) as index,
+              patch.object(records, "get_numeric_report", side_effect=AssertionError("unrelated single report")) as single):
+            self.assertEqual(self.fetch("numeric")["status"], "completed")
+            self.assertTrue(self.history.read(self.request("numeric"))["complete"])
+            self.assertEqual(self.fetch("numeric")["items"][0]["cached"], True)
+            self.assertEqual((bulk.call_count, index.call_count, single.call_count), (1, 0, 0))
+
+    def test_numeric_history_shows_saved_verified_eye_encounter_reports_offline(self):
+        self.fetch("numeric")
+        visits = {row["case_no"]: row for row in self.history.read(self.request("visits"))["data"]}
+        self.assertEqual(self.fetch("case_numeric", visits["OTHER"]["id"])["status"], "completed")
+        reference = visits["ONE"]["id"]
+        case = self.history.case(MRN, reference)
+        # Earlier releases did not mirror review numeric reports into analysis_steps.
+        self.work.review.db.save("numeric", {"id": reference, "record_id": reference, "mrn": MRN,
+            "payload": clean(NumericReport(case, (NumericTable("Va", ("OD", "OS"), (("0.4", "HM"),)),)))})
+        cohort = self.work.analysis.save_cohort({"source": "manual", "account_id": self.key,
+                                                 "name": "既存數值", "mrns": MRN})
+        self.app.logout(self.key)
+        data = self.history.read(self.request("numeric"))["data"]
+        self.assertEqual(data["tables"][0]["rows"][0][0], "2025-01-01")
+        supplement, = data["case_reports"]
+        self.assertEqual(supplement["id"], visits["ONE"]["id"])
+        self.assertEqual(supplement["date"], visits["ONE"]["date"])
+        self.assertEqual(supplement["tables"][0]["rows"], [["0.4", "HM"]])
+        result = self.work.analysis.results({"cohort_id": cohort["id"], "mrn": MRN, "module": "cataract"})
+        self.assertIn(visits["ONE"]["date"], {row["date"] for row in result["numeric"]})
 
     def test_partial_report_retries_only_the_failed_image_branch(self):
         self.fetch("orders")

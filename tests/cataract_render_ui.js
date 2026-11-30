@@ -33,13 +33,13 @@ function setup({atomic=false,assets=[]}={}){
   embeddedAccount:"b".repeat(32),currentCohort:{id:"a".repeat(32),members:["TEST001","TEST002"].map(mrn=>({mrn,account_id:"b".repeat(32)}))},
   analysisState:{modules:{cataract:{orders:["DBR"]}}},config:{read_only:false},sharedStatus:{online:true},
   performance,location:{origin:"http://synthetic.invalid"},action:run=>run(),notify(){},scopedPath:path=>path,
-  document:{activeElement:null,createComment:()=>s.node("comment"),addEventListener(){}},
+  document:{activeElement:null,createElement:tag=>s.node(tag),createComment:()=>s.node("comment"),querySelectorAll:selector=>body.querySelectorAll(selector),addEventListener(){}},
   window:{addEventListener:(name,run)=>messages.set(name,[...(messages.get(name)||[]),run]),
    LocalSession:{resourceURL:path=>path},FileCompare:{count:()=>0,has:()=>false},CataractNumeric:{exams:[],create:()=>s.node("section")}},
   ClinicalUI:{mrnBadge:()=>s.node("span"),ageBadge:()=>s.node("span"),patientAge:()=>"未提供",pdfURL:(url,page)=>url.split("#")[0]+"#toolbar=1"+(page?"&page="+page:""),assetTools:()=>s.node("a"),pacsControl:options=>{assert.equal($("#analysisPatient").value,options.scope.mrn);return s.node("div");}},
   api:async(path,request)=>{reads.push({path,request});return {data:{order:{id:request.reference,name:"DBR"},assets},updated_at:"saved"};}
  });
- c.parent=c.window;s.run("vghks_bot/static/cataract.js");
+ c.parent=c.window;s.run("vghks_bot/static/clinical-ui.js");c.ClinicalUI.zoomInput=c.window.ClinicalUI.zoomInput;s.run("vghks_bot/static/cataract.js");
  const data=mrn=>({member:{mrn},numeric:[],orders:[{id:mrn+"-order",name:"DBR",date:"2026-09-01",attachments:assets.map((asset,index)=>({...asset,name:"檔案 "+(index+1)}))}]});
  const controls=()=>{assert.equal($("#analysisView")?.value,"cataract");assert.ok(toolbar.isConnected);assert.equal($("#analysisCoverage"),coverage);};
  return {s,c,$,data,reads,moves,sources,toolbar,coverage,controls,messages,ui:c.window.CataractUI};
@@ -48,29 +48,31 @@ async function imageZoomTests(){
  const assets=[{digest:"1".repeat(64),mime:"image/png"},{digest:"2".repeat(64),mime:"application/pdf"}];
  const s=setup({assets}),{ui,$,data}=s;
  ui.render(data("TEST001"));await $(".cataract-order-row").run();
- const box=$(".cataract-image-preview"),image=box.querySelector("img"),viewport=box.querySelector(".cataract-image-viewport"),zoom=box.querySelector(".cataract-image-zoom"),reset=box.querySelector(".cataract-image-fit");
- const less=zoom.children[0],more=zoom.children[2];
+ const box=$(".cataract-image-preview"),image=box.querySelector("img"),viewport=box.querySelector(".cataract-image-viewport"),zoom=box.querySelector(".cataract-image-zoom"),percent=box.querySelector(".cataract-image-percent");
+ const less=zoom.children[0],more=zoom.children[2],reset=zoom.children[5];
  assert.equal(more.disabled,true,"zoom enabled before image dimensions were known");
  Object.assign(image,{naturalWidth:1000,naturalHeight:2000});await image.emit("load");
- assert.equal(image.style.width,"300px");assert.equal(reset.textContent,"30%","portrait did not initially fit both dimensions");assert.equal(more.disabled,false);
- more.run();assert.equal(image.style.width,"500px");assert.equal(reset.textContent,"50%");
+ assert.equal(image.style.width,"300px");assert.equal(percent.value,"30%","portrait did not initially fit both dimensions");assert.equal(more.disabled,false);
+ percent.value="175";await percent.emit("input");await percent.emit("keydown",{key:"Escape"});assert.equal(percent.value,"30%");
+ percent.value="47.5%";await percent.emit("input");await percent.emit("keydown",{key:"Enter"});assert.equal(image.style.width,"475px");
+ more.run();assert.equal(image.style.width,"500px");assert.equal(percent.value,"50%");
  viewport.scrollTop=171;viewport.scrollLeft=45;await viewport.emit("scroll");
  const updated=data("TEST001");updated.orders[0].report_loaded=true;updated.orders[0].saved_at="new";ui.render(updated);await tick();
- assert.equal($(".cataract-image-preview"),box);assert.equal(box.querySelector("img"),image);assert.equal(box.querySelector(".cataract-image-fit"),reset);
+ assert.equal($(".cataract-image-preview"),box);assert.equal(box.querySelector("img"),image);assert.equal(box.querySelector(".cataract-image-percent"),percent);
  assert.equal(viewport.scrollTop,171);assert.equal(viewport.scrollLeft,45);assert.equal(image.style.width,"500px");assert.equal(s.sources.length,1,"background update reloaded the image");
  viewport.clientWidth=500;viewport.clientHeight=1000;for(const run of s.messages.get("resize"))run();
- assert.equal(reset.textContent,"50%","resizing discarded manual image zoom");
+ assert.equal(percent.value,"50%","resizing discarded manual image zoom");
  less.run();assert.equal(image.style.width,"250px");reset.run();assert.equal(image.style.width,"500px");assert.equal(viewport.scrollTop,0);assert.equal(viewport.scrollLeft,0);
- viewport.clientWidth=300;for(const run of s.messages.get("resize"))run();assert.equal(reset.textContent,"30%","fit mode did not follow the container size");
- more.run();assert.equal(reset.textContent,"50%");viewport.scrollTop=111;await viewport.emit("scroll");
+ viewport.clientWidth=300;for(const run of s.messages.get("resize"))run();assert.equal(percent.value,"30%","fit mode did not follow the container size");
+ more.run();assert.equal(percent.value,"50%");viewport.scrollTop=111;await viewport.emit("scroll");
  const readCount=s.reads.length;
  const choose=digest=>$(".cataract-file-choices").children.find(node=>node.dataset.digest===digest).querySelector("button").run();
  await choose(assets[1].digest);assert.equal($(".cataract-image-zoom"),null,"PDF displayed image zoom controls");assert.match($(".cataract-asset").querySelector("iframe").src,/#toolbar=1$/);
  await choose(assets[0].digest);const restored=$(".cataract-image-preview").querySelector("img");Object.assign(restored,{naturalWidth:1000,naturalHeight:2000});await restored.emit("load");
- assert.equal($(".cataract-image-fit").textContent,"50%");assert.equal($(".cataract-image-viewport").scrollTop,111);assert.equal(s.reads.length,readCount,"attachment switching fetched the report again");
+ assert.equal($(".cataract-image-percent").value,"50%");assert.equal($(".cataract-image-viewport").scrollTop,111);assert.equal(s.reads.length,readCount,"attachment switching fetched the report again");
  $("#analysisPatient").value="TEST002";ui.render(data("TEST002"));await $(".cataract-order-row").run();
- const other=$(".cataract-image-preview").querySelector("img");Object.assign(other,{naturalWidth:1000,naturalHeight:2000});await other.emit("load");assert.equal($(".cataract-image-fit").textContent,"30%","another patient inherited image zoom");
- $("#analysisPatient").value="TEST001";ui.render(data("TEST001"));const previous=$(".cataract-image-preview").querySelector("img");Object.assign(previous,{naturalWidth:1000,naturalHeight:2000});await previous.emit("load");assert.equal($(".cataract-image-fit").textContent,"50%");
+ const other=$(".cataract-image-preview").querySelector("img");Object.assign(other,{naturalWidth:1000,naturalHeight:2000});await other.emit("load");assert.equal($(".cataract-image-percent").value,"30%","another patient inherited image zoom");
+ $("#analysisPatient").value="TEST001";ui.render(data("TEST001"));const previous=$(".cataract-image-preview").querySelector("img");Object.assign(previous,{naturalWidth:1000,naturalHeight:2000});await previous.emit("load");assert.equal($(".cataract-image-percent").value,"50%");
  assert.equal(s.sources.length,4,"zoom and reset navigated the existing image");
  const controls=$(".cataract-image-zoom"),fitWidth=controls.children[3],fitHeight=controls.children[4],currentViewport=$(".cataract-image-viewport");
  Object.assign(currentViewport,{clientWidth:500,clientHeight:600});fitWidth.run();assert.equal(previous.style.width,"500px");
