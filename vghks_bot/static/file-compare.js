@@ -150,11 +150,13 @@ window.FileCompare = (() => {
       if (index >= 0 && [-1, 1].includes(event.data.delta)) move(index, event.data.delta);
     } else if (event.data?.type === "bot:compare-zoom") {
       if (event.data.account !== activeAccount || event.data.mrn !== mrn) return;
-      if (event.data.reset === true) zoom(event.data.digest, 0, true);
-      else if (["width", "height"].includes(event.data.fit)) zoom(event.data.digest, 0, false, event.data.fit);
+      if (event.data.reset === true) zoom(event.data.digest, {reset:true});
+      else if (["width", "height"].includes(event.data.fit)) zoom(event.data.digest, {fit:event.data.fit});
+      else if (Number.isFinite(event.data.requestedScale) && event.data.requestedScale > 0)
+        zoom(event.data.digest, {requestedScale:event.data.requestedScale});
       else if ([-.25, .25].includes(event.data.delta)) {
         const scale = Number.isFinite(event.data.scale) && event.data.scale > 0 ? event.data.scale : null;
-        zoom(event.data.digest, event.data.delta, false, "", scale);
+        zoom(event.data.digest, {delta:event.data.delta, scale});
       }
     }
   }
@@ -384,24 +386,26 @@ window.FileCompare = (() => {
     if (!items.length) document.getElementById("fileCompareDialog")?.close();
     render();
   }
-  function zoom(digest, delta, reset = false, fit = "", sourceScale = null) {
+  function zoom(digest, {delta, reset, fit = "", scale:sourceScale, requestedScale}) {
     const item = (embedded ? remoteItems : items).find(row => row.digest === digest);
     // The native PDF viewer owns document zoom; resizing its iframe does not.
     if (!item || item.mime === "application/pdf") return;
     const host = embedded ? inlineHost : document.getElementById("fileComparePanes");
     const current = [...(host?.querySelectorAll(".file-compare-pane") || [])].find(node => node.dataset.digest === digest);
     const scale = sourceScale ?? (Number(current?.querySelector(".file-compare-scroll > :first-child")?.dataset.zoom) || item.zoom);
+    const manual = requestedScale === undefined ? undefined : Math.max(.000001, Math.min(4, requestedScale));
     if (reset || fit) {
       const scroll = current?.querySelector(".file-compare-scroll");
       if (scroll) scroll.scrollLeft = scroll.scrollTop = 0;
     }
     if (embedded) {
       window.parent.postMessage({type:"bot:compare-zoom", account, mrn, digest,
-        ...(reset ? {reset:true} : fit ? {fit} : {delta, scale})}, location.origin);
-      return;
+        ...(reset ? {reset:true} : fit ? {fit} : manual === undefined ? {delta, scale} : {requestedScale:manual})}, location.origin);
+      return manual;
     }
     item.fit = fit;
     if (reset) item.zoom = 1;
+    else if (manual !== undefined) item.zoom = manual;
     else if (!fit) {
       const small = scale < .25 || scale === .25 && delta < 0;
       const next = small ? delta < 0 ? scale * .8 : Math.min(.25, scale * 1.25)
@@ -409,6 +413,7 @@ window.FileCompare = (() => {
       item.zoom = Math.max(Math.min(.01, scale / 2), Math.min(4, next));
     }
     render();
+    return manual;
   }
   function applyImageZoom(current, item) {
     const file = current.querySelector(".file-compare-scroll > :first-child"), scroll = current.querySelector(".file-compare-scroll");
@@ -419,10 +424,8 @@ window.FileCompare = (() => {
     if (ready && item.fit === "height") scale = scroll.clientHeight / file.naturalHeight;
     file.style.width = ready ? Math.floor(file.naturalWidth * scale * 100) / 100 + "px" : scale * 100 + "%";
     file.style.height = "auto";file.dataset.zoom = String(scale);
-    const reset = current.querySelector(".file-compare-zoom");
-    const percent = Math.round(scale * 100) || +(scale * 100).toPrecision(2);
-    reset.textContent = percent + "%";
-    reset.setAttribute("aria-label", `目前縮放 ${percent}%，重設縮放為 100%`);
+    const input = current.querySelector(".file-compare-zoom");
+    input.disabled = !ready;input.showScale(scale);
     for (const control of current.querySelectorAll(".file-compare-scale-step")) control.disabled = !ready;
     for (const control of current.querySelectorAll(".file-compare-fit")) {
       control.disabled = !ready;control.setAttribute("aria-pressed", String(item.fit === control.dataset.fit));
@@ -456,15 +459,15 @@ window.FileCompare = (() => {
     left.setAttribute("aria-label", "將檔案向左移");right.setAttribute("aria-label", "將檔案向右移");
     buttons.append(left, right);
     if (!pdf) {
-      const smaller = button("−", () => zoom(item.digest, -.25)), larger = button("＋", () => zoom(item.digest, .25));
-      const resetZoom = button(Math.round(item.zoom * 100) + "%", () => zoom(item.digest, 0, true));
-      resetZoom.className = "file-compare-zoom";
-      resetZoom.setAttribute("aria-label", "重設縮放為 100%");resetZoom.title = "點擊重設為 100%";
+      const smaller = button("−", () => zoom(item.digest, {delta:-.25})), larger = button("＋", () => zoom(item.digest, {delta:.25}));
+      const input = ClinicalUI.zoomInput("file-compare-zoom", "檔案縮放百分比", requestedScale => zoom(item.digest, {requestedScale}));
+      const reset = button("100%", () => zoom(item.digest, {reset:true}));
+      reset.className = "file-compare-reset";reset.setAttribute("aria-label", "重設縮放為 100%");
       smaller.setAttribute("aria-label", "縮小檔案");larger.setAttribute("aria-label", "放大檔案");
       smaller.className = larger.className = "file-compare-scale-step";
-      buttons.append(smaller, resetZoom, larger);
+      buttons.append(smaller, input, larger, reset);
       for (const [mode, label] of [["width", "最適寬度"], ["height", "最適高度"]]) {
-        const fit = button(label, () => zoom(item.digest, 0, false, mode));
+        const fit = button(label, () => zoom(item.digest, {fit:mode}));
         fit.className = "file-compare-fit";fit.dataset.fit = mode;buttons.append(fit);
       }
     }

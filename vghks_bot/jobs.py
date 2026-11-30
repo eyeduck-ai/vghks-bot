@@ -13,7 +13,7 @@ from pathlib import Path
 from vghks_sdk import __version__ as sdk_version
 
 from . import __version__
-from .biometry import biometry_variant
+from .biometry import BIOMETRY_VARIANT_LABELS, biometry_variant
 from .clinical_identity import classify_opd_registration
 from .connection_state import should_pause
 from .encoding import patient_name_display_profile
@@ -79,13 +79,14 @@ class Application:
             raise BusyError("程式正在結束。")
 
     def bootstrap(self):
+        variant = biometry_variant()
         with self.lock:
             return {
                 "today": today().isoformat(), "csrf": self.csrf_token,
                 "settings": self.settings.public(), "accounts": [a.public() for a in self.accounts.values()],
                 "data_dir": str(self.store.directory), "warnings": self.store.warnings,
                 "version": __version__, "sdk_version": sdk_version,
-                "biometry_variant": biometry_variant(),
+                "biometry_variant": variant, "biometry_variant_label": BIOMETRY_VARIANT_LABELS[variant],
                 "patient_name_profile": patient_name_display_profile(),
                 "library": self.store.library.stats(),
             }

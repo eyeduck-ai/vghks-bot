@@ -31,7 +31,8 @@ function setup({width=960,height=400,imageWidth=2400,imageHeight=1600}={}){
   }
  };
  c.URL={createObjectURL:()=>"blob:local-"+(++blob),revokeObjectURL:url=>revoked.push(url)};
- c.ClinicalUI={pdfURL:url=>url+"#toolbar=1",comparisonChoice:item=>{const checkbox=s.node("input");checkbox.checked=true;comparisons.push(item);return checkbox;},assetTools:options=>{const value=s.node("a","下載原檔");value.href=options.url;return value;}};
+ c.window.addEventListener=()=>{};s.run("vghks_bot/static/clinical-ui.js");
+ c.ClinicalUI={zoomInput:c.window.ClinicalUI.zoomInput,pdfURL:url=>url+"#toolbar=1",comparisonChoice:item=>{const checkbox=s.node("input");checkbox.checked=true;comparisons.push(item);return checkbox;},assetTools:options=>{const value=s.node("a","下載原檔");value.href=options.url;return value;}};
  s.run("vghks_bot/static/report-gallery.js");
  const gallery=c.window.ReportGallery.create({urlFor:asset=>"/local/verified/"+asset.digest,identity:{account:"SYNTHETIC",mrn:"TEST001"}});
  return {...s,gallery,observers,sizes,sources,domSources,revoked,draws,comparisons,setGate:value=>{decodeGate=value;},
@@ -46,15 +47,19 @@ async function galleryTests(){
  g.update(payload(items,[pdf]));
  const viewport=root.querySelector(".report-gallery-viewport"),stage=viewport.firstElementChild,iframe=stage.firstElementChild,tiles=()=>root.querySelectorAll(".report-gallery-tile");
  assert.equal(iframe.tagName,"IFRAME");assert.equal(iframe.src,"/local/verified/PDF#toolbar=1");viewport.scrollTop=123;
- const pdfReset=root.querySelector(".report-gallery-zoom");assert.equal(pdfReset.tagName,"BUTTON");assert.match(pdfReset["aria-label"],/100%/);
- await root.all().find(value=>value.textContent==="＋").emit("click");assert.equal(pdfReset.textContent,"125%");assert.equal(iframe.style.transform,"scale(1.25)");assert.equal(stage.style.width,"125%");
+ const pdfZoom=root.querySelector(".report-gallery-zoom"),pdfReset=root.querySelector(".report-gallery-reset");
+ assert.equal(pdfZoom.tagName,"INPUT");assert.match(pdfReset["aria-label"],/100%/);
+ await root.all().find(value=>value.textContent==="＋").emit("click");assert.equal(pdfZoom.value,"125%");assert.equal(iframe.style.transform,"scale(1.25)");assert.equal(stage.style.width,"125%");
+ pdfZoom.value="１４２.５％";await pdfZoom.emit("input");await pdfZoom.emit("keydown",{key:"Enter"});
+ assert.equal(pdfZoom.value,"142.5%");assert.equal(iframe.style.transform,"scale(1.425)");
+ pdfZoom.value="invalid";await pdfZoom.emit("input");await pdfZoom.emit("blur");assert.equal(pdfZoom.value,"142.5%");
  assert.equal(iframe.src,"/local/verified/PDF#toolbar=1","PDF zoom navigated/reloaded the original document");
  assert.equal(tiles()[0].querySelector(".report-gallery-status").hidden,true);assert.equal(tiles()[0].querySelector(".report-gallery-status").textContent,"");assert.equal(tiles()[0].querySelector(".report-gallery-caption").textContent,"1");
  assert.equal(tiles()[1].querySelector(".report-gallery-status").hidden,false);assert.equal(tiles()[1].querySelector(".report-gallery-status").textContent,"等待下載");
  const checkbox=root.querySelector("input");
  items[1]={...items[1],status:"ready"};g.update(payload(items,[pdf,image]));
  assert.equal(viewport.firstElementChild,stage,"appended ready image recreated the PDF stage");assert.equal(stage.firstElementChild,iframe,"appended ready image recreated the PDF frame");assert.equal(viewport.scrollTop,123);
- assert.equal(root.querySelector(".report-gallery-zoom"),pdfReset);assert.equal(pdfReset.textContent,"125%","progress reset PDF zoom");await pdfReset.emit("click");assert.equal(iframe.style.transform,"scale(1)");assert.equal(pdfReset.textContent,"100%");assert.equal(iframe.src,"/local/verified/PDF#toolbar=1");
+ assert.equal(root.querySelector(".report-gallery-zoom"),pdfZoom);assert.equal(pdfZoom.value,"142.5%","progress reset PDF zoom");await pdfReset.emit("click");assert.equal(iframe.style.transform,"scale(1)");assert.equal(pdfZoom.value,"100%");assert.equal(iframe.src,"/local/verified/PDF#toolbar=1");
  assert.equal(root.querySelector("input"),checkbox,"progress replaced comparison selection control");assert.equal(checkbox.checked,true);
  assert.equal(s.sources.length,0,"offscreen thumbnail eagerly decoded an original image");
  await tiles()[1].emit("click");const mainImage=viewport.firstElementChild;
@@ -62,7 +67,9 @@ async function galleryTests(){
  const plus=root.all().find(value=>value.textContent==="＋");await plus.emit("click");viewport.scrollTop=44;
  items.push({ref_key:"last",ordinal:3,status:"ready",kind:"image"});g.update(payload(items,[pdf,image,last]));
  assert.equal(viewport.firstElementChild,mainImage);assert.equal(mainImage.style.width,"1200px");assert.equal(viewport.scrollTop,44);
- const imageReset=root.querySelector(".report-gallery-zoom");assert.equal(imageReset.tagName,"BUTTON");await imageReset.emit("click");assert.equal(mainImage.style.width,"600px");assert.equal(imageReset.textContent,"25%");assert.equal(viewport.firstElementChild,mainImage,"reset replaced the original image");
+ const imageZoom=root.querySelector(".report-gallery-zoom"),imageReset=root.querySelector(".report-gallery-reset");
+ imageZoom.value="37.5";await imageZoom.emit("input");await imageZoom.emit("blur");assert.equal(mainImage.style.width,"900px");
+ await imageReset.emit("click");assert.equal(mainImage.style.width,"600px");assert.equal(imageZoom.value,"25%");assert.equal(viewport.firstElementChild,mainImage,"reset replaced the original image");
  assert.equal(tiles()[1]["aria-pressed"],"true","new attachment stole selection");
  s.observers[0].callback([{target:tiles()[1],isIntersecting:true}]);await tick();
  assert.deepEqual(s.sources,["/local/verified/IMAGE"]);assert.deepEqual(s.draws[0],[0,0,240,160]);
@@ -101,24 +108,24 @@ async function imageFitTests(){
  const resize=(width,height)=>{Object.assign(viewport,{clientWidth:width,clientHeight:height});sizeObserver.callback();};
  const load=async (width,height)=>{const file=viewport.firstElementChild;Object.assign(file,{naturalWidth:width,naturalHeight:height});await file.emit("load");return file;};
  assert.equal(sizeObserver.target,viewport);
- assert.equal(percentage().textContent,"…");assert.equal(step("＋").disabled,true);
+ assert.equal(percentage().value,"");assert.equal(percentage().disabled,true);assert.equal(step("＋").disabled,true);
  let fitWidth=step("最適寬度"),fitHeight=step("最適高度");
  assert.equal(fitWidth.disabled,true);assert.equal(fitHeight.disabled,true);
  const original=await load(740,1900),initialWidth=parseFloat(original.style.width);
- assert.equal(percentage().textContent,"26%");assert.equal(step("＋").disabled,false);
+ assert.equal(percentage().value,"26.26%");assert.equal(step("＋").disabled,false);
  assert.ok(initialWidth<=982&&initialWidth*1900/740<=499,"fit cropped the portrait image vertically");
  assert.ok(initialWidth*1900/740>498,"fit did not use the available height");
- for(const expected of ["50%","75%","100%"]){await step("＋").emit("click");assert.equal(percentage().textContent,expected);}
+ for(const expected of ["50%","75%","100%"]){await step("＋").emit("click");assert.equal(percentage().value,expected);}
  assert.equal(original.style.width,"740px","100% is not the original image width");
  viewport.scrollTop=111;resize(982,760);assert.equal(original.style.width,"740px","viewport resize discarded manual zoom");
  assert.equal(viewport.scrollTop,111);
  assert.deepEqual(s.domSources,["/local/verified/PORTRAIT"],"zoom reloaded the image");
  await tiles[1].emit("click");const smallImage=await load(120,90);assert.equal(smallImage.style.width,"120px","fit enlarged a small original");
  await tiles[0].emit("click");const reopened=await load(740,1900);
- assert.equal(percentage().textContent,"100%");assert.equal(viewport.scrollTop,111,"returning to an attachment lost the manual scroll position");
- const reset=percentage();assert.match(reset["aria-label"],/回到最適比例/);await reset.emit("click");
- assert.equal(reopened.style.width,"296px");assert.equal(reset.textContent,"40%");assert.equal(viewport.scrollTop,0);
- resize(148,760);assert.equal(reopened.style.width,"148px");assert.equal(reset.textContent,"20%");
+ assert.equal(percentage().value,"100%");assert.equal(viewport.scrollTop,111,"returning to an attachment lost the manual scroll position");
+ const reset=root.querySelector(".report-gallery-reset");assert.match(reset["aria-label"],/回到最適比例/);await reset.emit("click");
+ assert.equal(reopened.style.width,"296px");assert.equal(percentage().value,"40%");assert.equal(viewport.scrollTop,0);
+ resize(148,760);assert.equal(reopened.style.width,"148px");assert.equal(percentage().value,"20%");
  assert.equal(s.context.document.activeElement,reset,"fitting replaced the focused reset button");
  await step("−").emit("click");assert.ok(parseFloat(reopened.style.width)<148,"zoom out from a fit below 25% enlarged the image");
  assert.equal(viewport.firstElementChild,reopened);

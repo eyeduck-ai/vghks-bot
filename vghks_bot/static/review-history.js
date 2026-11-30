@@ -97,7 +97,7 @@ window.ReviewHistoryUI=(()=>{
  }
  function coverage(content,result){
   const value=result.coverage||{};
-  if(context.resource==="numeric")content.append(node("p","歷年數值索引約自 "+value.numeric_start+" 起；更早門診可由歷次就診選取後補查。","caption"));
+  if(context.resource==="numeric")content.append(node("p","歷年數值索引約自 "+value.numeric_start+" 起。已保存的單次眼科門診數值也會顯示在下方。","caption"));
  }
  function render(result,{loading=false}={}){
   if(!active())return;
@@ -118,8 +118,19 @@ window.ReviewHistoryUI=(()=>{
   }
   if(context.resource==="numeric"||context.resource==="case_numeric"){
    content.replaceChildren();
-   appendNumericTables(content,data.tables||[]);
-   if(context.resource==="numeric")content.append(action("從歷次就診選擇更早報告",()=>jump("visits")));
+   const reports=data.case_reports||[];
+   if(data.tables?.length||!reports.length)appendNumericTables(content,data.tables||[]);
+   if(context.resource==="numeric"){
+    if(reports.length){
+     const group=node("section");group.append(node("h3","眼科門診補查"));
+     for(const report of reports){
+      const visit=node("details");visit.append(node("summary",[report.date,report.section].filter(Boolean).join(" · ")));
+      visit.open=reports.length===1;appendNumericTables(visit,report.tables);group.append(visit);
+     }
+     content.append(group);
+    }
+    content.append(action("從歷次就診選擇單次數值報告",()=>jump("visits")));
+   }
   }else if(context.resource==="orders"||context.resource==="case_orders"){
    if(!orderView||orderView.readOnly!==!!root.read_only){orderView?.dispose();content.replaceChildren();orderView=renderOrders(content);}
    orderView.update(data);

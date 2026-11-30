@@ -10,7 +10,7 @@ from vghks_bot.analysis_export import _csv
 from vghks_bot.analysis_numeric import CATARACT_NUMERIC_EXAMS, extract_tables
 from vghks_bot.analysis_store import AnalysisStore
 from vghks_bot.bot import BotApplication
-from vghks_bot.numeric_measurements import enrich_rows
+from vghks_bot.numeric_measurements import PARSER_VERSION, enrich_rows
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings
 
@@ -84,6 +84,24 @@ class NumericStructureTests(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual(len(CATARACT_NUMERIC_EXAMS), 15)
 
+    def test_single_encounter_report_preserves_older_measurement_dates(self):
+        data = {"case": {"visit_date": "2026-09-11"}, "tables": [
+            {"title": "Va", "headers": ["測量日", "OD"],
+             "rows": [["2024-01-01", "0.3"], ["", "0.2"]]},
+            {"title": "Va", "headers": ["項目", "日期", "日期"],
+             "column_paths": [["項目"], ["日期", "113/02/02"], ["日期", "2025-02-02"]],
+             "rows": [["Va OD", "0.5", "0.6"]]},
+            {"title": "Va 2025-03-03", "headers": ["OD"], "rows": [["0.7"]]},
+            {"title": "Va", "headers": ["OD"], "rows": [["0.8"]]},
+        ]}
+        rows = enrich_rows(extract_tables(data, "numeric-case:synthetic"))
+        self.assertEqual([(row["date"], row["cells"][0]["raw"]) for row in rows], [
+            ("2024-01-01", "0.3"), ("", "0.2"), ("2024-02-02", "0.5"),
+            ("2025-02-02", "0.6"), ("2025-03-03", "0.7"), ("2026-09-11", "0.8"),
+        ])
+        self.assertEqual([row["measurements"][0]["date"] for row in rows], [row["date"] for row in rows])
+        self.assertTrue(rows[1]["unparsed"])
+
     def test_projection_persist_restart_legacy_readonly_version_refresh_and_delete(self):
         with tempfile.TemporaryDirectory() as folder:
             app = BotApplication(Settings(), Path(folder), BotSyntheticSDK)
@@ -105,9 +123,9 @@ class NumericStructureTests(unittest.TestCase):
                 app.read_only = False
                 work.analysis.results({"cohort_id": cohort["id"], "mrn": "TEST001", "module": "cataract"})
                 self.assertIsNotNone(store.step("TEST001", "numeric-structured:numeric-history"))
-                with patch("vghks_bot.numeric_measurements.PARSER_VERSION", 2):
+                with patch("vghks_bot.numeric_measurements.PARSER_VERSION", PARSER_VERSION + 1):
                     rows = store.numeric_rows(store.step("TEST001", "numeric-history"))
-                    self.assertEqual(rows[0]["parser_version"], 2)
+                    self.assertEqual(rows[0]["parser_version"], PARSER_VERSION + 1)
                 old = store.numeric_rows(store.step("TEST001", "numeric-history"))
                 changed = report()
                 changed["tables"][0]["rows"][0][1] = "-1.00 -1.00 X 170"

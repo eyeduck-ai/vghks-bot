@@ -17,6 +17,7 @@ OCR_MODEL_NAME = "ppocr-v6-small"
 BUNDLED_OCR_MODELS = "biometry_models"
 BIOMETRY_VARIANT_FILE = "biometry_variant.txt"
 BIOMETRY_EXECUTABLES = {"basic": "VGHKS-bot.exe", "lite": "VGHKS-bot-pdf.exe", "full": "VGHKS-bot-ocr.exe"}
+BIOMETRY_VARIANT_LABELS = {"basic": "基本版", "lite": "文字 PDF 版", "full": "離線 OCR 版", "source": "原始碼版"}
 _COUNT_MODE = "--internal-biometry-page-count"
 EXTRACTION_CATEGORIES = ("biometry", "iol", "all")
 

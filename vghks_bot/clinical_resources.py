@@ -361,7 +361,6 @@ class ClinicalResources:
     @classmethod
     def cached_numeric(cls, app, mrn, case, *, allow_stale=False, allow_partial=False):
         """One local-only compatibility reader, with exactly the live cache guards."""
-        from .analysis_fetch import validate_case_report
         from .review import case_key
 
         if not isinstance(case, VisitCase) or case.patient_mrn != mrn or not case.visit_date:
@@ -369,6 +368,15 @@ class ClinicalResources:
         record_id = case_key(case)
         step = app.analysis.store.step(mrn, "numeric-case:" + digest(case.identity))
         document = app.review.db.get("numeric", record_id, required=False)
+        return cls.select_cached_numeric(mrn, case, step, document, allow_stale=allow_stale,
+                                         allow_partial=allow_partial)
+
+    @classmethod
+    def select_cached_numeric(cls, mrn, case, step, document, *, allow_stale=False, allow_partial=False):
+        from .analysis_fetch import validate_case_report
+        from .review import case_key
+
+        record_id = case_key(case)
         if document and (document.get("mrn") != mrn or document.get("record_id") != record_id):
             return None
         if not allow_partial and any(saved and saved.get("assessment", {}).get("complete") is False for saved in (document, step)):

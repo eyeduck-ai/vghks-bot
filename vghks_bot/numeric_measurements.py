@@ -5,7 +5,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation, localcontext
 
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 REFRACTION = {"驗光-散瞳前", "驗光-散瞳後", "配鏡"}
 REF_FIELDS = ("sph", "cyl", "axis", "se")
 KM_FIELDS = ("k1", "r1", "axis1", "k2", "r2", "axis2", "cyl", "cyl_axis", "kavg")

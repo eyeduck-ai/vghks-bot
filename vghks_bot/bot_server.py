@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .activity import search as search_activity
+from .biometry import biometry_variant
 from .google_sheets import SheetError, SheetUnavailable
 from .jobs import BusyError
 from .launcher import CHALLENGE_HEADER, REOPEN_HEADER, REOPEN_PATH, signature, valid_token
@@ -22,6 +23,7 @@ from .workbench import snapshot, status
 
 class BotServer(LocalServer):
     def __init__(self, port, application, database_manager=None):
+        self.variant = biometry_variant()
         super().__init__(port, application)
         self.RequestHandlerClass = BotHandler
         self.database_manager = database_manager
@@ -83,10 +85,15 @@ class BotHandler(Handler):
                     or not hmac.compare_digest(proof, signature(self.server.launcher_token, challenge))):
                 self.reply(401, {"error": "請由 EXE 開啟的頁面進入。"})
                 return
+            if self.server.application.closing:
+                self.reply(503, {"error": "程式正在結束。"})
+                return
             launch_token = self.server.application.launch_token
-            self.reply(200, {"application": "VGHKS-bot",
-                             "launch_token": launch_token,
-                             "proof": signature(self.server.launcher_token, challenge + ":" + launch_token)})
+            signed_launch = challenge + ":" + launch_token
+            variant = self.server.variant
+            self.reply(200, {"application": "VGHKS-bot", "launch_token": launch_token, "variant": variant,
+                             "proof": signature(self.server.launcher_token, signed_launch),
+                             "variant_proof": signature(self.server.launcher_token, signed_launch + ":" + variant)})
             return
         assets = {"/": ("bot.html", "text/html; charset=utf-8"),
                   "/bot.js": ("bot.js", "text/javascript; charset=utf-8"),

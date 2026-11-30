@@ -1011,10 +1011,13 @@ $("#reconnectForm").addEventListener("submit",event=>{event.preventDefault();if(
  }catch(error){if(attempt===reconnectRevision&&context===root.context){$("#reconnectError").textContent=error.message||"重新連線失敗。";$("#reconnectError").hidden=false;}}
  finally{accountTransition=false;window.AccountSwitcher.busy();button.disabled=false;applyReadonly();}})();
 });
-$("#exit").addEventListener("click",()=>act(async()=>{
- if(!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再結束程式。");
- await flushCataractReviews("結束程式");
- clearTimeout(draftTimer);if(!root.read_only)await api("/draft/save",draftValue());
+for(const button of [$("#exit"),$("#entryExit")])button.addEventListener("click",()=>act(async()=>{
+ if(!root)return;
+ if(account){
+  if(!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再結束程式。");
+  await flushCataractReviews("結束程式");
+  clearTimeout(draftTimer);if(!root.read_only)await api("/draft/save",draftValue());
+ }
  await ra("/shutdown",{});stopped=true;document.body.replaceChildren(empty("VGHKS-bot 已結束，資料與任務進度已保留。"));
 }));
 $("#dateMode").addEventListener("change",dateMode);$("#startDate").addEventListener("change",dateMode);
@@ -1092,5 +1095,5 @@ async function poll(){
  if(!stopped)pollTimer=setTimeout(poll,window.WorkspacePoll?.active()?2000:10000);
 }
 document.addEventListener("visibilitychange",()=>{window.WorkspacePoll?.visibility();clearTimeout(pollTimer);if(!document.hidden&&!pollBusy&&!stopped)void poll();});
-async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");window.ClinicalUI?.configurePatientNames?.(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);$("#version").textContent=$("#sidebarVersion").textContent="v"+root.version;renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
+async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);$("#version").textContent=$("#sidebarVersion").textContent=ClinicalUI.versionLabel(root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
 initialize().catch(e=>say(e.message,true));

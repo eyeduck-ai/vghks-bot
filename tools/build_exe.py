@@ -24,20 +24,21 @@ from tools.verify_repository import (  # noqa: E402
     check_core_installation,
     check_sdk_installation,
 )
+from vghks_bot import __version__  # noqa: E402
 from vghks_bot.biometry import (  # noqa: E402
     BIOMETRY_EXECUTABLES,
     BIOMETRY_VARIANT_FILE,
+    BIOMETRY_VARIANT_LABELS,
     BUNDLED_OCR_MODELS,
     OCR_MODEL_NAME,
 )
 from vghks_bot.settings import Settings  # noqa: E402
 
 
-def notices() -> Path:
+def notices(directory: Path = ROOT / ".build" / "licenses") -> Path:
     sdk_commit = check_sdk_installation()
     core_commit = check_core_installation()
     biometry_commit = check_biometry_installation()
-    directory = ROOT / ".build" / "licenses"
     directory.mkdir(parents=True, exist_ok=True)
     parts = ["Third-party notices for VGHKS-bot\n", f"vghks-sdk commit {sdk_commit}\n",
              f"vghks-sheet-core commit {core_commit}\n", f"biometry-parser commit {biometry_commit}\n"]
@@ -87,6 +88,32 @@ def pdf_flags(variant):
     return flags
 
 
+def write_windows_version(path, variant, filename):
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo,
+        StringFileInfo,
+        StringStruct,
+        StringTable,
+        VarFileInfo,
+        VarStruct,
+        VSVersionInfo,
+    )
+
+    version = tuple(map(int, __version__.split("."))) + (0,)
+    fields = {
+        "FileDescription": f"VGHKS-bot {BIOMETRY_VARIANT_LABELS[variant]}",
+        "FileVersion": __version__,
+        "OriginalFilename": filename,
+        "ProductName": "VGHKS-bot",
+        "ProductVersion": __version__,
+    }
+    info = VSVersionInfo(FixedFileInfo(filevers=version, prodvers=version), [
+        StringFileInfo([StringTable("040404b0", [StringStruct(key, value) for key, value in fields.items()])]),
+        VarFileInfo([VarStruct("Translation", [0x0404, 1200])]),
+    ])
+    path.write_text(str(info), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--defaults", type=Path, help="Optional private JSON defaults to embed")
@@ -104,6 +131,7 @@ def main():
         defaults = Path(directory) / "defaults.json"
         defaults.write_text(json.dumps(asdict(settings), ensure_ascii=False), encoding="utf-8")
         marker = Path(directory) / BIOMETRY_VARIANT_FILE
+        version_resource = Path(directory) / "windows-version.txt"
         environment = os.environ.copy()
         environment["PYINSTALLER_CONFIG_DIR"] = str(ROOT / ".build" / "pyinstaller-cache")
         license_directory = notices()
@@ -114,6 +142,7 @@ def main():
             "--distpath", str(ROOT / "dist"),
             "--workpath", str(ROOT / ".build" / "pyinstaller"), "--specpath", str(ROOT / ".build"),
             "--additional-hooks-dir", str(ROOT / "tools" / "pyinstaller_hooks"),
+            "--version-file", str(version_resource),
             "--paths", str(ROOT), *static_flags,
             "--add-data", f"{defaults};vghks_bot", "--add-data", f"{marker};vghks_bot",
             "--add-data", f"{license_directory / 'THIRD_PARTY_NOTICES.txt'};vghks_bot/licenses",
@@ -122,6 +151,7 @@ def main():
         for variant in variants:
             filename = BIOMETRY_EXECUTABLES[variant]
             marker.write_bytes(variant.encode("ascii") + b"\n")
+            write_windows_version(version_resource, variant, filename)
             subprocess.run([*command, "--name", Path(filename).stem, *pdf_flags(variant), str(ROOT / "run.py")],
                            cwd=ROOT, env=environment, check=True)
             executable = ROOT / "dist" / filename

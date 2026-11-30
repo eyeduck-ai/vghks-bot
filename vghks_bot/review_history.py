@@ -12,7 +12,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from zipfile import ZIP_STORED, ZipFile
 
-from vghks_sdk import AuthenticationError, SoapRecord, VisitCase
+from vghks_sdk import AuthenticationError, SoapRecord, VisitCase, assess_data
 from vghks_sdk.core.errors import error_info
 from vghks_sdk.models import (
     NumericHistoryFilter,
@@ -34,10 +34,13 @@ from .analysis_fetch import (
     validate_patient,
     visit_detail_params,
 )
+from .analysis_numeric import eye_numeric_history_days
 from .analysis_store import digest
+from .clinical_resources import ClinicalResources
 from .connection_state import should_pause
 from .downloads import filename
 from .encoding import report_attachment_downloads
+from .ophthalmic_orders import is_eye_visit, latest_eye_outpatient
 from .order_display import display_group
 from .progress import progress
 from .report_cache import branch_complete, result_complete
@@ -294,6 +297,57 @@ class ReviewHistory:
         groups = self._groups(mrn, self._order_sources(mrn))
         return groups, max(step["saved_at"] for step in steps if step)
 
+    def saved_eye_numeric_cases(self, mrn, steps):
+        visits, _ = self._visits(mrn)
+        cases, last_day = {}, today()
+        for raw in visits or []:
+            if not is_eye_visit(raw):
+                continue
+            case = model(VisitCase, raw)
+            if case.patient_mrn == mrn and case.case_type == "O" and case.visit_date and case.visit_date <= last_day:
+                cases.setdefault(self._case_key(case), case)
+        documents = {item["id"]: item for item in self.review.db.documents("numeric", keys=cases)} if cases else {}
+        for key, case in cases.items():
+            source = "numeric-case:" + digest(case.identity)
+            acquired = ClinicalResources.select_cached_numeric(mrn, case, steps.get(source), documents.get(key),
+                                                               allow_stale=True, allow_partial=True)
+            if acquired:
+                yield source, key, case, acquired
+
+    def _numeric_history(self, mrn):
+        steps = {step["key"]: step for step in self.store.steps(mrn, "numeric")}
+        history = steps.get("numeric-history")
+        saved_at = history["saved_at"] if history else ""
+        supplements = []
+        for _, key, case, acquired in self.saved_eye_numeric_cases(mrn, steps):
+            if any(table.get("rows") for table in acquired.value.get("tables", [])):
+                supplements.append({"id": key, "date": case.visit_date.isoformat(),
+                                    "section": case.section_name or case.section_code,
+                                    "tables": acquired.value["tables"]})
+                saved_at = max(saved_at, acquired.saved_at)
+        if not history and not supplements:
+            return None, ""
+        payload = history["payload"] if history else {"mrn": mrn, "tables": []}
+        return {**payload, "case_reports": sorted(supplements, key=lambda row: (row["date"], row["id"]),
+                                                  reverse=True)}, saved_at
+
+    def _numeric_visits(self, mrn):
+        # A complete cached index can also establish that there is no eye visit.
+        if not all(order_index_complete(step) for step in self._index_steps(mrn, "visits")):
+            return None
+        return self._visits(mrn)[0]
+
+    def _numeric_complete(self, mrn, step):
+        if not order_index_complete(step):
+            return False
+        if eye_numeric_history_days(step["payload"]):
+            return True
+        visits = self._numeric_visits(mrn)
+        if visits is None:
+            return False
+        latest = latest_eye_outpatient(visits, mrn)
+        return latest is None or ClinicalResources.cached_numeric(self.app, mrn, latest, allow_stale=True) is not None
+
     def order_selection(self, values, *, limit):
         if values.get("resource") not in ORDER_LIST_RESOURCES:
             raise ValueError("請從醫囑清單勾選。")
@@ -318,8 +372,7 @@ class ReviewHistory:
         if resource == "scan_asset":
             return self.app.scans.asset_data(mrn, reference), ""
         if resource == "numeric":
-            step = self.store.step(mrn, "numeric-history")
-            return (step["payload"], step["saved_at"]) if step else (None, "")
+            return self._numeric_history(mrn)
         if resource in ORDER_LIST_RESOURCES:
             groups, saved = self._order_list(mrn, resource, reference)
             return (self._public_orders(groups), saved) if groups is not None else (None, "")
@@ -382,7 +435,8 @@ class ReviewHistory:
             display_chronic_prescriptions(data)
         index_steps = self._index_steps(mrn, resource, reference)
         issues = [issue for step in index_steps if step for issue in step.get("assessment", {}).get("issues", [])]
-        complete = (all(order_index_complete(step) for step in index_steps) if index_steps else
+        complete = (self._numeric_complete(mrn, index_steps[0]) if resource == "numeric" else
+                    all(order_index_complete(step) for step in index_steps) if index_steps else
                     data["history_loaded"] if resource == "scans" else
                     bool(data is not None and result_complete(data, self.store)) if resource == "order_report" else
                     data is not None)
@@ -465,8 +519,60 @@ class ReviewHistory:
             name = filename(f"{NAMES[resource]}-原檔-{today().isoformat()}", "application/zip")
             yield path, name, count, len(missing)
 
+    def _fetch_numeric_history(self, task, state):
+        mrn, force = task["mrn"], task.get("force", False)
+        history = self.store.step(mrn, "numeric-history")
+        result = {"resource": "numeric", "reference": "", "cached": True, "status": "ready"}
+        if not force and self._numeric_complete(mrn, history):
+            return result
+        if force or not order_index_complete(history):
+            with self.app.sdk_factory(self.app.settings) as sdk:
+                report = sdk.records.get_numeric_history(mrn, NumericHistoryFilter())
+            if report.mrn != mrn:
+                raise ValueError("歷年數值報告病人不符。")
+            history = {"payload": clean(report), "assessment": clean(assess_data(report))}
+            self.store.save_step(mrn, "numeric-history", "numeric", history["payload"], self.app.username,
+                                 assessment=history["assessment"])
+            result["cached"] = False
+        if not order_index_complete(history):
+            result["status"] = "partial"
+        if eye_numeric_history_days(history["payload"]):
+            return result
+        try:
+            if state:
+                state.check_cancel()
+                self.review.report(state, task, stage="已保存歷年數值 · 核對眼科門診")
+            visits = self._numeric_visits(mrn)
+            if force or visits is None:
+                acquired = self.app.resources.visits(mrn)
+                visits = acquired.value
+                result["cached"] = result["cached"] and acquired.source != "network"
+                if acquired.assessment.get("complete") is False:
+                    return {**result, "status": "partial", "issues": acquired.assessment.get("issues", [])}
+            latest = latest_eye_outpatient(visits, mrn)
+            if latest is None:
+                return result
+            if not force and ClinicalResources.cached_numeric(self.app, mrn, latest, allow_stale=True):
+                return result
+            if state:
+                state.check_cancel()
+                self.review.report(state, task, stage="補查最新眼科門診數值")
+            acquired = self.app.resources.case_numeric(mrn, latest, force=force)
+            result["cached"] = result["cached"] and acquired.source != "network"
+            if acquired.assessment.get("complete") is False:
+                return {**result, "status": "partial", "issues": acquired.assessment.get("issues", [])}
+        except (Cancelled, StorageError):
+            raise
+        except Exception as exc:
+            if should_pause(exc):
+                raise
+            return {**result, "status": "partial", "issues": [clean(error_info(exc))]}
+        return result
+
     def execute(self, task, state=None):
         mrn, resource, reference = task["mrn"], task["resource"], task.get("reference", "")
+        if resource == "numeric":
+            return self._fetch_numeric_history(task, state)
         if resource == "scans":
             if task.get("backfill"):
                 from .review import case_key
@@ -499,17 +605,6 @@ class ReviewHistory:
         if resource == "visits":
             cases, _ = self.review.cases(mrn, force=True)
             self.store.save_step(mrn, "visits", "visits", clean(cases), self.app.username)
-        elif resource == "numeric":
-            from vghks_sdk import assess_data
-
-            with self.app.sdk_factory(self.app.settings) as sdk:
-                report = sdk.records.get_numeric_history(mrn, NumericHistoryFilter())
-            if report.mrn != mrn:
-                raise ValueError("歷年數值報告病人不符。")
-            assessment = clean(assess_data(report))
-            self.store.save_step(mrn, "numeric-history", "numeric", clean(report), self.app.username, assessment=assessment)
-            if assessment.get("complete") is False:
-                return {"status": "partial", "cached": False, "resource": resource, "reference": reference}
         elif resource == "orders":
             if not self._visits(mrn)[0]:
                 self.review.cases(mrn)

@@ -71,6 +71,39 @@ class LauncherTests(unittest.TestCase):
             browser.assert_not_called()
             self.assertIn(self.url, output.getvalue())
 
+    def test_different_variant_requires_exiting_the_current_owner(self):
+        before = self.manager.catalog_path.read_bytes()
+        with (patch("sys.argv", ["VGHKS-bot-pdf.exe", "--data-dir", str(self.home)]),
+              patch("sys.stderr", new_callable=io.StringIO) as output,
+              patch.object(app, "biometry_variant", return_value="lite"),
+              patch.object(app, "BotServer") as second_server,
+              patch.object(app.webbrowser, "open") as browser):
+            self.assertEqual(app.main(), 1)
+            self.assertIn("原始碼版", output.getvalue())
+            self.assertIn("按「結束程式」，再開啟文字 PDF 版", output.getvalue())
+            second_server.assert_not_called()
+            browser.assert_not_called()
+        self.assertEqual(running_url(self.home), self.url)
+        self.assertEqual(self.manager.catalog_path.read_bytes(), before)
+
+    def test_variants_require_verified_metadata_and_legacy_url_remains_usable(self):
+        challenge = secrets.token_urlsafe(32)
+        token = self.manager.current.launch_token
+        signed_launch = challenge + ":" + token
+        secret = self.server.launcher_token
+        legacy = {"application": "VGHKS-bot", "launch_token": token, "proof": signature(secret, signed_launch)}
+        with (patch("vghks_bot.launcher.secrets.token_urlsafe", return_value=challenge),
+              patch("vghks_bot.launcher.http.client.HTTPConnection") as connection):
+            response = connection.return_value.getresponse.return_value = Mock(status=200)
+            response.read.return_value = json.dumps(legacy).encode()
+            self.assertEqual(running_url(self.home), self.url)
+            with self.assertRaisesRegex(StorageError, "舊版 VGHKS-bot"):
+                running_url(self.home, expected_variant="lite")
+
+            response.read.return_value = json.dumps({**legacy, "variant": "lite",
+                "variant_proof": signature(secret, signed_launch + ":basic")}).encode()
+            self.assertIsNone(running_url(self.home, expected_variant="lite"))
+
     def test_waits_for_first_process_to_publish_its_endpoint(self):
         path = self.home / INSTANCE_FILE
         record = path.read_bytes()

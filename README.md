@@ -7,7 +7,7 @@ VGHKS 院內系統的本機工作台，提供 Windows 單檔 EXE、瀏覽器介�
 ## 下載與更新
 
 1. 從 [Releases](https://github.com/eyeduck-ai/vghks-bot/releases/latest) 選擇基本版 `VGHKS-bot.exe`、文字 PDF 版 `VGHKS-bot-pdf.exe`，或離線 OCR 版 `VGHKS-bot-ocr.exe`。也可下載對應的 Windows x64 ZIP。將 EXE 放在可寫入的資料夾。
-2. 更新前按側欄「結束程式」，更換 EXE 並保留同層完整的 `VGHKS-bot-data/`。
+2. 更新或切換版本前，在登入頁或側欄按「結束程式」，再開啟目標 EXE 並保留同層完整的 `VGHKS-bot-data/`。登入頁與側欄會顯示目前正在執行的版本和類型。
 3. 執行 EXE 開啟本機介面。院內功能需要醫院網路及有效帳號；Google 刀表可獨立連線。
 
 關閉瀏覽器不會停止程式，再次執行 EXE 可重新開啟介面。多帳號各自保存資料、憑證與院內工作階段。資料目錄含可攜式憑證及解密資訊，請連同病歷視為私人資料保管；發布包不包含這些內容。

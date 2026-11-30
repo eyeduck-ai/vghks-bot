@@ -226,8 +226,11 @@ dialog.saved-sets-dialog{width:min(540px,94vw);padding:20px 22px}
  .review-page .review-detail{height:auto;max-height:none}.tool-heading{gap:6px 10px}
  .review-page>.page-heading .actions{max-width:none;gap:4px}.review-retrieval>.caption{min-width:0;flex-basis:100%}
 }
-.sidebar-header{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:14px;min-width:0}
+.sidebar-header{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-bottom:14px;min-width:0}
 .sidebar-header .brand{font-size:21px;line-height:1.25;margin:0}
+#sidebarVersion{color:var(--muted);font-size:11px}
+.entry .entry-program{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.entry .entry-program small{display:block;margin:0 6px 0 0}
 button.panel-toggle.icon-button{width:30px;min-width:30px;min-height:30px;flex:0 0 30px;padding:4px!important;border-color:transparent;background:transparent;color:var(--green)}
 button.panel-toggle.icon-button:hover{background:#dce8d7;border-color:#c4d4bd}
 @media(pointer:coarse){button.panel-toggle.icon-button{width:44px;min-width:44px;min-height:44px;flex-basis:44px;padding:10px!important}}
@@ -259,7 +262,6 @@ button.panel-toggle.icon-button:hover{background:#dce8d7;border-color:#c4d4bd}
  :root[data-density] .sidebar .surgery-nav{margin-top:3px;padding-top:3px}
  :root[data-density] .sidebar .other-systems{margin-top:3px;padding-top:3px}
  :root[data-density] .sidebar-bottom{padding-top:3px}
- :root[data-density] #sidebarVersion{display:none}
 }
 :root[data-density] .account-trigger{display:flex;align-items:center;gap:6px;width:100%;min-width:0;min-height:32px;flex-shrink:0;text-align:left;white-space:nowrap;padding:5px 8px;margin:0 0 14px;border:1px solid #bdcdb7;border-radius:5px;background:#f6f9f2;color:var(--ink);font-size:12px;line-height:20px}
 :root[data-density] .account-trigger:hover,:root[data-density] .account-trigger[aria-expanded=true]{background:#eaf2e4;border-color:#93aa89}

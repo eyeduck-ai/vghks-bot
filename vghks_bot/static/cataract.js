@@ -642,7 +642,7 @@ window.CataractUI = (() => {
 
   function imagePreview(asset, url, title) {
     const views = currentState.imageViews;
-    if (!views.has(asset.digest)) views.set(asset.digest, {fit:true, zoom:1, left:0, top:0});
+    if (!views.has(asset.digest)) views.set(asset.digest, {fit:"best", zoom:1, left:0, top:0});
     const view = views.get(asset.digest);
     const box = el("div", undefined, "cataract-asset cataract-image-preview");box.dataset.digest = asset.digest;
     const tools = el("div", undefined, "cataract-image-tools"), controls = el("div", undefined, "cataract-image-zoom");
@@ -662,36 +662,39 @@ window.CataractUI = (() => {
       if (!box.isConnected || fit === null) return;
       if (view.fit) view.zoom = fit;
       file.style.width = Math.floor(file.naturalWidth * view.zoom * 100) / 100 + "px";
-      const percent = Math.round(view.zoom * 100) || +(view.zoom * 100).toPrecision(2);
-      reset.textContent = percent + "%";
-      reset.setAttribute("aria-label", `目前縮放 ${percent}%，回到最適比例`);
-      for (const control of [less, reset, more, ...fitButtons]) control.disabled = false;
+      zoomInput.showScale(view.zoom);
+      for (const control of [less, zoomInput, more, ...fitButtons]) control.disabled = false;
       for (const control of fitButtons) control.setAttribute("aria-pressed", String(view.fit === control.dataset.fit));
       if (!restored) {viewport.scrollLeft = view.left;viewport.scrollTop = view.top;restored = true;}
     }
-    function step(direction) {
+    function setScale(scale) {
       const fit = fitScale();
       if (fit === null) return;
+      view.fit = false;view.zoom = Math.max(Math.min(.01, fit / 2), Math.min(4, scale));apply();
+    }
+    function step(direction) {
       const small = view.zoom < .25 || view.zoom === .25 && direction < 0;
       const next = small ? direction < 0 ? view.zoom * .8 : Math.min(.25, view.zoom * 1.25)
         : (direction > 0 ? Math.floor(view.zoom * 4 + 1e-9) + 1 : Math.ceil(view.zoom * 4 - 1e-9) - 1) / 4;
-      view.fit = false;view.zoom = Math.max(Math.min(.01, fit / 2), Math.min(4, next));apply();
+      setScale(next);
     }
     const less = button("−", () => step(-1)), more = button("＋", () => step(1));
     less.setAttribute("aria-label", "縮小圖片");less.title = "縮小圖片";
     more.setAttribute("aria-label", "放大圖片");more.title = "放大圖片";
-    const reset = button("…", () => {view.fit = true;view.left = view.top = 0;viewport.scrollLeft = viewport.scrollTop = 0;apply();});
-    reset.className = "cataract-image-fit";reset.title = "回到最適比例";reset.setAttribute("aria-label", "回到最適比例");
-    const fitButtons = [["width", "最適寬度"], ["height", "最適高度"]].map(([mode, label]) => {
+    const zoomInput = ClinicalUI.zoomInput("cataract-image-percent", "圖片縮放百分比", setScale);
+    const fitButtons = [["width", "最適寬度"], ["height", "最適高度"], ["best", "最適比例"]].map(([mode, label]) => {
       const control = button(label, () => {view.fit = mode;view.left = view.top = 0;viewport.scrollLeft = viewport.scrollTop = 0;apply();});
       control.dataset.fit = mode;control.setAttribute("aria-pressed", String(view.fit === mode));return control;
     });
-    for (const control of [less, reset, more, ...fitButtons]) control.disabled = true;
-    controls.append(less, reset, more, ...fitButtons);tools.append(el("span", "圖片縮放", "small muted"), controls);
+    for (const control of [less, zoomInput, more, ...fitButtons]) control.disabled = true;
+    controls.append(less, zoomInput, more, ...fitButtons);tools.append(el("span", "圖片縮放", "small muted"), controls);
     viewport.append(file);box.append(tools, viewport);box.refit = apply;
     viewport.addEventListener("scroll", () => {view.left = viewport.scrollLeft;view.top = viewport.scrollTop;}, {passive:true});
     file.addEventListener("load", apply);
-    file.addEventListener("error", () => {reset.textContent = "載入失敗";for (const control of [less, reset, more, ...fitButtons]) control.disabled = true;});
+    file.addEventListener("error", () => {
+      zoomInput.showScale(null);zoomInput.placeholder = "載入失敗";
+      for (const control of [less, zoomInput, more, ...fitButtons]) control.disabled = true;
+    });
     file.src = url;
     if (!imageResizeObserver && typeof ResizeObserver === "function") {
       // Observe the stable layout once; detached images are never retained.

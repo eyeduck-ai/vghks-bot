@@ -18,6 +18,20 @@ def patient_visits(visits, mrn):
             and raw.get("case_no") and (not raw.get("visit_date") or raw["visit_date"] <= last_day)]
 
 
+def latest_eye_outpatient(visits, mrn):
+    """Choose one dated eye encounter from the patient's verified PRQ index."""
+    from vghks_sdk.models import VisitCase
+
+    from .analysis_fetch import model
+
+    candidates = (raw for raw in patient_visits(visits, mrn)
+                  if raw.get("case_type") == "O" and raw.get("visit_date") and is_eye_visit(raw))
+    # PRQ order breaks same-day ties when the clinic names provide no later time.
+    selected = max(candidates, default=None,
+                   key=lambda raw: (raw["visit_date"], "下午" in raw.get("section_name", "")))
+    return model(VisitCase, selected) if selected else None
+
+
 def eye_order_contexts(visits, mrn):
     # A history row may use the lookup MRN for an encounter stored under an
     # older MRN. Accept that mapping only when its department is unambiguous.
