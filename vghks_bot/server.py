@@ -156,6 +156,7 @@ class Handler(BaseHTTPRequestHandler):
             "/patient-tags.js": ("patient-tags.js", "text/javascript; charset=utf-8"),
             "/analysis.css": ("analysis.css", "text/css; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
+            "/app-design.css": ("app-design.css", "text/css; charset=utf-8"),
             "/favicon.svg": ("favicon.svg", "image/svg+xml"),
         }
         if path in files:

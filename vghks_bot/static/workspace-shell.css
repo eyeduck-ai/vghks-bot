@@ -1,0 +1,280 @@
+#featureSidebar {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  gap: 14px;
+  height: 100dvh;
+  padding: 16px 12px 12px;
+  overflow: hidden;
+  border-right: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.workspace-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.workspace-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 5px;
+  color: var(--ui-ink);
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -.04em;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workspace-wordmark > span > span { font-weight: 400; }
+
+#sidebarAccount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 7px 10px;
+  border-color: var(--ui-control-border);
+  border-radius: 8px;
+  background: var(--ui-canvas);
+  color: var(--ui-ink);
+  font-size: .88rem;
+  line-height: 1.45;
+  text-align: start;
+}
+
+#sidebarAccount:not(:disabled):is(:hover, [aria-expanded="true"]) {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+}
+
+.workspace-account-identity {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+#sidebarAccount .account-campus {
+  flex: none;
+  color: var(--ui-accent);
+}
+
+#sidebarAccount .account-username {
+  overflow: hidden;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+#sidebarAccount .account-trigger-chevron {
+  grid-area: 1 / 2;
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  color: var(--ui-muted);
+  transform: translateY(-2px) rotate(45deg);
+}
+
+#sidebarAccount[aria-expanded="true"] .account-trigger-chevron {
+  transform: translateY(2px) rotate(225deg);
+}
+
+#sidebarAccount .pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+  max-width: 100%;
+  padding-inline: 5px;
+  font-size: .75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-navigation {
+  display: block;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.workspace-nav-group + .workspace-nav-group {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.workspace-nav-group h2,
+.workspace-nav-tools h3 {
+  padding: 0 10px;
+  color: var(--ui-muted);
+  font-size: .79rem;
+  font-weight: 700;
+  line-height: 1.65;
+}
+
+.workspace-nav-group h2 { margin: 0 0 3px; }
+.workspace-nav-tools h3 { margin: 5px 0 2px; }
+
+.workspace-nav-items {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-nav-tools > .workspace-nav-items {
+  margin-inline-start: 10px;
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--ui-border);
+}
+
+:root[data-density] .workspace-nav-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: .88rem;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+}
+
+.workspace-nav-button:not(:disabled):hover {
+  background: var(--ui-canvas);
+  border-color: var(--ui-border);
+}
+
+:root[data-density] .workspace-nav-button.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  box-shadow: inset 2px 0 var(--ui-accent);
+  font-weight: 700;
+}
+
+.workspace-nav-button :is(#approvalBadge, #taskCount):not(:empty) {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: .75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-nav-button > span:empty { display: none; }
+
+.workspace-commands {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border);
+}
+
+#featureSidebar .workspace-commands .app-command {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+#featureSidebar :is(button, a):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+
+.workspace-sidebar-toggle-label { display: none; }
+
+@media (max-width: 780px) {
+  #sidebarRestore {
+    height: auto;
+    border-bottom: 0;
+  }
+
+  #shell :is(#sidebarCollapse, #sidebarExpand) {
+    gap: 8px;
+    height: auto;
+    min-height: 44px;
+    border-bottom: 1px solid var(--ui-border);
+    background: var(--ui-surface);
+    color: var(--ui-accent);
+    font-size: .88rem;
+    font-weight: 650;
+  }
+
+  #shell :is(#sidebarCollapse, #sidebarExpand):is(:hover, :focus-visible) {
+    background: var(--ui-accent-soft);
+  }
+
+  #shell :is(#sidebarCollapse, #sidebarExpand):focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: -2px;
+  }
+
+  .workspace-sidebar-toggle-label { display: inline; }
+
+  #featureSidebar {
+    grid-template-rows: auto;
+    position: static;
+    gap: 12px;
+    height: auto;
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ui-border);
+  }
+
+  .workspace-brand { padding-inline: 0; }
+
+  .workspace-navigation {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    overflow: visible;
+  }
+
+  .workspace-nav-outpatient { grid-column: 1 / -1; }
+
+  .workspace-nav-group + .workspace-nav-group { margin-top: 0; }
+
+  .workspace-nav-outpatient > .workspace-nav-items {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .workspace-nav-tools { flex-basis: 100%; }
+
+  .workspace-nav-tools > .workspace-nav-items {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .workspace-commands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #featureSidebar .workspace-commands .app-command { justify-content: center; }
+}
+
+@media (pointer: coarse) {
+  :root[data-density] .workspace-nav-button,
+  #sidebarAccount { min-height: 44px; }
+}

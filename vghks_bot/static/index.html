@@ -30,12 +30,20 @@
   <script src="/cataract.js" defer></script>
   <script src="/patient-tags.js" defer></script>
   <script src="/tool-bridge.js" defer></script>
+  <link rel="stylesheet" href="/app-design.css">
 </head>
 <body>
   <a class="skip" href="#main">跳到主要內容</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="VGHKS 門診工作台"><img src="/favicon.svg" width="30" height="30" alt=""><strong>VGHKS</strong><span>門診工作台</span></a>
-    <div class="actions"><span id="version" class="muted"></span><button id="settingsButton" type="button">tag 與設定</button><button id="exitButton" type="button" class="quiet-button" title="關閉分頁不會停止背景任務；請按此結束程式。" aria-describedby="exitHelp">結束程式</button></div>
+    <div class="actions">
+      <span id="version" class="app-version-badge"></span>
+      <button id="settingsButton" type="button" class="app-command">tag 與設定</button>
+      <button id="exitButton" type="button" class="app-command app-command--danger" title="關閉分頁不會停止背景任務；請按此結束程式。" aria-describedby="exitHelp">
+        <svg class="app-command-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        <span>結束程式</span>
+      </button>
+    </div>
   </header>
   <div id="notice" class="notice" role="alert" hidden></div>
   <main id="main">

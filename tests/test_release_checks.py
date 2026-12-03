@@ -141,7 +141,7 @@ class ReleaseBoundaryTests(unittest.TestCase):
             for path in additional:
                 path.write_text("/* synthetic */", encoding="utf-8")
             self.assertEqual(tracked_directory("vghks_bot/static", root=root), [script])
-            self.assertEqual(bundled_static_assets(root), [script, *additional])
+            self.assertEqual(bundled_static_assets(root), sorted([script, *additional]))
             base = {path.relative_to(root).as_posix(): path.read_bytes() for path in [script, *additional]}
             base["vghks_bot/defaults.json"] = b'{"username":"", "password":"synthetic"}'
             for files, error in (

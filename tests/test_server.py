@@ -49,7 +49,7 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(self.app.launch_token.encode(),body)
         self.assertEqual(headers["Cache-Control"],"no-store")
         self.assertIn("frame-ancestors 'none'",headers["Content-Security-Policy"])
-        for path in ("/app.js","/local-session.js","/workspace.js","/analysis.js","/patient-tags.js","/analysis.css","/style.css","/favicon.svg"):
+        for path in ("/app.js","/local-session.js","/workspace.js","/analysis.js","/patient-tags.js","/analysis.css","/style.css","/app-design.css","/favicon.svg"):
             self.assertEqual(self.request(path,auth=False)[0],200)
         for path in ("/api/demo","/api/clear"):
             self.assertEqual(self.request(path,{})[0],404)

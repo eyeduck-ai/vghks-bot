@@ -562,7 +562,7 @@ async function confirmationSafety(){
 async function comparisonWorkspaceVisibility(){
   const s=compareSetup(),{ui,item}=s;ui.add(item("1"));
   const tray=s.document.getElementById("fileCompareTray"),group=s.document.getElementById("fileCompareTrayGroup"),feedback=s.document.getElementById("fileCompareFeedback");
-  const showPageSource=fs.readFileSync("vghks_bot/static/bot.js","utf8").match(/^function showPage\(name\).*$/m)[0];
+  const showPageSource=fs.readFileSync("vghks_bot/static/bot.js","utf8").match(/^function showPage\(name\)\{[\s\S]*?^\}/m)[0];
   Object.assign(s.context,{$$:()=>[],Choices:{sync(){}},updateReviewLayout(){},rememberAccountView(){},captureCataractScroll(){}});
   vm.runInContext("let page='patients';"+showPageSource,s.context);
   const navigate=name=>vm.runInContext("showPage("+JSON.stringify(name)+")",s.context);

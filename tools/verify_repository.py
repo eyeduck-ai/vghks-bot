@@ -16,10 +16,13 @@ sys.path.insert(0, str(ROOT))
 from vghks_bot import __version__  # noqa: E402
 
 UNSTAGED_PUBLIC_ASSETS = (
+    "app-design.css",
     "cataract-biometry-exchange.js",
     "cataract-biometry-review.css", "cataract-biometry-review.js",
     "cataract-biometry.css", "cataract-biometry.js", "cataract-scans.css", "cataract-scans.js",
+    "entry-layout.css",
     "review-archive.js",
+    "workspace-content.css", "workspace-shell.css",
 )
 
 

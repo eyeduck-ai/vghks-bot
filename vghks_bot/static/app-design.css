@@ -1,0 +1,112 @@
+:root {
+  --ui-ink: #1c342b;
+  --ui-muted: #52665c;
+  --ui-border: #d7e1d9;
+  --ui-control-border: #879b8e;
+  --ui-surface: #fff;
+  --ui-canvas: #f4f7f4;
+  --ui-accent: #225b49;
+  --ui-accent-hover: #174638;
+  --ui-accent-soft: #e7f0ea;
+  --ui-focus: #28735c;
+  --ui-danger: #8b342d;
+  --ui-danger-border: #a97d76;
+  --ui-danger-soft: #f9efeb;
+  --ui-radius: 8px;
+
+  --ink: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --line: var(--ui-border);
+  --paper: var(--ui-surface);
+  --canvas: var(--ui-canvas);
+  --soft: var(--ui-accent-soft);
+  --green: var(--ui-accent);
+  --danger: var(--ui-danger);
+  --red: var(--ui-danger);
+
+  font-family: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  color: var(--ui-ink);
+  background: var(--ui-canvas);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 3px;
+}
+
+.app-version-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: .8125rem;
+  font-weight: 650;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.app-version-badge:empty {
+  display: none;
+}
+
+button.app-command,
+:root[data-density] button.app-command {
+  display: inline-flex;
+  min-height: 36px;
+  padding: 5px 11px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--ui-control-border);
+  border-radius: var(--ui-radius);
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  font-size: .9rem;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+
+:root button.app-command:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
+:root button.app-command:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px rgb(28 52 43 / 15%);
+}
+
+:root button.app-command.app-command--danger {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+
+:root button.app-command.app-command--danger:hover:not(:disabled) {
+  border-color: var(--ui-danger);
+  background: var(--ui-danger-soft);
+}
+
+.app-command-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  button.app-command,
+  :root[data-density] button.app-command {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.app-command {
+    transition: none;
+  }
+}
