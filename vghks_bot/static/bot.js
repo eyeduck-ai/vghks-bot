@@ -127,7 +127,7 @@ function showEntry(key="",reveal=true){
  window.Earnings?.reset();
  window.JobProgress?.context("");window.LibraryDataUI?.reset();
  cataractScroll=null;
- clearTimeout(draftTimer);manualLookup.reset();manualErrors.clear();window.ReviewPaging?.reset();window.ToolWorkspace?.reset();window.SurgerySystem?.reset();window.SheetManagement?.reset();window.ReviewNotesUI?.reset();window.ReviewHandoff?.reset();epoch++;account="";$("#moduleFrame").removeAttribute("src");$("#cataractFrame").removeAttribute("src");for(const d of $$("dialog[open]"))d.close();$("#shell").hidden=true;$("#entry").hidden=false;loginFields(key,reveal);
+ clearTimeout(draftTimer);manualLookup.reset();manualErrors.clear();window.ReviewPaging?.reset();window.ToolWorkspace?.reset();window.SurgerySystem?.reset();window.SheetManagement?.reset();window.ReviewNotesUI?.reset();window.ReviewHandoff?.reset();epoch++;account="";$("#moduleFrame").removeAttribute("src");$("#cataractFrame").removeAttribute("src");for(const d of $$("dialog[open]"))d.close();$("#shell").hidden=true;$("#entry").hidden=false;$("#skipToContent").href="#entry";loginFields(key,reveal);
  window.FileCompare?.context("", "");window.CataractExpanded?.clear();
 }
 async function login(key, automatic=false){
@@ -234,7 +234,7 @@ async function loadAccount(key){
  $("#moduleFrame").removeAttribute("src");$("#cataractFrame").removeAttribute("src");for(const d of $$("dialog[open]"))d.close();
  for(const id of ["reviewQuery","listQuery","libraryQuery","libraryStart","libraryEnd","tagQuery"])$("#"+id).value="";
  for(const id of ["libraryTag","tagFilter","reviewTag","libraryTask"])$("#"+id).value="";
- $("#entry").hidden=true;$("#shell").hidden=false;updateAccountHeader();$("#startDate").value=$("#endDate").value=root.today;$("#dateMode").value="single";dateMode();
+ $("#entry").hidden=true;$("#shell").hidden=false;$("#skipToContent").href="#content";updateAccountHeader();$("#startDate").value=$("#endDate").value=root.today;$("#dateMode").value="single";dateMode();
  for(const id of ["taskList","libraryRecords","tagPatients","reviewPatients","reviewDetail","dataContent","librarySoapContent","savedSets"])$("#"+id)?.replaceChildren();
  $("#listJob").textContent="";$("#connectionStatus").textContent="載入中";showPage("patients");renderList();renderSets();
  const revision=epoch;
@@ -245,7 +245,28 @@ async function loadAccount(key){
  if(await readList(intent)&&currentListIntent(intent)){renderSets();applyReadonly();}
 }
 function updateReviewLayout(){document.body.classList.toggle("review-result-compact",page==="review"&&!!reviewData&&!reviewSetupExpanded);}
-function showPage(name){if(page==="module"&&name!=="module")captureCataractScroll();page=name;document.body.classList.toggle("module-workspace",name==="module");window.AccountSwitcher?.close();Choices.sync();window.ToolWorkspace?.visibility(name);window.SurgerySystem?.visibility(name);window.SheetManagement?.visibility(name);for(const section of $$("main>.page"))section.hidden=section.id!==name+"Page";for(const b of $$("[data-page]"))b.classList.toggle("active",b.dataset.page===name);updateReviewLayout();window.FileCompare?.visibility(name);window.WorkspacePoll?.visibility();window.ReviewPaging?.visibility();rememberAccountView();}
+function showPage(name){
+ if(page==="module"&&name!=="module")captureCataractScroll();
+ page=name;
+ document.body.classList.toggle("module-workspace",name==="module");
+ window.AccountSwitcher?.close();
+ Choices.sync();
+ window.ToolWorkspace?.visibility(name);
+ window.SurgerySystem?.visibility(name);
+ window.SheetManagement?.visibility(name);
+ for(const section of $$("main>.page"))section.hidden=section.id!==name+"Page";
+ for(const button of $$("[data-page]")){
+  const active=button.dataset.page===name;
+  button.classList.toggle("active",active);
+  if(active)button.setAttribute("aria-current","page");
+  else button.removeAttribute("aria-current");
+ }
+ updateReviewLayout();
+ window.FileCompare?.visibility(name);
+ window.WorkspacePoll?.visibility();
+ window.ReviewPaging?.visibility();
+ rememberAccountView();
+}
 function toggleReviewPatients(){const hidden=!$("#reviewPatientPanel").hidden;$("#reviewPatientPanel").hidden=hidden;$("#reviewPatients").hidden=hidden;$("#reviewPager").hidden=hidden;$("#reviewLayout").classList.toggle("patients-collapsed",hidden);const toggle=$("#reviewPatientsToggle");toggle.setAttribute("aria-expanded",String(!hidden));toggle.title=hidden?"展開病人清單":"收合病人清單";toggle.setAttribute("aria-label",toggle.title);}
 async function navigate(name){if(page==="review"&&name!=="review"&&!await window.ReviewNotesUI?.flushAll())throw new Error("有備註尚未儲存，請重試後再切換頁面。");showPage(name);if(name==="library")await loadLibrary();if(name==="tags")await loadTags();if(name==="tasks")await refresh();if(name==="approvals"){await window.Approvals.enter();}if(name==="earnings")await window.Earnings.open();if(name==="surgery")await window.SurgerySystem.open();if(name==="sheetManagement")await window.SheetManagement.open();}
 const draftValue=()=>({start:$("#startDate").value,end:$("#endDate").value,mode:$("#dateMode").value,selected:[...selected],manual,tab:listTab});

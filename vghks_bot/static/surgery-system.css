@@ -29,7 +29,6 @@
 .board-placeholder{display:grid;place-items:center;min-height:320px;border:1px dashed #bacbb2;border-radius:8px;background:#f5f7f1}
 #operatingRoomFrame{display:block;width:100%;height:clamp(320px,60dvh,650px);margin-top:10px;border:1px solid var(--line);border-radius:6px;background:white}
 #surgeryConnection:empty{display:none}
-.sidebar .surgery-nav{border-top:1px solid #ccd7c5;padding-top:6px;margin-top:7px}
 @media(max-width:700px){.surgery-query .actions{margin-left:0}.surgery-query label{min-width:0}.surgery-query input[type=date]{width:145px}.surgery-heading h1{font-size:21px}.schedule-group .patient-table{min-width:850px}.board-placeholder{min-height:180px}#operatingRoomFrame{height:clamp(260px,56dvh,500px)}}
 .surgery-heading{margin-bottom:7px}
 #surgeryForm{align-items:center;gap:7px;padding:7px 9px;margin-bottom:7px}

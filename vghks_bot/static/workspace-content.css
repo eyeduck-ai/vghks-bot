@@ -1,0 +1,207 @@
+#content > :is(.page, .tool-source) { min-width: 0; }
+
+#content > .page:not(.review-page, .module-page) > :is(.page-heading, .surgery-heading) {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+#content > .page > :is(.page-heading, .surgery-heading) h1 {
+  font-size: clamp(1.65rem, 2.1vw, 2.15rem);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -.025em;
+}
+
+#content > .page > :is(.page-heading, .surgery-heading) .caption {
+  margin-top: 5px;
+  font-size: .9rem;
+  line-height: 1.5;
+}
+
+#content > .page > .toolbar,
+#content > .page > .feature-controls,
+#toolSourcePanel {
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+#content > .page > .toolbar > button:not(.primary, .danger, .quiet),
+#content > .page > .page-heading button:not(.primary, .danger, .quiet),
+#content .patient-date-toolbar button:not(.primary) {
+  border-color: var(--ui-control-border);
+  border-radius: var(--ui-radius);
+}
+
+#content .patient-date-toolbar {
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.patient-date-filters,
+.patient-date-fields,
+.patient-date-actions {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.patient-date-filters { gap: 8px 14px; }
+
+.patient-date-toolbar :is(label, legend) {
+  color: var(--ui-muted);
+  font-size: .85rem;
+}
+
+.patient-date-toolbar .choice-options {
+  border-color: var(--ui-border);
+  background: var(--ui-accent-soft);
+}
+
+.patient-date-toolbar .choice-options span { min-height: 28px; }
+
+.patient-date-fields > label { min-width: min(112px, 100%); flex: 1 1 112px; }
+
+#content .patient-date-fields input[type="date"] {
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  border-color: var(--ui-control-border);
+  border-radius: var(--ui-radius);
+  font-variant-numeric: tabular-nums;
+}
+
+.patient-date-actions { gap: 8px 14px; }
+.patient-date-actions .quick-dates { width: auto; gap: 4px; }
+
+.patient-results {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+.patient-results .list-heading {
+  padding: 8px 12px;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+
+.patient-results .tabs { gap: 4px; flex-wrap: wrap; }
+
+.patient-results .tabs button {
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.patient-results .tabs button:hover { background: var(--ui-canvas); }
+
+.patient-results .tabs button[aria-selected="true"] {
+  border-color: var(--ui-border);
+  background: var(--ui-accent-soft);
+}
+
+.patient-results #listQuery {
+  width: min(17rem, 100%);
+  max-width: none;
+  padding-inline: 10px;
+  border: 1px solid var(--ui-control-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+#content .patient-results .selection-line {
+  gap: 6px 12px;
+  padding: 10px 12px;
+  background: var(--ui-canvas);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.patient-results #listJob:empty { display: none; }
+.patient-results #registrationGroups { padding: 10px 12px 0; }
+.patient-results .registration-day > summary { background: var(--ui-accent-soft); }
+.patient-results .registration-groups > .empty { padding: 38px 14px 48px; text-wrap: balance; }
+
+#patientsPage .collection-bar {
+  margin: 16px 0;
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-accent-soft);
+}
+
+#patientsPage .saved-sets {
+  padding: 12px 14px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+#patientsPage .saved-sets > summary { color: var(--ui-ink); }
+
+#databaseDialog {
+  width: min(62rem, calc(100% - 28px));
+  max-height: 90dvh;
+  padding: clamp(14px, 3vw, 24px);
+  border-radius: 12px;
+  background: var(--ui-surface);
+  box-shadow: 0 16px 48px rgb(18 49 38 / 14%);
+}
+
+#databaseDialog > .dialog-heading { margin-bottom: 12px; }
+#databaseDialog > .dialog-heading h2 { font-size: 1.45rem; }
+
+#databaseCurrent {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-accent-soft);
+  overflow-wrap: anywhere;
+}
+
+#databaseDialog .toolbar { border-radius: var(--ui-radius); }
+#databaseDialog .toolbar label { margin: 0; }
+#databaseDialog .toolbar .grow { flex: 2 1 200px; min-width: min(200px, 100%); }
+#databaseDialog .toolbar .check { align-self: center; }
+.database-card { padding: 14px 0; border-bottom: 1px solid var(--ui-border); }
+.database-card:last-child { border-bottom: 0; }
+.database-card .section-heading { margin-bottom: 5px; }
+.database-card h3 { margin: 0; }
+.database-card .actions { justify-content: flex-start; margin-top: 9px; }
+.database-counts { margin: 8px 0 13px; color: var(--ui-muted); font-size: 12px; }
+.database-path { overflow-wrap: anywhere; }
+.database-more { margin-top: 12px; }
+.database-more > summary { cursor: pointer; color: var(--ui-muted); font-size: 12px; }
+.database-more .toolbar { margin: 10px 0; }
+
+#databaseImportPreview {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-accent-soft);
+}
+
+#databaseImportPreview p { margin: 10px 0; }
+
+@media (max-width: 780px) {
+  #content .patient-date-toolbar { padding: 10px; }
+  .patient-date-fields { flex: 1 1 100%; }
+  .patient-date-actions { justify-content: space-between; width: 100%; }
+  .patient-results #listQuery { width: 100%; }
+}
+
+@media (pointer: coarse) {
+  #content .patient-date-toolbar :is(button, input[type="date"], .choice-options span),
+  #content .patient-results :is(.tabs button, #listQuery) {
+    min-height: 44px;
+  }
+}
