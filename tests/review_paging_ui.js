@@ -20,7 +20,7 @@ function setup(count=1000,measureRows=false){
   };
   c.requestAnimationFrame=callback=>c.setTimeout(callback,0);
  }
- const panel=$("#reviewPatientPanel"),header=s.node("div",undefined,"review-patient-header"),actions=s.node("div",undefined,"review-selection-toolbar"),summary=s.node("div",undefined,"review-list-summary");
+ const panel=$("#reviewPatientPanel"),header=s.node("div",undefined,"patient-rail-header"),actions=s.node("div",undefined,"patient-rail-actions"),summary=s.node("div",undefined,"review-list-summary patient-rail-summary");
  actions.append($("#reviewHandoffSelected"),$("#reviewSelectionClear"));summary.append($("#reviewSelectionCount"),$("#reviewPager"));header.append(actions,summary);panel.append(header,$("#reviewPatients"));
  c.page="review";c.epoch=1;c.currentReview="R1";c.reviewPatient="";c.reviewData=null;c.reviewSignature="";
  c.work={tasks:[],revisions:{profile:0,review_note:0,patient_tags:0,registrations:0}};
@@ -273,7 +273,11 @@ async function persistentHeaderAndAttention(){
  const html=fs.readFileSync("vghks_bot/static/bot.html","utf8"),start=html.indexOf('id="reviewPatientPanel"'),end=html.indexOf("</aside>",start),list=html.indexOf('id="reviewPatients"',start);
  for(const id of ["reviewHandoffSelected","reviewSelectionClear","reviewSelectionCount","reviewPager"]){const position=html.indexOf('id="'+id+'"');assert.ok(position>start&&position<list&&position<end,"patient controls escaped their fixed left header: "+id);}
  assert.match(html,/aria-controls="reviewPatientPanel"/);
- const css=fs.readFileSync("vghks_bot/static/bot.css","utf8");assert.match(css,/\.review-patient-header\{flex:none/);assert.match(css,/\.review-pager\{[^}]*margin:0;min-height:16px/);assert.match(css,/\.review-patient-panel>\.review-patients\{[^}]*flex:1[^}]*height:auto/);
+ const css=fs.readFileSync("vghks_bot/static/bot.css","utf8"),shared=fs.readFileSync("vghks_bot/static/clinical-ui.css","utf8");
+ assert.match(shared,/\.patient-rail-header\s*\{[^}]*flex:\s*none/);
+ assert.match(shared,/\.patient-rail-rows\s*\{[^}]*flex:\s*1[^}]*overflow-y:\s*auto/);
+ assert.match(css,/\.review-pager\{[^}]*margin:0;min-height:16px/);
+ assert.match(css,/\.review-patient-panel>\.review-patients\{[^}]*height:auto/);
 }
 
 async function initialResultLayout(){

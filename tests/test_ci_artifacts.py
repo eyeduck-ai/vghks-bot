@@ -192,11 +192,13 @@ class ArtifactTests(unittest.TestCase):
             "".join(f"{ci.digest(release / name)}  {name}\n" for name in sorted(names)), encoding="utf-8")
 
     def test_release_checksums_zip_executables_and_frozen_reports(self):
-        release = self.public_files()
+        release = self.public_files(package=False)
+        (release / "VGHKS-bot-pdf.exe").write_bytes(b"previous local build")
+        self.package_release()
         files = ci.verify_files(release, "1.2.3")
         self.assertEqual(set(files), {
-            "VGHKS-bot.exe", "VGHKS-bot-pdf.exe", "VGHKS-bot-ocr.exe", "SHA256SUMS.txt", "RELEASE_NOTES.md",
-            "VGHKS-bot-v1.2.3-windows-x64.zip", "VGHKS-bot-pdf-v1.2.3-windows-x64.zip",
+            "VGHKS-bot.exe", "VGHKS-bot-ocr.exe", "SHA256SUMS.txt", "RELEASE_NOTES.md",
+            "VGHKS-bot-v1.2.3-windows-x64.zip",
             "VGHKS-bot-ocr-v1.2.3-windows-x64.zip",
         })
         (release / "VGHKS-bot.exe").write_bytes(b"different binary")
@@ -217,9 +219,9 @@ class ArtifactTests(unittest.TestCase):
 
     def test_package_rejects_stale_frozen_self_test_for_same_variant(self):
         release = self.public_files(package=False)
-        path = self.directory / ".build/ci/exe-selftest-pdf.json"
+        path = self.directory / ".build/ci/exe-selftest.json"
         ci.write_json(path, {**ci.read_json(path), "sha256": "0" * 64})
-        with self.assertRaisesRegex(ValueError, "executable validation differs.*exe-selftest-pdf.json"):
+        with self.assertRaisesRegex(ValueError, "executable validation differs.*exe-selftest.json"):
             self.package_release()
         self.assertEqual(list(release.glob("*.zip")), [])
 
@@ -228,7 +230,7 @@ class ArtifactTests(unittest.TestCase):
         archive = release / "VGHKS-bot-v1.2.3-windows-x64.zip"
         with zipfile.ZipFile(archive) as bundle:
             entries = {name: bundle.read(name) for name in bundle.namelist()}
-        entries["validation/exe-selftest.json"] = b'{"ok":true,"variant":"lite"}'
+        entries["validation/exe-selftest.json"] = b'{"ok":true,"variant":"basic"}'
         with zipfile.ZipFile(archive, "w") as bundle:
             for name, data in entries.items():
                 bundle.writestr(name, data)

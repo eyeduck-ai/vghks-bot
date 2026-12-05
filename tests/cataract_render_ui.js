@@ -16,7 +16,10 @@ function setup({atomic=false,assets=[]}={}){
  const $=selector=>selector.split(/\s+/).reduce((parents,part)=>parents.flatMap(parent=>parent.querySelectorAll(part)),[body])[0]||null;
  const add=(parent,tag,id,cls)=>{const node=s.node(tag,undefined,cls);if(id)node.id=id;parent.append(node);return node;};
  const pane=add(body,"div","analysisPane"),layout=add(pane,"div","cataractLayout"),main=add(layout,"div");
- add(layout,"aside","cataractPatients");const toolbar=add(main,"div",null,"analysis-view-toolbar");
+ const patientRail=add(layout,"aside","cataractPatients"),patientActions=add(patientRail,"div","analysisPatientActions");
+ for(const id of ["analysisHandoffSelected","analysisSelectionClear"])add(patientActions,"button",id);
+ for(const id of ["analysisPatientRows","analysisPatientQueue","analysisSelectionCount","analysisPatientCount"])add(patientRail,"div",id);
+ const toolbar=add(main,"div",null,"analysis-view-toolbar");
  add(toolbar,"div","analysisSelectedPatient");
  for(const id of ["analysisPatient","analysisView"]){const label=add(toolbar,"label");add(label,"select",id);}
  for(const id of ["cataractUpdate","reloadAnalysis"])add(toolbar,"button",id);

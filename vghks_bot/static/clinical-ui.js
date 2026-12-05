@@ -1,7 +1,14 @@
 "use strict";
 window.ClinicalUI = (() => {
-  function versionLabel({version, biometry_variant_label:variant}) {
-    return [variant, `v${version}`].filter(Boolean).join(" · ");
+  function renderVersion(target, {version, biometry_variant:variant, biometry_variant_label:label}) {
+    target.replaceChildren(`v${version}`);
+    if (label) target.title = label;
+    if (variant === "full" || variant === "basic") {
+      const badge = document.createElement("span");
+      badge.className = "app-version-tag";
+      badge.textContent = variant === "full" ? "OCR" : "基本版";
+      target.append(badge);
+    }
   }
   function zoomInput(className, label, applyScale) {
     const input = document.createElement("input");
@@ -376,5 +383,5 @@ window.ClinicalUI = (() => {
     return area;
   }
   window.addEventListener("filecomparechange", syncComparison);
-  return {versionLabel, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
+  return {renderVersion, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
 })();

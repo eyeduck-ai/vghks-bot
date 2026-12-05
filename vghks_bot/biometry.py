@@ -16,14 +16,16 @@ if TYPE_CHECKING:
 OCR_MODEL_NAME = "ppocr-v6-small"
 BUNDLED_OCR_MODELS = "biometry_models"
 BIOMETRY_VARIANT_FILE = "biometry_variant.txt"
-BIOMETRY_EXECUTABLES = {"basic": "VGHKS-bot.exe", "lite": "VGHKS-bot-pdf.exe", "full": "VGHKS-bot-ocr.exe"}
-BIOMETRY_VARIANT_LABELS = {"basic": "基本版", "lite": "文字 PDF 版", "full": "離線 OCR 版", "source": "原始碼版"}
+BIOMETRY_EXECUTABLES = {"lite": "VGHKS-bot.exe", "full": "VGHKS-bot-ocr.exe"}
+# Keep the previous frozen marker and launcher identity readable after retiring that build.
+BIOMETRY_FROZEN_VARIANTS = ("basic", *BIOMETRY_EXECUTABLES)
+BIOMETRY_VARIANT_LABELS = {"basic": "舊版基本版", "lite": "標準版", "full": "離線 OCR 版", "source": "原始碼版"}
 _COUNT_MODE = "--internal-biometry-page-count"
 EXTRACTION_CATEGORIES = ("biometry", "iol", "all")
 
 # PDFium is process-wide and does not allow concurrent calls, even across PDFs.
 _PDFIUM_LOCK = Lock()
-_BASIC_EXTRACTION_ERROR = "基本版提供 PDF 預覽與比較。請使用文字 PDF 版或離線 OCR 版擷取 PDF 數據。"
+BASIC_EXTRACTION_ERROR = "舊版基本版提供 PDF 預覽與比較。請使用新版 VGHKS-bot 或離線 OCR 版擷取 PDF 數據。"
 _OCR_NOT_INCLUDED_ERROR = f"請使用離線 OCR 版 {BIOMETRY_EXECUTABLES['full']} 辨識掃描 PDF。"
 _BUNDLED_MODEL_ERROR = f"EXE 內建的本機 OCR 模型缺失或損毀。請更換完整的 {BIOMETRY_EXECUTABLES['full']} 後再重試。"
 _OCR_SETUP_ISSUES = {
@@ -46,7 +48,7 @@ def biometry_variant() -> str:
         marker = Path(__file__).resolve().with_name(BIOMETRY_VARIANT_FILE).read_bytes()
     except OSError as exc:
         raise BiometryError(message) from exc
-    for variant in BIOMETRY_EXECUTABLES:
+    for variant in BIOMETRY_FROZEN_VARIANTS:
         if marker == f"{variant}\n".encode("ascii"):
             return variant
     raise BiometryError(message)
@@ -85,7 +87,7 @@ def _pdf_page_count(pdf: bytes | Path) -> int:
 def pdf_page_count(pdf: bytes | Path) -> int:
     """Keep page selection responsive while another PDF is using PDFium for OCR."""
     if biometry_variant() == "basic":
-        raise BiometryError(_BASIC_EXTRACTION_ERROR)
+        raise BiometryError(BASIC_EXTRACTION_ERROR)
     if _PDFIUM_LOCK.acquire(blocking=False):
         try:
             return _pdf_page_count(pdf)
@@ -118,7 +120,7 @@ def count_worker_main(arguments: list[str]) -> int | None:
         return None
     try:
         if biometry_variant() == "basic":
-            raise BiometryError(_BASIC_EXTRACTION_ERROR)
+            raise BiometryError(BASIC_EXTRACTION_ERROR)
         source = arguments[1]
         if source == "-":
             with open(0, "rb", closefd=False) as stream:
@@ -158,7 +160,7 @@ def _report_image_only_pages(result) -> None:
 def _parse_biometry(pdf: bytes | Path, pages: list[int] | None) -> ExtractionResult:
     variant = biometry_variant()
     if variant == "basic":
-        raise BiometryError(_BASIC_EXTRACTION_ERROR)
+        raise BiometryError(BASIC_EXTRACTION_ERROR)
     try:
         from biometry_parser import BiometryParser
         from pypdfium2 import PdfiumError

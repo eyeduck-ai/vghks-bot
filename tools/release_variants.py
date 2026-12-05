@@ -25,8 +25,7 @@ class ReleaseVariant:
 
 
 VARIANTS = (
-    ReleaseVariant("basic", BIOMETRY_EXECUTABLES["basic"], "exe-selftest.json", "bundle-verification.json"),
-    ReleaseVariant("lite", BIOMETRY_EXECUTABLES["lite"], "exe-selftest-pdf.json", "bundle-verification-pdf.json"),
+    ReleaseVariant("lite", BIOMETRY_EXECUTABLES["lite"], "exe-selftest.json", "bundle-verification.json"),
     ReleaseVariant("full", BIOMETRY_EXECUTABLES["full"], "exe-selftest-ocr.json", "bundle-verification-ocr.json"),
 )
 

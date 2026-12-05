@@ -471,7 +471,7 @@ async function initialize() {
   if (/^[A-Za-z0-9_-]{43}$/.test(token)) { window.LocalSession.accept(await api("/api/session",{token})); window.history.replaceState(null,"",location.pathname); }
   config = await api("/api/bootstrap");
   window.ClinicalUI?.configurePatientNames?.(config.patient_name_profile);
-  $("#version").textContent = ClinicalUI.versionLabel(config);
+  ClinicalUI.renderVersion($("#version"), config);
   config.accounts.forEach(addAccount);
   if (toolWorkspace) await initializeToolWorkspace();
   else await initializeWorkspace();

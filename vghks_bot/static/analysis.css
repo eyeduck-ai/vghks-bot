@@ -34,14 +34,13 @@ html[data-density=compact] .tool-embedded :is(input,select,button){min-height:32
 html[data-density=compact] .tool-embedded .analysis-run-controls{padding:12px;gap:10px;}
 .surgery-edit-grid .choice-field{margin-top:5px}
 
-/* The cataract workbench keeps patient selection beside the clinical record. */
-.cataract-layout.active{display:grid;grid-template-columns:fit-content(248px) 16px minmax(0,1fr);gap:0;align-items:start}
+/* Analysis results share the patient rail and work surface with chart review. */
+.cataract-layout.active{display:grid;grid-template-columns:214px 16px minmax(0,1fr);align-items:start}
 .cataract-main{min-width:0}
 .analysis-patient-identity{flex:1 1 14rem;min-width:0;margin-right:auto;font-size:14px;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
-.cataract-patients{position:sticky;top:8px;width:max-content;min-width:184px;max-width:248px;max-height:min(calc(100dvh - 24px),var(--patient-rail-height,100dvh));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border:0;border-right:1px solid var(--line);border-radius:0;background:#fafbf8;padding:0}
-.cataract-patients h3{position:sticky;top:0;z-index:1;margin:0;padding:6px 7px 5px;border-bottom:1px solid var(--line);background:#f2f6ee;font-size:11px;line-height:16px;color:var(--muted)}
-.cataract-patients>.cataract-patient{display:grid;grid-template-columns:minmax(0,1fr) fit-content(90px);grid-template-rows:18px minmax(15px,auto);align-items:center;width:100%;min-height:38px!important;white-space:normal;text-align:left;gap:1px 6px;margin:0;padding:2px 6px!important;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;line-height:1.25}
-.cataract-patients>.cataract-patient[aria-current=true]{background:var(--selection-bg);box-shadow:inset 3px 0 var(--green)}
+.cataract-patients{position:sticky;top:8px;height:min(calc(100dvh - 24px),var(--patient-rail-height,100dvh))}
+.cataract-patients .cataract-patient{display:grid;grid-template-columns:minmax(0,1fr) fit-content(90px);grid-template-rows:18px minmax(15px,auto);align-items:center;flex:1;min-width:0;width:100%;min-height:38px!important;white-space:normal;text-align:left;gap:1px 6px;margin:0;padding:2px 6px!important;border:0;border-radius:0;background:transparent;line-height:1.25}
+.cataract-patients .cataract-patient:hover{background:var(--selection-bg)}
 .cataract-patient:focus-visible{outline-offset:-2px}
 .cataract-patient strong{grid-column:1/-1;min-width:0;font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cataract-patient .cataract-patient-id,.cataract-patient-status{min-width:0;font-size:11px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -121,7 +120,7 @@ html[data-density=compact] .tool-embedded .analysis-run-controls{padding:12px;ga
 .cataract-files{min-width:0;min-height:65dvh}
 .cataract-mobile-switch{display:none}
 @media(max-width:1100px) and (min-width:781px){.cataract-workspace{grid-template-columns:minmax(210px,30%) minmax(185px,26%) minmax(0,1fr)}.cataract-comparison{grid-template-columns:minmax(210px,30%) minmax(0,1fr)}}
-@media(max-width:780px){.cataract-layout.active{grid-template-columns:minmax(0,1fr)}.cataract-patients{position:static;display:block;width:100%;min-width:0;max-width:none;max-height:min(280px,40dvh,var(--patient-rail-height,40dvh))}.cataract-section .table-wrap{max-height:none}
+@media(max-width:780px){.cataract-layout.active{grid-template-columns:minmax(0,1fr)}.cataract-patients{position:static;max-height:min(280px,40dvh,var(--patient-rail-height,40dvh))}.cataract-section .table-wrap{max-height:none}
   .cataract-workspace,.cataract-comparison,.cataract-comparison.numeric-closed{display:block;min-height:0}
   .cataract-numeric,.cataract-orders{position:static;max-height:none;overflow:visible}
   .cataract-mobile-switch{display:flex;gap:5px;overflow:auto;padding:5px 0 8px}.cataract-mobile-switch button{min-height:30px;padding:4px 10px;font-size:11px}.cataract-mobile-switch button[aria-pressed=true]{background:var(--selection-bg);border-color:var(--selection-border);color:var(--green)}
@@ -132,11 +131,12 @@ html[data-density=compact] .tool-embedded .analysis-run-controls{padding:12px;ga
 .surgery-edit-grid .choice-field>legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* Cataract: compact patient rail, two-column overview and persistent order viewer. */
-.cataract-embedded #analysisPane>.section-heading{display:none}
+.cataract-embedded #analysisPane>.section-heading,.tool-embedded[data-analysis-module="retina"] #analysisPane>.section-heading{display:none}
 .cataract-layout.active.patients-collapsed{grid-template-columns:16px minmax(0,1fr)}
 .cataract-layout.active.patients-collapsed>.cataract-patients{display:none}
 .cataract-patients-toggle{position:sticky;top:calc(50dvh - 18px)}
 .cataract-patients-toggle[hidden]{display:none}
+@media(min-width:781px) and (pointer:coarse){.cataract-layout.active{grid-template-columns:214px 24px minmax(0,1fr)}.cataract-layout.active.patients-collapsed{grid-template-columns:24px minmax(0,1fr)}}
 .cataract-result-heading{position:relative;gap:4px 8px;padding:0 0 5px;margin-bottom:6px;min-height:30px}
 .cataract-result-heading .cataract-identity{font-size:15px;line-height:1.3;margin:0 auto 0 0}
 .cataract-view-nav{gap:3px}
@@ -189,7 +189,7 @@ html[data-density=compact] .tool-embedded .cataract-file-choice button{min-heigh
 html[data-density=compact] .tool-embedded .cataract-file-choice input{width:13px;height:13px;min-height:13px;padding:0}
 .cataract-file-choice{grid-template-columns:16px minmax(0,1fr) auto auto!important}.cataract-file-choice .attachment-control{width:21px;padding:1px!important;min-height:22px!important}.cataract-file-choice .attachment-actions{flex-wrap:nowrap}.cataract-file-choice .attachment-copy-status{right:0}.cataract-report-preview>.attachment-control{margin:5px 0}
 
-.cataract-queue-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;margin:5px 0 9px}
+.cataract-queue-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line)}
 .cataract-queue-summary{display:grid;gap:4px;min-width:0}.cataract-queue-caption{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:10px;white-space:nowrap}.cataract-queue-caption strong{font-weight:600}.cataract-queue-caption span{color:var(--muted);font-variant-numeric:tabular-nums}
 .cataract-queue-controls small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;line-height:1.4;color:var(--muted)}
 .cataract-queue-progress{appearance:none;display:block;width:100%;height:5px;border:0 solid;border-radius:4px;overflow:clip;background:var(--line);--queue-progress-fill:var(--green)}

@@ -65,7 +65,7 @@
  <header class="entry-header">
   <div class="entry-brand">
    <img src="/favicon.svg" alt="" width="36" height="36">
-   <span id="version" class="app-version-badge"></span>
+   <span id="version" class="app-version"></span>
   </div>
   <div class="entry-commands" role="group" aria-label="程式操作">
    <button id="entryDatabases" type="button" class="app-command" aria-haspopup="dialog" aria-describedby="databaseContext">
@@ -118,7 +118,7 @@
  <aside id="featureSidebar" class="sidebar" aria-label="功能面板">
   <header class="workspace-brand">
    <a class="workspace-wordmark" href="/"><img src="/favicon.svg" width="30" height="30" alt=""> <span>VGHKS<span>-bot</span></span></a>
-   <small id="sidebarVersion" class="app-version-badge"></small>
+   <small id="sidebarVersion" class="app-version"></small>
   </header>
   <button id="sidebarAccount" type="button" class="account-trigger" aria-expanded="false" aria-controls="accountPanel" aria-describedby="connectionStatus" popovertarget="accountPanel">
    <span class="workspace-account-identity"><span id="currentAccountCampus" class="account-campus">院區</span><span id="currentAccountUsername" class="account-username">帳號</span></span>
@@ -130,17 +130,17 @@
     <h2 id="outpatientNavTitle">門診系統</h2>
     <div class="workspace-nav-items">
      <button type="button" data-page="patients" class="workspace-nav-button active" aria-current="page">選擇病人清單</button>
-     <button type="button" data-page="library" class="workspace-nav-button">病歷管理</button>
-     <button type="button" data-page="tags" class="workspace-nav-button">管理TAG群組</button>
      <div class="workspace-nav-tools" role="group" aria-labelledby="advancedNavTitle">
       <h3 id="advancedNavTitle">進階工具</h3>
       <div class="workspace-nav-items">
        <button type="button" data-tool="review" class="workspace-nav-button">病歷檢閱</button>
-       <button type="button" data-tool="retina" class="workspace-nav-button">視網膜比較</button>
        <button type="button" data-tool="cataract" class="workspace-nav-button">白內障術前分析</button>
-       <button type="button" data-tool="surgery" class="workspace-nav-button">刀表更新</button>
+       <button type="button" data-tool="retina" class="workspace-nav-button">視網膜分析</button>
       </div>
      </div>
+     <button type="button" data-page="library" class="workspace-nav-button">病歷管理</button>
+     <button type="button" data-page="tags" class="workspace-nav-button">管理 tag 群組</button>
+     <button type="button" data-tool="surgery" class="workspace-nav-button">刀表更新</button>
     </div>
    </section>
    <section class="workspace-nav-group" aria-labelledby="surgeryNavTitle">
@@ -195,12 +195,10 @@
       <label>開始日期<input id="startDate" type="date" required></label>
       <label id="endDateField" hidden>結束日期<input id="endDate" type="date"></label>
       <button id="nextDay" type="button" aria-label="後一天">→</button>
+      <button type="submit" class="primary">查看清單</button>
      </div>
     </div>
-    <div class="patient-date-actions">
-     <div class="quick-dates" role="group" aria-label="快速選擇日期"><button type="button" data-day="-1">昨天</button><button type="button" data-day="0">今天</button><button type="button" data-day="1">明天</button></div>
-     <div class="actions"><button type="submit" class="primary">查看清單</button><button id="refreshList" type="button">更新</button></div>
-    </div>
+    <div class="quick-dates" role="group" aria-label="快速選擇日期"><button type="button" data-day="-1">昨天</button><button type="button" data-day="0">今天</button><button type="button" data-day="1">明天</button></div>
    </form>
    <div class="patient-results" role="region" aria-label="門診清單">
     <div class="list-heading"><div class="tabs" role="tablist" aria-label="門診歸屬"><button id="ownTab" role="tab" aria-selected="true" type="button">我的門診</button><button id="sharedTab" role="tab" aria-selected="false" type="button">其他／共用門診</button></div><label class="sr-only" for="listQuery">搜尋掛號病人</label><input id="listQuery" type="search" placeholder="搜尋姓名、病歷號、掛號序號"></div>
@@ -208,7 +206,7 @@
     <div id="registrationGroups" class="registration-groups"></div>
    </div>
    <section id="manualMembersSection" class="subsection" hidden><div class="section-heading"><h2>手動加入</h2><span id="manualCount" class="muted"></span></div><div id="manualMembers"></div></section>
-   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="retina">視網膜比較</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="surgery">刀表更新</button></div></div>
+   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="retina">視網膜分析</button><button data-use-tool="surgery">刀表更新</button></div></div>
    <details class="saved-sets"><summary>已保存的病人集合</summary><div id="savedSets"></div></details>
   </section>
   <section id="tasksPage" class="page" hidden>
@@ -235,19 +233,20 @@
     <button type="submit" data-icon="search" data-icon-label="搜尋本次 SOAP">搜尋</button><span id="reviewSummary" class="muted"></span>
     <button id="reviewExportNotes" type="button">批次輸出備註</button><button id="reviewClearNotes" type="button" class="danger" disabled>批次清除備註</button><button id="reviewFindNotes" type="button">查詢歷次備註</button>
    </form>
-   <div id="reviewLayout" class="review-layout">
-    <aside id="reviewPatientPanel" class="review-patient-panel" aria-label="病人清單與選取操作">
-     <div class="review-patient-header">
-      <div class="review-selection-toolbar" role="group" aria-label="勾選病人轉送"><button id="reviewHandoffSelected" type="button" disabled>勾選 → 進階工具</button><button id="reviewSelectionClear" type="button" disabled>清除選取</button></div>
-      <div class="review-list-summary"><span id="reviewSelectionCount" class="muted" role="status" aria-live="polite">已選 0 位</span><div id="reviewPager" class="review-pager" aria-label="病歷檢閱清單位置"></div></div>
+   <div id="reviewLayout" class="review-layout patient-workspace">
+    <aside id="reviewPatientPanel" class="review-patient-panel patient-rail" aria-label="病人清單與選取操作">
+     <div class="review-patient-header patient-rail-header">
+      <h2 class="patient-rail-title">病人清單</h2>
+      <div class="patient-rail-actions" role="group" aria-label="勾選病人轉送"><button id="reviewHandoffSelected" type="button" aria-haspopup="dialog" disabled>送至進階工具</button><button id="reviewSelectionClear" type="button" disabled>清除選取</button></div>
+      <div class="review-list-summary patient-rail-summary"><span id="reviewSelectionCount" role="status">已選 0 位</span><div id="reviewPager" class="review-pager" aria-label="病歷檢閱清單位置"></div></div>
      </div>
-     <div id="reviewPatients" class="review-patients" role="list" aria-label="本次病人"></div>
+     <div id="reviewPatients" class="review-patients patient-rail-rows" role="list" aria-label="本次病人"></div>
     </aside>
-    <button id="reviewPatientsToggle" type="button" class="sidebar-toggle" aria-label="收合病人清單" title="收合病人清單" aria-controls="reviewPatientPanel" aria-expanded="true"><span class="sidebar-arrow" aria-hidden="true"></span></button><article id="reviewDetail" class="review-detail"></article>
+    <button id="reviewPatientsToggle" type="button" class="patient-rail-toggle" aria-label="收合病人清單" title="收合病人清單" aria-controls="reviewPatientPanel" aria-expanded="true"><span class="sidebar-arrow" aria-hidden="true"></span></button><article id="reviewDetail" class="review-detail patient-workspace-main"></article>
    </div>
   </section>
   <section id="libraryPage" class="page" hidden><header class="page-heading"><h1>病歷管理</h1><div class="actions"><button id="libraryToTools">篩選病人 → 工具</button><button id="deleteRecords" class="danger">刪除勾選病歷</button></div></header><form id="libraryForm" class="toolbar"><label class="grow">病歷文本搜尋<input id="libraryQuery" type="search" maxlength="500"></label><label>tag<select id="libraryTag" data-choices></select></label><label>就診起日<input id="libraryStart" type="date"></label><label>就診迄日<input id="libraryEnd" type="date"></label><label>來源任務<select id="libraryTask"><option value="">所有任務</option></select></label><button type="submit">搜尋</button></form><p id="librarySummary" class="muted"></p><div id="libraryRecords"></div><div id="libraryPagination" class="pagination"></div></section>
-  <section id="tagsPage" class="page" hidden><header class="page-heading"><h1>管理TAG群組</h1><button id="tagManualOpen">輸入病歷號加 tag</button></header><form id="tagSearchForm" class="toolbar"><label class="grow">姓名／病歷號<input id="tagQuery" type="search"></label><label>tag<select id="tagFilter" data-choices></select></label><label>來源<select id="tagSource" data-choices><option value="">自動與手動</option><option value="auto">SOAP 自動命中</option><option value="manual">手動 tag</option></select></label><button>搜尋</button><button id="tagsToTools" type="button" class="primary">全部篩選病人 → 工具</button></form><p id="tagSummary" class="muted"></p><div id="tagPatients"></div><div id="tagPagination" class="pagination"></div></section>
+  <section id="tagsPage" class="page" hidden><header class="page-heading"><h1>管理 tag 群組</h1><button id="tagManualOpen">輸入病歷號加 tag</button></header><form id="tagSearchForm" class="toolbar"><label class="grow">姓名／病歷號<input id="tagQuery" type="search"></label><label>tag<select id="tagFilter" data-choices></select></label><label>來源<select id="tagSource" data-choices><option value="">自動與手動</option><option value="auto">SOAP 自動命中</option><option value="manual">手動 tag</option></select></label><button>搜尋</button><button id="tagsToTools" type="button" class="primary">全部篩選病人 → 工具</button></form><p id="tagSummary" class="muted"></p><div id="tagPatients"></div><div id="tagPagination" class="pagination"></div></section>
   <section id="modulePage" class="page module-page" hidden><header class="page-heading"><h1 id="moduleTitle">比較模組</h1></header><iframe id="moduleFrame" title="檢查比較與刀表工具"></iframe><iframe id="cataractFrame" title="白內障術前分析" hidden></iframe></section>
   <section id="approvalsPage" class="page" hidden>
    <div class="page-heading"><h1>審查查詢</h1><div class="actions"><button id="approvalSync" class="primary">立即同步</button><button id="approvalSettings">監控設定</button><button id="approvalHistory">同步紀錄</button></div></div>
@@ -338,7 +337,7 @@
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText"><form method="dialog"><h2 id="confirmTitle">確認刪除</h2><p id="confirmText"></p><div class="actions"><button value="cancel" autofocus>取消</button><button value="delete" class="danger">刪除</button></div></form></dialog>
 <section id="reviewNotesPrint" class="review-notes-print" aria-hidden="true"></section>
 <dialog id="noteHistoryDialog" class="wide-dialog" aria-labelledby="noteHistoryTitle"><div class="dialog-heading"><h2 id="noteHistoryTitle">歷次檢閱備註</h2><button type="button" data-close="noteHistoryDialog" aria-label="關閉歷次備註">×</button></div><form id="noteHistoryForm" class="toolbar"><label>病歷號<input id="noteHistoryMRN" maxlength="32" autocomplete="off" required></label><button class="primary" type="submit">查詢</button></form><p id="noteHistoryContext" class="caption" role="status"></p><div id="noteHistoryResults"></div><div id="noteHistoryPager" class="pagination"></div></dialog>
-<dialog id="handoffDialog" aria-labelledby="handoffTitle"><form id="handoffForm"><div class="dialog-heading"><h2 id="handoffTitle">送至進階工具</h2><button type="button" data-close="handoffDialog" aria-label="關閉轉送病人">×</button></div><p id="handoffPatient" class="dialog-patient"></p><label>目標工具<select id="handoffModule" required autofocus><option value="cataract">白內障術前分析</option><option value="surgery">刀表更新</option><option value="retina">視網膜比較</option></select></label><label>來源 SOAP<select id="handoffSource"></select></label><p id="handoffStatus" class="caption" role="status"></p><div class="actions"><button id="handoffAdd" type="submit">加入待處理</button><button id="handoffOpen" type="button" class="primary">加入並開啟</button></div></form></dialog>
+<dialog id="handoffDialog" aria-labelledby="handoffTitle"><form id="handoffForm"><div class="dialog-heading"><h2 id="handoffTitle">送至進階工具</h2><button type="button" data-close="handoffDialog" aria-label="關閉轉送病人">×</button></div><p id="handoffPatient" class="dialog-patient"></p><label>目標工具<select id="handoffModule" required autofocus></select></label><label id="handoffSoapField" hidden>來源 SOAP<select id="handoffSource"></select></label><p id="handoffStatus" class="caption" role="status"></p><div class="actions"><button id="handoffAdd" type="submit">加入待處理</button><button id="handoffOpen" type="button" class="primary">加入並開啟</button></div></form></dialog>
 <dialog id="sheetManagementGoogleDialog" aria-labelledby="sheetManagementGoogleTitle"><form id="sheetManagementGoogleForm" method="post" action="/api/analysis/google/save"><div class="dialog-heading"><h2 id="sheetManagementGoogleTitle">Google 刀表連線設定</h2><button type="button" data-sheet-close="sheetManagementGoogleDialog" aria-label="關閉 Google 連線設定">×</button></div><p class="caption">將 Google 刀表共用給服務帳戶，權限設為編輯者。設定隨目前工作區保存，與院內登入分開。</p><div id="sheetManagementGoogleCopy"></div><label for="sheetManagementGoogleSheet">Google Sheets 網址或代碼（必填）<input id="sheetManagementGoogleSheet" name="spreadsheet_id" required maxlength="500" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label for="sheetManagementGoogleKey">服務帳戶 JSON 金鑰<input id="sheetManagementGoogleKey" name="key_file" type="file" accept=".json,application/json"></label><p class="caption">已有金鑰時可留白；金鑰保存在本機工作區。</p><p id="sheetManagementGoogleStatus" class="caption"></p><p id="sheetManagementGoogleResult" role="status" aria-live="polite"></p><div class="actions"><button id="sheetManagementGoogleRemove" type="button" class="danger">移除本機金鑰</button><button id="sheetManagementGoogleSave" type="submit">保存設定</button><button id="sheetManagementGoogleTest" type="button" class="primary">保存並測試讀取</button></div></form></dialog>
 <dialog id="sheetManagementFinalizeDialog" aria-labelledby="sheetManagementFinalizeTitle" aria-describedby="sheetManagementFinalizeText"><form id="sheetManagementFinalizeForm" method="post" action="/api/sheet-management/apply"><div class="dialog-heading"><h2 id="sheetManagementFinalizeTitle">確認封存後移除原月份</h2><button type="button" data-sheet-close="sheetManagementFinalizeDialog" aria-label="取消移除原月份">×</button></div><p id="sheetManagementFinalizeText"></p><label class="check"><input id="sheetManagementFinalizeConfirm" name="confirm" type="checkbox" required>我已確認封存，移除上述原月份分頁</label><div class="actions"><button type="button" data-sheet-close="sheetManagementFinalizeDialog" autofocus>取消</button><button id="sheetManagementFinalizeButton" type="submit" class="danger">移除原月份</button></div></form></dialog>
 <script src="/review-handoff.js" defer></script><script src="/sheet-sync-ui.js" defer></script><script src="/sheet-management.js" defer></script>

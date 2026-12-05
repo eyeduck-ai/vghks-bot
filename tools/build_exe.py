@@ -77,8 +77,7 @@ def ocr_model_flags():
 
 def pdf_flags(variant):
     flags = [flag for module in EXCLUDED_MODULES[variant] for flag in ("--exclude-module", module)]
-    if variant != "basic":
-        flags.extend(("--collect-data", "biometry_parser", "--copy-metadata", "pypdfium2"))
+    flags.extend(("--collect-data", "biometry_parser", "--copy-metadata", "pypdfium2"))
     if variant == "full":
         flags.extend(("--copy-metadata", "rapidocr", "--hidden-import", "rapidocr.main",
                       "--hidden-import", "rapidocr.inference_engine.onnxruntime.main"))
@@ -101,7 +100,7 @@ def write_windows_version(path, variant, filename):
 
     version = tuple(map(int, __version__.split("."))) + (0,)
     fields = {
-        "FileDescription": f"VGHKS-bot {BIOMETRY_VARIANT_LABELS[variant]}",
+        "FileDescription": f"VGHKS-bot {BIOMETRY_VARIANT_LABELS[variant]}" if variant == "full" else "VGHKS-bot",
         "FileVersion": __version__,
         "OriginalFilename": filename,
         "ProductName": "VGHKS-bot",
@@ -118,7 +117,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--defaults", type=Path, help="Optional private JSON defaults to embed")
     parser.add_argument("--variant", choices=("all", *BIOMETRY_EXECUTABLES), default="all",
-                        help="Build all three variants by default, or select full, lite or basic")
+                        help="Build standard and offline OCR executables, or select lite or full")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("請在 Windows 上建置 Windows EXE。")

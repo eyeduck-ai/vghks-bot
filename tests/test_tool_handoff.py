@@ -38,6 +38,10 @@ class ToolHandoffTests(unittest.TestCase):
         return self.work.review.handoff({"module": module, "review_task_id": self.task,
                                          "mrns": mrns or ["TEST001"], **values})
 
+    def from_cohort(self, cohort, source="retina", module="cataract", **values):
+        return self.work.review.handoff({"module": module, "source_module": source,
+                                         "source_cohort_id": cohort, "mrns": ["TEST001"], **values})
+
     def test_accumulates_without_fetching_or_changing_task_snapshot(self):
         before = copy.deepcopy(self.work.review.db.get("task", self.task))
         calls = list(BotSyntheticSDK.calls)
@@ -68,6 +72,55 @@ class ToolHandoffTests(unittest.TestCase):
         self.assertEqual(sources[0]["version"], record["version"])
         self.assertEqual(sources[0]["review_task_id"], self.task)
         self.assertNotIn("highlights", sources[0]["record"])
+
+    def test_analysis_transfers_keep_immutable_evidence_and_stage_review(self):
+        first = self.send(module="retina")
+        record = first["cohort"]["members"][0]["handoff_sources"][0]
+        current = self.work.store.library.get_record(record["record_id"])
+        self.work.store.library.save_record({**current, "soap": "changed after transfer"}, "TEST", self.task)
+        calls = list(BotSyntheticSDK.calls)
+        second = self.from_cohort(first["cohort"]["id"])
+        self.from_cohort(first["cohort"]["id"])
+        worklist = self.from_cohort(second["cohort"]["id"], source="cataract", module="review")["worklist"]
+        target = self.work.review.db.get("set", worklist["id"])
+        source = self.work.analysis.store.document("analysis_cohorts", first["cohort"]["id"])
+        self.assertEqual(target["members"][0]["handoff_sources"], source["members"][0]["handoff_sources"])
+        self.assertNotIn("record", worklist["members"][0]["handoff_sources"][0])
+        self.assertEqual(worklist["worklist_module"], "review")
+        self.assertEqual(self.work.review.tool_state()["modules"]["review"]["set_id"], worklist["id"])
+        self.assertEqual(calls, BotSyntheticSDK.calls)
+        self.assertEqual([task["id"] for task in self.work.review.db.all("task") if task["kind"] == "review"], [self.task])
+        self.work.review.remove_handoff({"module": "review", "mrns": ["TEST001"]})
+        self.assertEqual(self.work.review.db.get("set", worklist["id"])["members"], [])
+
+    def test_analysis_handoff_checks_membership_scope_and_saved_soap_references(self):
+        group = self.work.review.save_set({"source": "review", "task_id": self.task, "selected": ["TEST001"]})
+        cohort = self.work.review.cohort({"set_id": group["id"]})
+        saved = self.from_cohort(cohort["id"], module="review")["worklist"]
+        evidence = saved["members"][0]["handoff_sources"][0]
+        self.assertEqual(evidence["source_cohort_id"], cohort["id"])
+        self.assertIn(evidence["record_id"], group["members"][0]["source_records"])
+        for values in ({"mrns": ["TEST002"]}, {"module": "retina"}, {"source_module": "review"},
+                       {"review_task_id": self.task}, {"record_ids": [evidence["record_id"]]}):
+            args = {"source_cohort_id": cohort["id"], "source_module": "retina", "module": "cataract", "mrns": ["TEST001"]}
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.work.review.handoff({**args, **values})
+        other = self.app.login({"username": "SECOND", "password": "synthetic"})["account"]["id"]
+        with self.assertRaises(ValueError):
+            self.app.workspace(other).review.handoff({"source_cohort_id": cohort["id"], "source_module": "retina",
+                                                      "module": "review", "mrns": ["TEST001"]})
+        cohort["members"][0]["account_id"] = other
+        self.work.analysis.store.save_document("analysis_cohorts", cohort)
+        with self.assertRaises(ValueError):
+            self.from_cohort(cohort["id"], module="review")
+        cohort["members"][0]["account_id"] = self.key
+        self.work.analysis.store.save_document("analysis_cohorts", cohort)
+        self.app.read_only = True
+        try:
+            with self.assertRaises(ValueError):
+                self.from_cohort(cohort["id"], module="review")
+        finally:
+            self.app.read_only = False
 
     def test_rejects_foreign_patient_record_task_and_readonly(self):
         with self.assertRaises(ValueError):

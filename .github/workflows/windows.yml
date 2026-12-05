@@ -194,10 +194,8 @@ jobs:
           overwrite: true
           path: |
             dist/VGHKS-bot.exe
-            dist/VGHKS-bot-pdf.exe
             dist/VGHKS-bot-ocr.exe
             dist/VGHKS-bot-v*-windows-x64.zip
-            dist/VGHKS-bot-pdf-v*-windows-x64.zip
             dist/VGHKS-bot-ocr-v*-windows-x64.zip
             dist/SHA256SUMS.txt
             dist/RELEASE_NOTES.md

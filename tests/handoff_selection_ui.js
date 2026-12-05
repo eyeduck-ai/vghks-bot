@@ -27,7 +27,7 @@ function surface(){
   root:{read_only:false},account:"A",currentReview:"R1",reviewPatient:"P1",window:{ReviewNotesUI:{flushAll:async()=>true,sequence:()=>""}},DOMException,
   Option:function(text,value){const option=node("option",text);option.value=value;return option;},
   dialog:()=>{$("#handoffDialog").open=true;},act:run=>run(),refresh:async()=>{},say(){},
-  api:async(path,values)=>{calls.push({path,values});return {cohort:{id:"COHORT"},focus_mrn:values.mrns[0]};},
+  api:async(path,values)=>{calls.push({path,values});return {cohort:{id:"COHORT"},worklist:{id:"WORKLIST"},focus_mrn:values.mrns[0]};},
   openModule:async(...args)=>opened.push(args),labels:{completed:"完成"},badges:()=>node("span"),empty:text=>node("p",text),
   btn:(text,run,cls)=>{const button=node("button",text,cls);button.addEventListener("click",run);return button;},
   check:(label,checked,change)=>{const input=node("input");input.type="checkbox";input.checked=checked;input.setAttribute("aria-label",label);input.addEventListener("change",()=>change(input.checked));return input;},
@@ -87,6 +87,28 @@ async function run(){
  rc.account="OTHER";race.$("#handoffStatus").textContent="新帳號狀態";finish({cohort:{id:"OLD"},focus_mrn:"P1"});
  await assert.rejects(pending,error=>error.name==="AbortError");assert.equal(received,0);assert.equal(refreshed,0);assert.equal(race.opened.length,0);
  assert.equal(race.$("#handoffStatus").textContent,"新帳號狀態","stale response changed new account status");
+
+ const analysis=surface(),ac=analysis.context,frame={contentWindow:{},dataset:{account:"A",cohort:"ACTIVE"}},setup=[];
+ ac.page="module";ac.location={origin:"http://fixture"};ac.activeModuleFrame=()=>frame;
+ ac.window.ToolWorkspace={currentKind:()=>"cataract",receivedHandoff(){},open:(...args)=>setup.push(args)};
+ ac.flushCataractReviews=async()=>{};
+ const transfer={origin:ac.location.origin,source:frame.contentWindow,data:{account:"A",cohort:"ACTIVE",module:"cataract",mrns:["P1","P1","P2"]}};
+ analysis.ui.receiveAnalysis({...transfer,origin:"http://foreign"});
+ analysis.ui.receiveAnalysis({...transfer,source:{}});
+ analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,cohort:"OLD"}});
+ analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"retina"}});
+ assert.equal(analysis.$("#handoffDialog").open,undefined,"untrusted frame opened transfer");
+ analysis.ui.receiveAnalysis(transfer);
+ assert.equal(analysis.$("#handoffDialog").open,true);
+ assert.equal(analysis.$("#handoffSoapField").hidden,true);
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","retina","surgery"]);
+ await analysis.ui.send(true);
+ const payload=analysis.calls[0].values;
+ assert.equal(payload.module,"review");assert.equal(payload.source_cohort_id,"ACTIVE");assert.equal(payload.source_module,"cataract");
+ assert.deepEqual(Array.from(payload.mrns),["P1","P2"]);assert.equal(payload.review_task_id,undefined);
+ assert.deepEqual(setup,[["review",{id:"WORKLIST"}]]);assert.equal(analysis.opened.length,0);
+ analysis.ui.receiveAnalysis(transfer);frame.dataset.cohort="NEW";
+ await assert.rejects(analysis.ui.send(false),error=>error.name==="AbortError");assert.equal(analysis.calls.length,1);
  process.stdout.write("Handoff selection UI checks passed\n");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

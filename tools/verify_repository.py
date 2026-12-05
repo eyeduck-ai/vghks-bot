@@ -32,6 +32,12 @@ def check_metadata(root=ROOT, tag=""):
         raise ValueError("pyproject.toml and vghks_bot.__version__ must match")
     if tag and tag != "v" + __version__:
         raise ValueError(f"Release tag must equal v{__version__}")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    if f"版本 **{__version__}**" not in readme:
+        raise ValueError(f"README.md must show version {__version__}")
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+    if f"## {__version__}" not in changelog:
+        raise ValueError(f"CHANGELOG.md must have a section for {__version__}")
     sdk = next(v for v in project["dependencies"] if v.startswith("vghks-sdk @ "))
     if not re.search(r"@[a-f0-9]{40}$", sdk):
         raise ValueError("Pin vghks-sdk to a full commit")

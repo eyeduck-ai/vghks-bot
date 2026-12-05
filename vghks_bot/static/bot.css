@@ -485,7 +485,7 @@ button.patient-chip .patient-chip-remove{flex:none;color:#738973;font-size:14px;
 #dataDialog>.dialog-heading,#patientTagDialog .dialog-heading{gap:12px}
 #dataDialog>.dialog-heading{position:sticky;top:-28px;z-index:1;margin:-28px -28px 20px;padding:18px 28px 14px;border-bottom:1px solid var(--line);background:#fff}
 #dataDialog>.dialog-heading>button,#patientTagDialog .dialog-heading>button{flex-shrink:0}
-.module-page.cataract-active>.page-heading{display:none}
+.module-workspace .module-page>.page-heading{display:none}
 .module-page.cataract-active #cataractFrame{height:calc(100dvh - 102px);min-height:650px}
 /* Clinical data management uses compact, explicit cache categories. */
 .library-data-tabs{display:flex;gap:5px;margin:0 0 9px;border-bottom:1px solid var(--line);padding-bottom:6px}.library-data-tabs button{min-height:29px;padding:4px 10px;font-size:12px}.library-data-tabs [aria-pressed=true]{background:var(--soft);border-color:#6e9984;font-weight:650}
@@ -501,23 +501,14 @@ button.patient-chip .patient-chip-remove{flex:none;color:#738973;font-size:14px;
 .diagnostic-failure p{margin:6px 0;line-height:1.5;font-size:12px}.diagnostic-failure .diagnostic-reason{font-size:13px;font-weight:600}.diagnostic-impact{color:#78572f;font-size:12px}
 .diagnostic-technical{margin:8px 0}.diagnostic-technical>summary{cursor:pointer;min-height:28px;line-height:28px;font-size:12px}.diagnostic-technical>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.diagnostic-technical pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}.diagnostic-technical td{font-size:12px}
 .note-history-entry{padding:14px 0;border-bottom:1px solid var(--border,#dce3df)}
-.review-patient-panel{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border-right:1px solid var(--line);background:#fafbf8}
-.review-patient-header{flex:none;padding:6px 7px 5px;border-bottom:1px solid var(--line);background:#f2f6ee}
-.review-selection-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:0;font-size:11px}
-:root[data-density] .review-patient-header .review-selection-toolbar button,.review-patient-header .review-selection-toolbar button{min-height:28px;padding:2px 6px;font-size:10.5px}
-.review-list-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 5px;margin-top:4px;min-width:0;font-size:11px;line-height:16px}
 .review-list-summary>#reviewSelectionCount{white-space:nowrap}
 .review-list-summary .review-page-label{font-size:11px;line-height:16px}
-.review-patient-panel>.review-patients{flex:1;min-width:0;min-height:0;width:100%;height:auto;max-height:none}
-@media(max-width:780px){.review-patient-panel{border-right:0;border-bottom:1px solid var(--line)}}
-.review-patient-row{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
-.review-patient-check{display:flex;align-items:center;justify-content:center;padding:5px 6px;flex:none;cursor:pointer}
-.review-patient-check input{margin:0}
+.review-patient-panel>.review-patients{width:100%;height:auto;max-height:none}
 .review-patient-row>.patient-select{min-width:0;flex:1;border-bottom:0}
 .review-patients.is-virtual{--review-patient-row-estimate:40px;position:relative;overflow-anchor:none;scroll-behavior:auto;overflow-x:hidden}
 .review-patients.is-virtual>.review-list-spacer{padding:0;margin:0;border:0;pointer-events:none}
 .review-patients.is-virtual>.review-patient-row{box-sizing:border-box;display:grid;grid-template-columns:24px minmax(0,1fr);width:100%;min-height:var(--review-patient-row-estimate);flex:none}
-.review-patients.is-virtual>.review-patient-row.is-selected{background:#e6efdf;box-shadow:inset 3px 0 var(--green)}
+.review-patients.is-virtual>.review-patient-row.is-selected{background:var(--selection-bg);box-shadow:inset 3px 0 var(--green)}
 .review-patients.is-virtual .patient-select.active{box-shadow:none}
 .review-patients.is-virtual .review-patient-check{grid-column:1;grid-row:1/-1;box-sizing:border-box;width:24px;padding:5px 3px;align-self:start;min-height:38px}
 :root[data-density] .review-patients.is-virtual .patient-select,.review-patients.is-virtual .patient-select{box-sizing:border-box;grid-column:2;grid-row:1;display:grid;grid-template-columns:minmax(0,1fr) fit-content(76px);grid-template-rows:18px 15px;gap:1px 6px;align-content:center;min-height:0;padding:2px 6px 2px 2px;overflow:hidden}
@@ -569,16 +560,11 @@ button.patient-chip .patient-chip-remove{flex:none;color:#738973;font-size:14px;
 .sidebar-restore{position:sticky;top:0;align-self:start;height:100dvh;border-right:1px solid var(--line)}
 #sidebarExpand{position:absolute;top:50%;left:0;transform:translateY(-50%);width:16px;min-width:16px}
 #sidebarExpand .sidebar-arrow{border-right:0;border-left:5px solid currentColor}
-:root[data-density] #reviewPatientsToggle{position:relative;left:auto;top:auto;transform:none;align-self:center;justify-self:start;margin:0 0 0 -10px;z-index:2}
-:root[data-density] .patients-collapsed #reviewPatientsToggle{width:16px;min-width:16px;margin:0}
-#reviewPatientsToggle[aria-expanded=false] .sidebar-arrow{border-right:0;border-left:5px solid currentColor}
 @media(pointer:coarse){
  :root[data-density] .sidebar-toggle,.sidebar-toggle{width:44px;min-width:44px;min-height:44px;height:44px}
  #sidebarCollapse{top:calc(50dvh - 22px);margin-top:calc(50dvh - 22px);margin-right:-22px}
  .shell.sidebar-collapsed{grid-template-columns:24px minmax(0,1fr)}
  #sidebarExpand{width:44px;min-width:44px}
- :root[data-density] #reviewPatientsToggle{margin-left:-22px}
- :root[data-density] .patients-collapsed #reviewPatientsToggle{width:44px;min-width:44px;margin-left:-10px}
 }
 @media(max-width:780px){
  .shell.sidebar-collapsed{display:block}
@@ -587,11 +573,7 @@ button.patient-chip .patient-chip-remove{flex:none;color:#738973;font-size:14px;
  .sidebar-restore{z-index:5;height:18px;border-right:0;border-bottom:1px solid var(--line)}
  #sidebarCollapse .sidebar-arrow{border:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:5px solid currentColor}
  #sidebarExpand .sidebar-arrow{border:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor}
- :root[data-density] .review-layout #reviewPatientsToggle,:root[data-density] .review-layout.patients-collapsed #reviewPatientsToggle{align-self:stretch;justify-self:auto;width:100%;min-width:0;min-height:18px;height:18px;margin:0;flex:none}
- #reviewPatientsToggle .sidebar-arrow{border:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:5px solid currentColor}
- #reviewPatientsToggle[aria-expanded=false] .sidebar-arrow{border:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor}
 }
 @media(max-width:780px) and (pointer:coarse){
  :root[data-density] #sidebarCollapse,:root[data-density] #sidebarExpand,.sidebar-restore{min-height:44px;height:44px}
- :root[data-density] .review-layout #reviewPatientsToggle,:root[data-density] .review-layout.patients-collapsed #reviewPatientsToggle{min-height:44px;height:44px}
 }

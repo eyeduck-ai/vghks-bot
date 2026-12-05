@@ -25,7 +25,7 @@ py -3.11 -m venv .venv
 
 工作區改名／搬移後，`.venv` 啟動腳本可能仍指向舊路徑。`./build.ps1` 會核對路徑及依賴，需要時重建；也可明確使用 `-RebuildEnvironment`。資料目錄及外部資料庫路徑另行保留。
 
-基本版保留瀏覽器 PDF 預覽及檔案比較。文字 PDF 版內建 `biometry-parser` 的基礎依賴，從 PDF 文字層擷取量測。離線 OCR 版另包含 RapidOCR、ONNX Runtime 及 PP-OCRv6 small 權重，建置及封裝驗證會分別比對 `biometry-parser` 清單的 SHA-256。原始碼執行環境可用 `python run.py --install-biometry-models` 準備模型快取，預設位置為 `~/.cache/biometry_parser/models`，可用 `BIOMETRY_PARSER_MODEL_CACHE` 指向其他位置。
+標準版內建 `biometry-parser` 的基礎依賴，從 PDF 文字層擷取量測。離線 OCR 版另包含 RapidOCR、ONNX Runtime 及 PP-OCRv6 small 權重，建置及封裝驗證會分別比對 `biometry-parser` 清單的 SHA-256。原始碼執行環境可用 `python run.py --install-biometry-models` 準備模型快取，預設位置為 `~/.cache/biometry_parser/models`，可用 `BIOMETRY_PARSER_MODEL_CACHE` 指向其他位置。
 
 ## 架構與不變條件
 
@@ -114,7 +114,7 @@ fixture 印出本機 URL；結束測試服務後清除其暫存資料庫。`--lo
 
 完整流程：actionlint → 來源／版本／安裝 commit → pip／Ruff／JS → 82 項共用 GAS 契約 → 完整測試 → 來源自測 → PyInstaller → EXE 自測 → 內嵌靜態檔／空白憑證／授權核對 → ZIP／SHA-256。`tools/build_exe.py` 單獨打包不等於完整通過。靜態檔來自 Git 索引，以及建置程式明列且經過內容檢查的四份白內障掃描與擷取資源；發布文件來自 Git 索引。
 
-完整流程會產出基本版 `VGHKS-bot.exe`、文字 PDF 版 `VGHKS-bot-pdf.exe` 和離線 OCR 版 `VGHKS-bot-ocr.exe`。自測分別驗證基本版可載入檢閱介面、文字 PDF 版可讀取文字層、離線 OCR 版在空白模型快取下可讀取影像型 PDF。打包與發布均會比對自測報告的 EXE 檔名和 SHA-256，再核對各版 ZIP 及共用 `SHA256SUMS.txt`。只需建置單一版本時，可用 `python tools/build_exe.py --variant basic`、`--variant lite` 或 `--variant full`。
+完整流程會產出標準版 `VGHKS-bot.exe` 和離線 OCR 版 `VGHKS-bot-ocr.exe`。自測分別驗證標準版可讀取文字層，以及離線 OCR 版在空白模型快取下可讀取影像型 PDF。打包與發布均會比對自測報告的 EXE 檔名和 SHA-256，再核對各版 ZIP 及共用 `SHA256SUMS.txt`。只需建置單一版本時，可用 `python tools/build_exe.py --variant lite` 或 `--variant full`。
 
 actionlint 固定為 1.7.12，下載壓縮檔及解出的工具均核對固定 SHA-256，快取位於 `.build/`。`build.ps1` 與 CI 來源驗證工作在安裝依賴前完成預先檢查；一般 `run_checks.py --checks-only` 使用已驗證快取離線檢查。`--self-test` 實際驗證正確 YAML、錯誤 YAML 及錯誤表達式必須得到預期結果；診斷寫入 `.build/ci/actionlint.json`，CI 即使失敗也保留。
 
@@ -124,6 +124,10 @@ actionlint 固定為 1.7.12，下載壓縮檔及解出的工具均核對固定 S
 | `main` push | 同樣驗證通過後建置、EXE 自測、封裝核對與 Artifact |
 | 手動 `windows.yml` | 完整來源及測試驗證 |
 | `v*` 標籤 | 下載同 commit 已成功的 `main` 產物，核對後發布，不重建 |
+
+版本依自上一個正式標籤以來影響最大的改動決定。向後相容的修正升修訂版（例如 `6.21.0` → `6.21.1`），向後相容的新功能升次版（`6.21.0` → `6.22.0`），不相容的工作流程、公開介面或資料格式變更升主版（`6.21.0` → `7.0.0`）。提交與 PR 可用 `fix`、`feat` 或 `BREAKING CHANGE` 記錄發布意圖。文件、測試或內部重構可隨下一版合併發行。
+
+GitHub Actions 執行既有建置檢查，核對程式版本、README、CHANGELOG 及正式發布的標籤。維護者在準備發布時根據使用者與資料相容性決定版本，再推送標籤啟動發布。
 
 四組依 `tools/test-timings-baseline.json` 的實測類別耗時均衡分配，同類別保留相同 setup／teardown；彙總器獨立重算計畫，完整探索名單須相同，每項恰好完成一次。缺漏、重複、分組指紋不符或任一失敗都停止建置。大量 fixture 可用 `Library.batch()`，但須在被測操作、背景執行或等待開始前提交，保留真實 SQLite／原子保存驗證。
 
@@ -135,7 +139,7 @@ actionlint 固定為 1.7.12，下載壓縮檔及解出的工具均核對固定 S
 
 ### Windows 安全性判定
 
-三版均用 PyInstaller 單檔模式且停用 UPX。各版內嵌依賴不同，SHA-256 也不同。Windows 檔案內容的「詳細資料」可查看產品、版本、原始檔名與版本類型。這些是檔案識別資訊，正式發布者可再以受信任的 Authenticode 憑證識別。單檔在執行時會將依賴解到暫存目錄。若事件指向解包行為，後續可在同一台受管理電腦上比較 PyInstaller 的單目錄包。 [PyInstaller 封裝運作方式](https://pyinstaller.org/en/v6.14.2/operating-mode.html)
+兩版均用 PyInstaller 單檔模式且停用 UPX。各版內嵌依賴不同，SHA-256 也不同。Windows 檔案內容的「詳細資料」可查看產品、版本與原始檔名，離線 OCR 版另外標示 OCR。這些是檔案識別資訊，正式發布者可再以受信任的 Authenticode 憑證識別。單檔在執行時會將依賴解到暫存目錄。若事件指向解包行為，後續可在同一台受管理電腦上比較 PyInstaller 的單目錄包。 [PyInstaller 封裝運作方式](https://pyinstaller.org/en/v6.14.2/operating-mode.html)
 
 若 EXE 下載或執行時遭隔離或移除，從「Windows 安全性 → 病毒與威脅防護 → 保護歷程」記下偵測名稱、檔案路徑與時間，核對官方發布的 SHA-256。確認應交由 Microsoft 複查時，以軟體開發者身分提交被判定的公開發行檔，附上雜湊和偵測名稱。 [Microsoft 保護歷程](https://support.microsoft.com/zh-tw/windows/security/windows-security/protection-history-in-the-windows-security-app) [Microsoft 檔案分析提交](https://www.microsoft.com/en-us/wdsi/filesubmission)
 

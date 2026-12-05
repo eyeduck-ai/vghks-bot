@@ -1,4 +1,4 @@
-"""PDF and OCR package boundaries for the three Windows bundles."""
+"""PDF and OCR package boundaries, including verification of the legacy basic bundle."""
 
 OCR_MODULES = (
     "rapidocr", "onnxruntime", "cv2", "numpy", "shapely", "pyclipper",
