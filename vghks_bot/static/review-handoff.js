@@ -1,5 +1,6 @@
 "use strict";
 window.ReviewHandoff=(()=>{
+ const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"視網膜分析",surgery:"刀表更新"};
  let context=null,busy=false,selectionScope="";
  const selectedPatients=new Map();
  function scope(){
@@ -31,50 +32,80 @@ window.ReviewHandoff=(()=>{
  function patients(){scope();return [...selectedPatients.values()];}
  function clear(){selectedPatients.clear();renderSelection();}
  function reset(){selectionScope="";selectedPatients.clear();context=null;renderSelection();}
+ function showDialog(source,description,records=[]){
+  context=source;
+  $("#handoffPatient").textContent=description;
+  const targets=Object.entries(names).filter(([key])=>key!==source.module),module=$("#handoffModule");
+  module.replaceChildren(...targets.map(([key,label])=>new Option(label,key)));
+  module.value=targets[0][0];
+  const soap=$("#handoffSource");
+  soap.replaceChildren(new Option("本次檢閱的全部 SOAP",""),...records.map(record=>
+   new Option([record.date,record.section,record.case_no].filter(Boolean).join(" · "),record.id)));
+  soap.value="";soap.disabled=!source.individual;
+  $("#handoffSoapField").hidden=!source.individual;
+  $("#handoffStatus").textContent="加入後保留目前清單，已保存的來源資料一併轉送。";
+  dialog("handoffDialog");
+ }
  function show(patients,individual){
   if(root.read_only)throw new Error("唯讀資料庫不能轉送病人。");
   const unique=[...new Map(patients.filter(patient=>String(patient.mrn||"").trim()).map(patient=>[String(patient.mrn).trim(),patient])).values()];
   if(!currentReview||!unique.length)throw new Error("請先勾選本次檢閱的病人。");
-  context={account,task_id:currentReview,mrns:unique.map(patient=>String(patient.mrn).trim()),individual};
   const patient=unique[0];
-  $("#handoffPatient").textContent=individual?((window.ClinicalUI?.patientName?.(patient.name)??patient.name)||"姓名未提供")+" · "+patient.mrn:`本次檢閱已勾選 ${unique.length} 位病人`;
-  const source=$("#handoffSource");
-  source.replaceChildren(new Option("本次檢閱的全部 SOAP",""),...(individual?patient.records||[]:[]).map(record=>
-   new Option([record.date,record.section,record.case_no].filter(Boolean).join(" · "),record.id)));
-  source.value="";source.disabled=!individual;
-  $("#handoffStatus").textContent="加入後保留目前檢閱，來源 SOAP 版本一併保存。";
-  dialog("handoffDialog");
+  const description=individual?((window.ClinicalUI?.patientName?.(patient.name)??patient.name)||"姓名未提供")+" · "+patient.mrn:`已勾選 ${unique.length} 位病人`;
+  showDialog({account,module:"review",task_id:currentReview,mrns:unique.map(patient=>String(patient.mrn).trim()),individual},
+   description,individual?patient.records||[]:[]);
+ }
+ function analysisCurrent(source){
+  if(page!=="module"||window.ToolWorkspace?.currentKind()!==source.module)return false;
+  const frame=activeModuleFrame();
+  return frame.contentWindow===source.frameWindow&&frame.dataset.account===source.account&&frame.dataset.cohort===source.cohort_id;
+ }
+ function receiveAnalysis(event){
+  const {data,origin,source:frameWindow}=event;
+  if(!root||root.read_only||busy||origin!==location.origin||!account||data?.account!==account||
+   !["retina","cataract"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
+   !Array.isArray(data.mrns)||!data.mrns.length||data.mrns.length>20000||
+   data.mrns.some(mrn=>typeof mrn!=="string"||!mrn.trim()))return;
+  const source={account,module:data.module,cohort_id:data.cohort,frameWindow,mrns:[...new Set(data.mrns.map(mrn=>mrn.trim()))]};
+  if(analysisCurrent(source))showDialog(source,`已勾選 ${source.mrns.length} 位病人`);
  }
  function open(patient){show([patient],true);}
  function openMany(patients){show(patients,false);}
  function validate(source){
   if(root.read_only)throw new Error("唯讀資料庫不能轉送病人。");
   if(source.account!==account)throw new DOMException("帳號已切換","AbortError");
-  if(source.task_id!==currentReview)throw new DOMException("檢閱任務已切換","AbortError");
+  if(source!==context||(source.task_id?source.task_id!==currentReview:!analysisCurrent(source)))
+   throw new DOMException("病人來源已切換","AbortError");
  }
  async function send(openAfter=false){
   if(busy||!context)return;
   validate(context);
   if(!$("#handoffForm").reportValidity())return;
-  const module=$("#handoffModule").value,record=$("#handoffSource").value,source={...context};
-  if(openAfter&&!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再開啟工具。");
-  validate(source);
+  const module=$("#handoffModule").value,record=$("#handoffSource").value,source=context;
+  if(!Object.hasOwn(names,module)||module===source.module)throw new Error("請選擇與來源不同的工具。");
   busy=true;for(const id of ["handoffAdd","handoffOpen"])$("#"+id).disabled=true;
   $("#handoffStatus").textContent="正在加入待處理清單…";
   try{
-   const result=await api("/tools/handoff",{module,review_task_id:source.task_id,mrns:source.mrns,...(source.individual&&record?{record_ids:[record]}:{})});
+   if(openAfter&&source.task_id&&!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再開啟工具。");
+   if(openAfter&&source.module==="cataract")await flushCataractReviews("切換分析工具");
+   validate(source);
+   const from=source.task_id?{review_task_id:source.task_id,...(source.individual&&record?{record_ids:[record]}:{})}:
+    {source_cohort_id:source.cohort_id,source_module:source.module};
+   const result=await api("/tools/handoff",{module,mrns:source.mrns,...from});
    validate(source);
    window.ToolWorkspace?.receivedHandoff(module,result);
    await refresh();validate(source);$("#handoffDialog").close();
-   if(openAfter)await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
-   else say("已加入"+({retina:"視網膜比較",cataract:"白內障術前分析",surgery:"刀表更新"}[module])+"待處理清單");
+   if(!openAfter)say("已加入"+names[module]+"待處理清單");
+   else if(module==="review")await window.ToolWorkspace.open("review",result.worklist);
+   else await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
    return result;
-  }catch(error){if(source.account===account&&source.task_id===currentReview)$("#handoffStatus").textContent=error.message;throw error;}
+  }catch(error){if(error.name!=="AbortError"&&source===context&&source.account===account)$("#handoffStatus").textContent=error.message;throw error;}
   finally{busy=false;for(const id of ["handoffAdd","handoffOpen"])$("#"+id).disabled=!!root.read_only;}
  }
  $("#handoffForm").addEventListener("submit",event=>{event.preventDefault();act(()=>send(false));});
  $("#handoffOpen").addEventListener("click",()=>act(()=>send(true)));
+ $("#handoffDialog").addEventListener("close",()=>{if(!$("#handoffDialog").open)context=null;});
  $("#reviewHandoffSelected").addEventListener("click",()=>act(()=>openMany(patients())));
  $("#reviewSelectionClear").addEventListener("click",clear);
- return {open,openMany,send,scope,renderSelection,updatePatients,toggle,has,patients,clear,reset};
+ return {open,openMany,receiveAnalysis,send,scope,renderSelection,updatePatients,toggle,has,patients,clear,reset};
 })();

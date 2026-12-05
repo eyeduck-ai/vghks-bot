@@ -13,14 +13,14 @@
 }
 
 .workspace-brand {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
+  display: grid;
+  justify-items: start;
+  gap: 3px;
   min-width: 0;
   padding-inline: 4px;
 }
+
+.workspace-brand .app-version { margin-inline-start: 39px; }
 
 .workspace-wordmark {
   display: inline-flex;
@@ -245,7 +245,13 @@
     border-bottom: 1px solid var(--ui-border);
   }
 
-  .workspace-brand { padding-inline: 0; }
+  .workspace-brand {
+    grid-template-columns: auto 1fr;
+    gap: 8px;
+    padding-inline: 0;
+  }
+
+  .workspace-brand .app-version { justify-self: end; margin-inline-start: 0; }
 
   .workspace-navigation {
     display: grid;

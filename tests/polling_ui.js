@@ -88,6 +88,22 @@ async function listIntentTests(){
  assert.equal(starts.length,count,"an old account read started a query after a switch");
  assert.ok(pending.every(value=>value.removed),"obsolete placeholders survived");
  assert.equal(saved,5,"stale requests changed the saved selection");
+
+ const initial=browse("2026-11-13");
+ reads.at(-1).resolve(rows("F"));await tick();
+ starts.at(-1).resolve({run_ids:["F-run"]});await initial;
+ c.selected.delete("F");c.manual.push({mrn:"LOCAL"});
+ const update=c.browse(true);
+ reads.at(-1).resolve(rows("F","G"));await tick();
+ assert.equal(starts.at(-1).values.force,true,"explicit query did not update hospital data");
+ starts.at(-1).resolve({run_ids:["G-run"]});await update;
+ assert.deepEqual([...c.selected],["G"],"same-date update undid a deliberate deselection");
+ assert.equal(c.manual[0].mrn,"LOCAL","same-date update cleared manually added patients");
+
+ c.root.read_only=true;
+ const queryCount=starts.length,readonly=c.browse(true);
+ reads.at(-1).resolve(rows("F","G"));await readonly;
+ assert.equal(starts.length,queryCount,"read-only request attempted to update hospital data");
 }
 
 async function progressTests(){

@@ -34,25 +34,31 @@
   outline-offset: 3px;
 }
 
-.app-version-badge {
+.app-version {
   display: inline-flex;
   align-items: center;
   align-self: center;
-  max-width: 100%;
-  padding: 4px 9px;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-  font-size: .8125rem;
-  font-weight: 650;
-  line-height: 1.5;
+  gap: 5px;
+  color: var(--ui-muted);
+  font-size: .79rem;
+  font-weight: 600;
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
-.app-version-badge:empty {
+.app-version:empty {
   display: none;
+}
+
+.app-version-tag {
+  padding: 0 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  font-size: .68rem;
+  font-weight: 700;
 }
 
 button.app-command,

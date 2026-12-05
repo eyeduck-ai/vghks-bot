@@ -1,6 +1,6 @@
 "use strict";
 window.ToolWorkspace=(()=>{
-  const names={review:"病歷檢閱",retina:"視網膜比較",cataract:"白內障術前分析",surgery:"刀表更新"};
+  const names={review:"病歷檢閱",retina:"視網膜分析",cataract:"白內障術前分析",surgery:"刀表更新"};
   const retrieval={cache:"重用已存病歷",refresh:"檢查新紀錄",force:"重新抓取全部病人"};
   let kind="review",states={},drafts={},loaded=false,group=null,generation=0,sourceRevision=0,moduleAdoption=0;
   let soapSetup=false,soapTask="",soapSetId="";
@@ -81,8 +81,6 @@ window.ToolWorkspace=(()=>{
     if(revision!==generation||account!==selectedAccount||group!==current)return;
     generation++;lookup.reset();lookupErrors.clear();group=result.worklist;selectedSet=group;
     receivedHandoff(module,result);await refresh();render();
-    const frame=module==="cataract"?$("#cataractFrame"):$("#moduleFrame");
-    if(frame.dataset.cohort===result.cohort.id)frame.contentWindow?.postMessage({type:"bot:worklist-updated",account,cohort:result.cohort.id},location.origin);
   }
   function addResolved(patient){
     if(!patient.mrn)return;
@@ -226,6 +224,11 @@ window.ToolWorkspace=(()=>{
   }
   function receivedHandoff(module,result){
     states[module]={set_id:result.worklist.id,cohort_id:result.cohort.id};delete drafts[module];
+    if(module==="review")return;
+    const frame=module==="cataract"?$("#cataractFrame"):$("#moduleFrame"),src=frame.getAttribute("src");
+    if(src&&frame.dataset.account===account&&frame.dataset.cohort===result.cohort.id&&
+      new URL(src,location.origin).searchParams.get("module")===module)
+      frame.contentWindow?.postMessage({type:"bot:worklist-updated",account,cohort:result.cohort.id},location.origin);
   }
   async function renderSaved(){
     const sequence=++savedSequence,selectedAccount=account,revision=generation,query=$("#toolSavedQuery").value.trim(),area=$("#toolSavedSets");
@@ -249,8 +252,14 @@ window.ToolWorkspace=(()=>{
   async function navigateTool(value){
     if(!Object.hasOwn(names,value))throw new Error("找不到此進階工具。");
     if(page==="review"&&value!=="review"&&!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再切換功能。");
-    if(value==="review")return resumeReview();
-    if(value==="cataract"&&await restoreCataract())return;
+    if(value==="review"){
+      const pending=work?.sets?.find(set=>set.worklist_module==="review");
+      if(count(pending)&&!work.tasks.some(task=>task.kind==="review"&&task.set_id===pending.id&&task.created_at>=pending.updated_at))
+        return open("review",pending);
+      return resumeReview();
+    }
+    if(value==="cataract"&&(!states.cataract?.cohort_id||states.cataract.cohort_id===$("#cataractFrame").dataset.cohort)&&
+      await restoreCataract())return;
     return open(value);
   }
   for(const button of $$("[data-tool]"))button.addEventListener("click",()=>act(()=>navigateTool(button.dataset.tool),button));

@@ -22,7 +22,7 @@ from tools.verify_repository import (  # noqa: E402
     check_sdk_installation,
 )
 from vghks_bot.biometry import (  # noqa: E402
-    BIOMETRY_EXECUTABLES,
+    BIOMETRY_FROZEN_VARIANTS,
     BIOMETRY_VARIANT_FILE,
     BUNDLED_OCR_MODELS,
     OCR_MODEL_NAME,
@@ -68,7 +68,7 @@ def verify_pdf_packages(names, modules, variant):
 
 
 def verify(exe, *, root=ROOT, variant="full"):
-    if variant not in BIOMETRY_EXECUTABLES:
+    if variant not in BIOMETRY_FROZEN_VARIANTS:
         raise ValueError("Unknown executable variant: " + variant)
     sdk_commit = check_sdk_installation(root)
     core_commit = check_core_installation(root)
@@ -138,7 +138,7 @@ def verify(exe, *, root=ROOT, variant="full"):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--variant", choices=tuple(variant.kind for variant in VARIANTS), default="basic")
+    parser.add_argument("--variant", choices=tuple(variant.kind for variant in VARIANTS), default=VARIANTS[0].kind)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     variant = next(variant for variant in VARIANTS if variant.kind == args.variant)

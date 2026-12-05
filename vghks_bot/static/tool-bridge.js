@@ -15,7 +15,8 @@ if (toolWorkspace) {
 async function initializeToolWorkspace() {
   const query = new URLSearchParams(location.search);
   const module = ["retina", "cataract", "surgery"].includes(query.get("module")) ? query.get("module") : "retina";
-  const names = {retina:"視網膜比較", cataract:"白內障術前分析", surgery:"刀表更新"};
+  const names = {retina:"視網膜分析", cataract:"白內障術前分析", surgery:"刀表更新"};
+  document.body.dataset.analysisModule = module;
   document.title = names[module] + " · VGHKS-bot";
   $("#analysisTitle").textContent = names[module];
   $("#googleSettingsButton").hidden = $("#sheetHistoryButton").hidden = module !== "surgery";

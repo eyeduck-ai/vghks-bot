@@ -73,14 +73,14 @@ class LauncherTests(unittest.TestCase):
 
     def test_different_variant_requires_exiting_the_current_owner(self):
         before = self.manager.catalog_path.read_bytes()
-        with (patch("sys.argv", ["VGHKS-bot-pdf.exe", "--data-dir", str(self.home)]),
+        with (patch("sys.argv", ["VGHKS-bot.exe", "--data-dir", str(self.home)]),
               patch("sys.stderr", new_callable=io.StringIO) as output,
               patch.object(app, "biometry_variant", return_value="lite"),
               patch.object(app, "BotServer") as second_server,
               patch.object(app.webbrowser, "open") as browser):
             self.assertEqual(app.main(), 1)
             self.assertIn("原始碼版", output.getvalue())
-            self.assertIn("按「結束程式」，再開啟文字 PDF 版", output.getvalue())
+            self.assertIn("按「結束程式」，再開啟標準版", output.getvalue())
             second_server.assert_not_called()
             browser.assert_not_called()
         self.assertEqual(running_url(self.home), self.url)
@@ -103,6 +103,15 @@ class LauncherTests(unittest.TestCase):
             response.read.return_value = json.dumps({**legacy, "variant": "lite",
                 "variant_proof": signature(secret, signed_launch + ":basic")}).encode()
             self.assertIsNone(running_url(self.home, expected_variant="lite"))
+
+            response.read.return_value = json.dumps({**legacy, "variant": "lite",
+                "variant_proof": signature(secret, signed_launch + ":lite")}).encode()
+            self.assertEqual(running_url(self.home, expected_variant="lite"), self.url)
+
+            response.read.return_value = json.dumps({**legacy, "variant": "basic",
+                "variant_proof": signature(secret, signed_launch + ":basic")}).encode()
+            with self.assertRaisesRegex(StorageError, "舊版基本版.*標準版"):
+                running_url(self.home, expected_variant="lite")
 
     def test_waits_for_first_process_to_publish_its_endpoint(self):
         path = self.home / INSTANCE_FILE

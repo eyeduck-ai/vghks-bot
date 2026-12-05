@@ -48,6 +48,20 @@ class ReleaseBoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_metadata(tag="v0.0.0")
 
+    def test_release_metadata_rejects_mismatched_public_version_documents(self):
+        version = check_metadata()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n', encoding="utf-8")
+            readme = root / "README.md"
+            readme.write_text("版本 **0.0.0**\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"README\.md"):
+                check_metadata(root)
+            readme.write_text(f"版本 **{version}**\n", encoding="utf-8")
+            (root / "CHANGELOG.md").write_text("## 0.0.0\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"CHANGELOG\.md"):
+                check_metadata(root)
+
     def test_installed_sdk_matches_the_pinned_git_commit(self):
         revision = check_sdk_installation()
         self.assertEqual(len(revision), 40)

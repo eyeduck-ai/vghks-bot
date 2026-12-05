@@ -34,6 +34,7 @@ from .tags import classification
 
 FOREGROUND_KINDS = {"numeric", "registrations", "profile", "resolve", "history", "earnings_options"} | (APPROVAL_KINDS - {"approval_refresh", "approval_sync"})
 REGISTRATION_SCHEMA = 1  # Includes the explicit no_show icon, including null for unknown.
+HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "視網膜分析", "surgery": "刀表更新"}
 
 
 def case_key(case):
@@ -131,69 +132,121 @@ class Review:
             return self.db.save("draft", {"id": "tools", "modules": {
                 **previous["modules"], kind: {"set_id": group["id"] if group else ""}}})
 
+    def _review_handoff_patients(self, task_id, mrns, selected_records, handed_at):
+        result = self.pages.selected(task_id, mrns)
+        patients = {patient["mrn"]: patient for patient in result["patients"]}
+        if any(mrn not in patients for mrn in mrns):
+            raise ValueError("病人不在此檢閱任務中。")
+        offered = {record["id"] for patient in patients.values() for record in patient.get("records", [])}
+        if selected_records is not None and selected_records - offered:
+            raise ValueError("SOAP 不屬於選取的檢閱病人。")
+        for mrn in mrns:
+            patient = patients[mrn]
+            records = []
+            for record in patient.get("records", []):
+                if selected_records is not None and record["id"] not in selected_records:
+                    continue
+                current = self.app.store.library.get_record(record["id"], include_versions=False)
+                if not current or current["mrn"] != mrn:
+                    raise ValueError("轉送 SOAP 已刪除，請重新檢閱。")
+                records.append(self._handoff_snapshot(record, handed_at, review_task_id=result["task"]["id"]))
+            yield {**patient, "origins": ["review"], "source_records": [source["record_id"] for source in records],
+                   "handoff_sources": records}
+
+    @staticmethod
+    def _handoff_snapshot(record, handed_at, **source):
+        version = record.get("version") or digest([record["soap"], record.get("soap_structure")])
+        snapshot = copy.deepcopy({key: value for key, value in record.items()
+                                  if key not in {"highlights", "search_hit", "versions"}})
+        return {**source, "record_id": record["id"], "version": version, "record": snapshot, "handed_at": handed_at}
+
+    def _cohort_handoff_patients(self, cohort_id, source_module, mrns, handed_at):
+        cohort = self.app.analysis.store.document("analysis_cohorts", cohort_id)
+        members = {member["mrn"]: member for member in cohort["members"]}
+        if any(mrn not in members or members[mrn].get("account_id") != self.app.account_id
+               for mrn in mrns):
+            raise ValueError("病人不在此帳號的分析清單中。")
+        library = self.app.store.library
+        for mrn in mrns:
+            member = members[mrn]
+            patient = {**member, "origins": [*member.get("origins", []), source_module],
+                       "registrations": [row for row in member.get("source_registrations", [])
+                                         if isinstance(row, dict) and row.get("visit_date") and "section_code" in row]}
+            sources = member.get("handoff_sources")
+            if sources is None:
+                sources = []
+                for record_id in dict.fromkeys(member.get("source_records", [])):
+                    record = library.get_record(record_id, include_versions=False)
+                    if record and record["mrn"] == mrn:
+                        sources.append(self._handoff_snapshot(record, handed_at, source_cohort_id=cohort_id))
+            patient["source_records"] = [source["record_id"] for source in sources]
+            if sources or "handoff_sources" in member:
+                patient["handoff_sources"] = sources
+            yield patient
+
+    @staticmethod
+    def _merge_handoff_patient(member, patient):
+        if not member:
+            member = {**{key: patient.get(key, "") for key in ("mrn", "name", "sex", "age", "birthday", "birthday_raw")},
+                      "registrations": [], "source_records": [], "origins": []}
+        member = without_profile_contacts(merge_demographics(member, patient))
+        for key in ("registrations", "source_records", "origins"):
+            for value in patient.get(key, []):
+                if value not in member[key]:
+                    member[key].append(copy.deepcopy(value))
+        if "handoff_sources" in patient:
+            def identity(source):
+                return (source.get("review_task_id"), source.get("source_cohort_id"), source["record_id"], source["version"])
+
+            sources = member.setdefault("handoff_sources", [])
+            known = {identity(source) for source in sources}
+            for source in patient["handoff_sources"]:
+                key = identity(source)
+                if key not in known:
+                    sources.append(copy.deepcopy(source))
+                    known.add(key)
+        return member
+
     def handoff(self, values):
-        """Append reviewed patients and immutable SOAP evidence without fetching."""
+        """Append patients and their saved SOAP evidence without an external fetch."""
         if getattr(getattr(self.app, "root", None), "read_only", False):
             raise ValueError("唯讀資料庫不能轉送病人。")
         module = values.get("module")
-        if module not in {"retina", "cataract", "surgery"}:
+        if not isinstance(module, str) or module not in HANDOFF_TOOLS:
             raise ValueError("請選擇有效的進階工具。")
         supplied = values.get("mrns")
         if (not isinstance(supplied, list) or not 1 <= len(supplied) <= 20000
                 or any(not isinstance(mrn, str) for mrn in supplied)):
-            raise ValueError("請選取 1–20000 位檢閱病人。")
+            raise ValueError("請選取 1–20000 位病人。")
         mrns = list(dict.fromkeys(normalize_mrn(mrn) for mrn in supplied))
+        review_task_id, source_cohort_id = values.get("review_task_id"), values.get("source_cohort_id")
+        if bool(review_task_id) == bool(source_cohort_id) or not isinstance(review_task_id or source_cohort_id, str):
+            raise ValueError("請選擇有效的病人來源。")
+        source_module = values.get("source_module") if source_cohort_id else "review"
+        if source_module == module or (source_cohort_id and source_module not in ("retina", "cataract")):
+            raise ValueError("請選擇與來源不同的工具。")
         record_ids = values.get("record_ids")
-        if record_ids is not None and (not isinstance(record_ids, list) or len(record_ids) > 20000
+        if record_ids is not None and (source_cohort_id or not isinstance(record_ids, list) or len(record_ids) > 20000
                 or any(not isinstance(key, str) or not key for key in record_ids)):
             raise ValueError("轉送 SOAP 來源格式不正確。")
         selected_records = set(record_ids) if record_ids is not None else None
-        names = {"retina": "視網膜比較", "cataract": "白內障術前分析", "surgery": "刀表更新"}
-        self.pages.ensure(values.get("review_task_id"))
+        if review_task_id:
+            self.pages.ensure(review_task_id)
         with self.app.store.library.batch():
-            result = self.pages.selected(values.get("review_task_id"), mrns)
-            patients = {patient["mrn"]: patient for patient in result["patients"]}
-            if any(mrn not in patients for mrn in mrns):
-                raise ValueError("病人不在此檢閱任務中。")
-            offered = {record["id"] for mrn in mrns for record in patients[mrn].get("records", [])}
-            if selected_records is not None and selected_records - offered:
-                raise ValueError("SOAP 不屬於選取的檢閱病人。")
+            handed_at = timestamp()
+            if review_task_id:
+                patients = self._review_handoff_patients(review_task_id, mrns, selected_records, handed_at)
+            else:
+                patients = self._cohort_handoff_patients(source_cohort_id, source_module, mrns, handed_at)
             pointer = self.db.get("draft", "handoff:" + module, required=False) or {}
             group = self.db.get("set", pointer.get("set_id", ""), required=False)
             group = copy.deepcopy(group) if group else {"id": uuid.uuid4().hex,
-                "name": names[module] + "待處理清單", "members": [], "created_at": timestamp(),
+                "name": HANDOFF_TOOLS[module] + "待處理清單", "members": [], "created_at": handed_at,
                 "account_id": self.app.account_id}
             members = {member["mrn"]: member for member in group["members"]}
-            handed_at = timestamp()
-            for mrn in mrns:
-                patient = patients[mrn]
-                member = members.setdefault(mrn, {**{key: patient.get(key, "")
-                    for key in ("mrn", "name", "sex", "age", "birthday", "birthday_raw")},
-                    "registrations": [], "source_records": [], "origins": ["review"],
-                    "handoff_sources": []})
-                members[mrn] = member = without_profile_contacts(merge_demographics(member, patient))
-                for registration in patient.get("registrations", []):
-                    if registration not in member["registrations"]:
-                        member["registrations"].append(copy.deepcopy(registration))
-                sources = member.setdefault("handoff_sources", [])
-                known = {(source["review_task_id"], source["record_id"], source["version"])
-                         for source in sources}
-                for record in patient.get("records", []):
-                    if selected_records is not None and record["id"] not in selected_records:
-                        continue
-                    current = self.app.store.library.get_record(record["id"], include_versions=False)
-                    if not current or current["mrn"] != mrn:
-                        raise ValueError("轉送 SOAP 已刪除，請重新檢閱。")
-                    version = record.get("version") or digest([record["soap"], record.get("soap_structure")])
-                    identity = (result["task"]["id"], record["id"], version)
-                    if identity not in known:
-                        snapshot = copy.deepcopy({key: value for key, value in record.items()
-                            if key not in {"highlights", "search_hit", "versions"}})
-                        sources.append({"review_task_id": result["task"]["id"], "record_id": record["id"],
-                            "version": version, "record": snapshot, "handed_at": handed_at})
-                        known.add(identity)
-                    if record["id"] not in member["source_records"]:
-                        member["source_records"].append(record["id"])
+            for patient in patients:
+                mrn = patient["mrn"]
+                members[mrn] = self._merge_handoff_patient(members.get(mrn), patient)
             if len(members) > 20000:
                 raise ValueError("待處理清單最多 20000 位病人。")
             group["members"] = list(members.values())
@@ -216,7 +269,7 @@ class Review:
         if getattr(getattr(self.app, "root", None), "read_only", False):
             raise ValueError("唯讀資料庫不能移除待處理病人。")
         module, supplied = values.get("module"), values.get("mrns")
-        if module not in {"retina", "cataract", "surgery"}:
+        if not isinstance(module, str) or module not in HANDOFF_TOOLS:
             raise ValueError("工具種類不正確。")
         if (not isinstance(supplied, list) or not 1 <= len(supplied) <= 20000
                 or any(not isinstance(mrn, str) for mrn in supplied)):

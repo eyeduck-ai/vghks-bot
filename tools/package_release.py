@@ -46,8 +46,8 @@ def main(root=ROOT, version=__version__):
     (output / "SHA256SUMS.txt").write_text(
         "".join(f"{checksum}  {name}\n" for name, checksum in sums.items()), encoding="utf-8")
     (output / "RELEASE_NOTES.md").write_text(notes + "\n\nWindows x64 主程式。ZIP 附操作文件、第三方授權與合成測試結果。\n"
-        "\n`VGHKS-bot.exe` 提供 PDF 預覽與比較。`VGHKS-bot-pdf.exe` 另可擷取文字型 PDF 的結構化數據。"
-        "`VGHKS-bot-ocr.exe` 內建 OCR 模型，亦可離線擷取掃描 PDF 的數據。\n"
+        "\n`VGHKS-bot.exe` 提供 PDF 預覽、比較與文字型 PDF 結構化擷取。"
+        "`VGHKS-bot-ocr.exe` 另內建 OCR 模型，可離線辨識影像型掃描 PDF。\n"
         "\n更新時先關閉舊程式，再更換 EXE；保留完整 VGHKS-bot-data。日曆監控由獨立 vghks-sheet2cal 提供。院內功能需連線院內網路。\n", encoding="utf-8")
     print("SHA256SUMS.txt is ready")
 

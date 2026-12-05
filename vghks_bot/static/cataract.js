@@ -4,6 +4,8 @@
 window.CataractUI = (() => {
   let status = null, orderSequence = 0, patientsCollapsed = false, patientsScroll = 0;
   let currentKey = "", currentState = null, currentUI = null;
+  let handoffScope = "";
+  const handoffSelection = new Set();
   let imageResizeObserver = null;
   let patientFitFrame = null, patientResize = null;
   const patientStates = new Map();
@@ -96,6 +98,29 @@ window.CataractUI = (() => {
   } catch (_) { /* The tool can also run outside the same-origin workbench. */ }
   const activeView = () => !!embeddedAccount && $("#analysisView").value === "cataract";
   const patientView = () => !!embeddedAccount && ["retina", "cataract", "surgery"].includes($("#analysisView").value);
+  const handoffView = () => parent !== window && !!embeddedAccount && ["retina", "cataract"].includes($("#analysisView").value);
+  function syncHandoffScope() {
+    const scope = JSON.stringify([embeddedAccount, currentCohort?.id, $("#analysisView").value]);
+    if (handoffScope !== scope) {
+      handoffScope = scope;
+      handoffSelection.clear();
+      patientsScroll = 0;
+      $("#analysisPatientRows").scrollTop = 0;
+    }
+    if (handoffSelection.size) {
+      const eligible = new Set(currentCohort?.members.filter(member => member.account_id === embeddedAccount).map(member => member.mrn));
+      for (const mrn of handoffSelection) if (!eligible.has(mrn)) handoffSelection.delete(mrn);
+    }
+  }
+  function updateHandoffControls() {
+    const enabled = handoffView();
+    $("#analysisPatientActions").hidden = !enabled;
+    $("#analysisSelectionCount").hidden = !enabled;
+    const count = `已選 ${handoffSelection.size} 位`;
+    if ($("#analysisSelectionCount").textContent !== count) $("#analysisSelectionCount").textContent = count;
+    $("#analysisHandoffSelected").disabled = !enabled || !!config?.read_only || !handoffSelection.size;
+    $("#analysisSelectionClear").disabled = !handoffSelection.size;
+  }
   function fitPatientRail() {
     const list = $("#cataractPatients");
     if (!patientView() || list.hidden || typeof list.getBoundingClientRect !== "function" || patientFitFrame !== null) return;
@@ -144,14 +169,13 @@ window.CataractUI = (() => {
       currentUI?.scans?.dismissBiometry?.();
       restoreHeaderTools();
     }
-    const area = $("#cataractLayout"), list = $("#cataractPatients");
+    const area = $("#cataractLayout"), list = $("#cataractPatients"), rows = $("#analysisPatientRows");
     if (!patientResize && typeof ResizeObserver === "function") {
       patientResize = new ResizeObserver(fitPatientRail);patientResize.observe($("#analysisPane"));
     }
     area.classList.toggle("active", enabled);
     area.classList.toggle("patients-collapsed", patientsCollapsed);
     area.dataset.module = $("#analysisView").value;
-    list.setAttribute("aria-label", "病人清單");
     list.hidden = !enabled || patientsCollapsed;
     $("#analysisPatient").closest("label").hidden = enabled;
     $("#cataractUpdate").hidden = !cataract;
@@ -161,7 +185,12 @@ window.CataractUI = (() => {
     $("#reloadAnalysis").hidden = cataract;
     let toggle = $("#cataractPatientsToggle");
     if (enabled && !toggle) {
-      toggle = button("", () => {if(!patientsCollapsed)patientsScroll=list.scrollTop;patientsCollapsed = !patientsCollapsed;layout();if(!patientsCollapsed)list.scrollTop=patientsScroll;}, "cataract-patients-toggle patient-rail-toggle");
+      toggle = button("", () => {
+        if (!patientsCollapsed) patientsScroll = rows.scrollTop;
+        patientsCollapsed = !patientsCollapsed;
+        layout();
+        if (!patientsCollapsed) rows.scrollTop = patientsScroll;
+      }, "cataract-patients-toggle patient-rail-toggle");
       const arrow = el("span", undefined, "sidebar-arrow");arrow.setAttribute("aria-hidden", "true");toggle.append(arrow);
       toggle.id = "cataractPatientsToggle";
       toggle.setAttribute("aria-controls", "cataractPatients");
@@ -224,18 +253,23 @@ window.CataractUI = (() => {
   }
 
   function renderPatients() {
-    const list = $("#cataractPatients");
+    const list = $("#cataractPatients"), rows = $("#analysisPatientRows"), queueArea = $("#analysisPatientQueue");
     const selected = currentCohort?.members.find(member => member.mrn === $("#analysisPatient").value), identity = $("#analysisSelectedPatient");
     identity.hidden = !patientView() || activeView();
     identity.textContent = selected ? ($("#analysisView").value === "surgery" ? "定位：" : "") + [(window.ClinicalUI?.patientName?.(selected.name) ?? selected.name) || "姓名未提供", selected.mrn].join(" · ") : "";
+    syncHandoffScope();
+    updateHandoffControls();
     if (list.hidden) return;
-    const previousScroll = list.scrollTop;
+    const previousScroll = rows.scrollTop;
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
-    const focusKey = focused?.queueAction ? "queue" : focused?.patientMrn;
-    list.replaceChildren();
-    if (!patientView() || !currentCohort) return;
-    const heading = el("h3", `病人清單 · ${currentCohort.members.length} 位`);
-    list.append(heading);
+    rows.replaceChildren();
+    queueArea.replaceChildren();
+    queueArea.hidden = true;
+    $("#analysisPatientCount").textContent = `共 ${currentCohort?.members.length || 0} 位`;
+    if (!currentCohort?.members.length) {
+      rows.append(el("p", "清單內沒有病人", "patient-rail-empty"));
+      return;
+    }
     const cataract = activeView(), queue = cataract ? status?.queue : null;
     const states = new Map((status?.members || []).map(row => [row.mrn, row]));
     if (queue && !["idle", "completed"].includes(queue.state)) {
@@ -262,7 +296,7 @@ window.CataractUI = (() => {
       toggle.dataset.queueAction = "toggle";
       toggle.disabled = !!config?.read_only;
       controls.title = queue.reason || "";
-      controls.append(toggle);list.append(controls);
+      controls.append(toggle);queueArea.append(controls);queueArea.hidden = false;
     }
     for (const member of currentCohort.members) {
       const state = states.get(member.mrn);
@@ -280,7 +314,7 @@ window.CataractUI = (() => {
         if (activeView()) void enqueue("prioritize").catch(error => notify(error.message, true));
         await displayed;
         if ($("#analysisPatient").value === member.mrn) $("#analysisResults").scrollTop = 0;
-      }), "cataract-patient");
+      }), "cataract-patient patient-rail-item");
       item.setAttribute("aria-current", String($("#analysisPatient").value === member.mrn));
       item.dataset.patientMrn = member.mrn;
       const name = (window.ClinicalUI?.patientName?.(member.name) ?? member.name) || "姓名未提供";
@@ -289,16 +323,48 @@ window.CataractUI = (() => {
       const identity = el("strong", name);identity.title = name;
       item.append(identity, el("span", member.mrn, "small muted cataract-patient-id"));
       if (cataract) item.append(el("span", label, "cataract-patient-status"));
-      list.append(item);
+      const row = el("div", undefined, "patient-rail-row");
+      row.setAttribute("role", "listitem");
+      if (handoffView()) {
+        const label = el("label", undefined, "patient-rail-check");
+        const checkbox = el("input");
+        checkbox.type = "checkbox";
+        checkbox.dataset.handoffMrn = member.mrn;
+        checkbox.setAttribute("aria-label", `勾選 ${name}（${member.mrn}）`);
+        checkbox.checked = handoffSelection.has(member.mrn);
+        checkbox.disabled = !!config?.read_only || member.account_id !== embeddedAccount;
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) handoffSelection.add(member.mrn);
+          else handoffSelection.delete(member.mrn);
+          updateHandoffControls();
+        });
+        label.append(checkbox);
+        row.append(label);
+      }
+      row.append(item);
+      rows.append(row);
     }
-    list.scrollTop = previousScroll;
-    if (focusKey) {
-      const target = [...list.querySelectorAll("button")].find(item =>
-        focusKey === "queue" ? item.dataset.queueAction : item.dataset.patientMrn === focusKey);
+    rows.scrollTop = previousScroll;
+    if (focused?.queueAction || focused?.patientMrn || focused?.handoffMrn) {
+      const target = [...list.querySelectorAll("button,input")].find(item =>
+        focused.queueAction ? item.dataset.queueAction : focused.handoffMrn ? item.dataset.handoffMrn === focused.handoffMrn : item.dataset.patientMrn === focused.patientMrn);
       target?.focus({preventScroll:true});
     }
     fitPatientRail();
   }
+
+  $("#analysisSelectionClear").addEventListener("click", () => {
+    handoffSelection.clear();
+    for (const checkbox of $("#analysisPatientRows").querySelectorAll("input[data-handoff-mrn]")) checkbox.checked = false;
+    updateHandoffControls();
+  });
+  $("#analysisHandoffSelected").addEventListener("click", () => {
+    syncHandoffScope();
+    updateHandoffControls();
+    if (!handoffView() || config?.read_only || !currentCohort || !handoffSelection.size) return;
+    parent.postMessage({type:"bot:analysis-handoff", account:embeddedAccount, cohort:currentCohort.id,
+      module:$("#analysisView").value, mrns:[...handoffSelection]}, location.origin);
+  });
 
   async function start({refresh: update = false, automatic = false, resume = false} = {}) {
     const member = currentCohort?.members.find(row => row.mrn === $("#analysisPatient").value);

@@ -42,8 +42,7 @@
 }
 
 .patient-date-filters,
-.patient-date-fields,
-.patient-date-actions {
+.patient-date-fields {
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
@@ -77,8 +76,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.patient-date-actions { gap: 8px 14px; }
-.patient-date-actions .quick-dates { width: auto; gap: 4px; }
+.patient-date-toolbar > .quick-dates { width: auto; gap: 4px; }
 
 .patient-results {
   border: 1px solid var(--ui-border);
@@ -195,7 +193,6 @@
 @media (max-width: 780px) {
   #content .patient-date-toolbar { padding: 10px; }
   .patient-date-fields { flex: 1 1 100%; }
-  .patient-date-actions { justify-content: space-between; width: 100%; }
   .patient-results #listQuery { width: 100%; }
 }
 

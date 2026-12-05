@@ -271,7 +271,7 @@ function toggleReviewPatients(){const hidden=!$("#reviewPatientPanel").hidden;$(
 async function navigate(name){if(page==="review"&&name!=="review"&&!await window.ReviewNotesUI?.flushAll())throw new Error("有備註尚未儲存，請重試後再切換頁面。");showPage(name);if(name==="library")await loadLibrary();if(name==="tags")await loadTags();if(name==="tasks")await refresh();if(name==="approvals"){await window.Approvals.enter();}if(name==="earnings")await window.Earnings.open();if(name==="surgery")await window.SurgerySystem.open();if(name==="sheetManagement")await window.SheetManagement.open();}
 const draftValue=()=>({start:$("#startDate").value,end:$("#endDate").value,mode:$("#dateMode").value,selected:[...selected],manual,tab:listTab});
 function draftSave(){if(root.read_only)return;clearTimeout(draftTimer);const key=account;draftTimer=setTimeout(()=>{if(key!==account)return;act(()=>api("/draft/save",draftValue()));},250);}
-function dateMode(){Choices.sync();const single=$("#dateMode").value==="single";$("#endDateField").hidden=single;if(single)$("#endDate").value=$("#startDate").value;$("#endDate").min=$("#startDate").value;}
+function dateMode(){Choices.sync();const single=$("#dateMode").value==="single",end=$("#endDate");$("#endDateField").hidden=single;end.required=!single;if(single)end.value=$("#startDate").value;end.min=$("#startDate").value;}
 function moveDay(day){const d=new Date(day+"T12:00:00Z");return d.toISOString().slice(0,10);}
 function relativeDay(base,offset){const d=new Date(base+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+offset);return moveDay(d.toISOString().slice(0,10));}
 const ranges=()=>({start:$("#startDate").value,end:$("#dateMode").value==="single"?$("#startDate").value:$("#endDate").value});
@@ -287,13 +287,14 @@ function selectedPatients(){const patients=new Map();for(const row of allRows())
 function selectedMRNs(){return selectedPatients().map(patient=>patient.mrn);}
 async function browse(force=false){
  dateMode();if(!$("#dateForm").reportValidity())return;
+ const sameRange=!!listing&&currentListIntent(listIntent);
  const intent=startListIntent(),range={start:intent.start,end:intent.end};
- selected.clear();manual=[];listing=null;collapsedDays.clear();renderList();
+ if(!sameRange){selected.clear();manual=[];listing=null;collapsedDays.clear();renderList();}
  const pending=JobProgress.pending("#listJob","門診清單","正在準備門診清單查詢…");
  try{
   if(!await readList(intent,{selectNew:true})||!currentListIntent(intent))return;
   draftSave();
-  if(work?.online){
+  if(work?.online&&!root.read_only){
    const value=await api("/lists/browse",{account_ids:[intent.account],ranges:{[intent.account]:range},force});
    if(currentListIntent(intent))activeListRun=value.run_ids[0]||"";
   }else say("離線顯示已保存的門診清單。");
@@ -402,7 +403,7 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  if(module==="cataract"&&frame.hasAttribute("src")&&(frame.dataset.account!==account||frame.dataset.cohort!==cohort))
    await flushCataractReviews("切換病人清單");
  window.ToolWorkspace?.activate(module);if(await window.ToolWorkspace?.adoptModule(cohort)===false)return;
- $("#moduleTitle").textContent={retina:"視網膜比較",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
+ $("#moduleTitle").textContent={retina:"視網膜分析",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
  if(module!=="cataract")captureCataractScroll();
  $("#modulePage").classList.toggle("cataract-active",module==="cataract");
  $("#cataractFrame").hidden=module!=="cataract";$("#moduleFrame").hidden=module==="cataract";
@@ -1042,7 +1043,7 @@ for(const button of [$("#exit"),$("#entryExit")])button.addEventListener("click"
  await ra("/shutdown",{});stopped=true;document.body.replaceChildren(empty("VGHKS-bot 已結束，資料與任務進度已保留。"));
 }));
 $("#dateMode").addEventListener("change",dateMode);$("#startDate").addEventListener("change",dateMode);
-$("#dateForm").addEventListener("submit",e=>{e.preventDefault();act(()=>browse());});$("#refreshList").addEventListener("click",()=>act(()=>browse(true)));
+$("#dateForm").addEventListener("submit",event=>{event.preventDefault();act(()=>browse(true),event.submitter);});
 for(const b of $$("[data-day]"))b.addEventListener("click",()=>act(async()=>{$("#dateMode").value="single";$("#startDate").value=relativeDay(root.today,Number(b.dataset.day));await browse();}));
 for(const [id,n] of [["previousDay",-1],["nextDay",1]])$("#"+id).addEventListener("click",()=>act(async()=>{$("#dateMode").value="single";$("#startDate").value=relativeDay($("#startDate").value,n);await browse();}));
 for(const [id,tab] of [["ownTab","own"],["sharedTab","shared"]])$("#"+id).addEventListener("click",()=>{listTab=tab;renderList();draftSave();});
@@ -1091,7 +1092,7 @@ $("#rulesDialog").addEventListener("close",()=>window.ToolWorkspace?.cancelSetti
 $("#dataDialog").addEventListener("close",()=>{extensionTask="";extensionContext=null;$("#dataDialogActions")?.replaceChildren();});
 $("#rulesForm").addEventListener("invalid",e=>{for(let p=e.target.parentElement;p&&p!==e.currentTarget;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;},true);
 for(const button of $$("button[data-icon]"))setIcon(button,button.dataset.icon,button.dataset.iconLabel||button.textContent,button.dataset.iconText!=="true");
-for(const [id,name,label] of [["refreshTasks","refresh","更新爬蟲紀錄"],["refreshList","refresh","更新門診清單"],["previousDay","left","前一天"],["nextDay","right","後一天"]])setIcon($("#"+id),name,label);
+for(const [id,name,label] of [["refreshTasks","refresh","更新爬蟲紀錄"],["previousDay","left","前一天"],["nextDay","right","後一天"]])setIcon($("#"+id),name,label);
 $("#accountSettings").addEventListener("click",()=>{window.AccountSwitcher.close(false);$("#settingsAccount").textContent=(info()?.label||info()?.username)+" · "+info()?.campus;$("#concurrency").value=String(root.concurrency);dialog("settingsDialog");});
 $("#editLogin").addEventListener("click",()=>act(async()=>{
  if(accountTransition||root.read_only)return;
@@ -1101,7 +1102,18 @@ $("#editLogin").addEventListener("click",()=>act(async()=>{
  finally{accountTransition=false;window.AccountSwitcher.busy();applyReadonly();}
 },null));
 $("#saveConcurrency").addEventListener("click",()=>act(async()=>{const r=await ra("/concurrency",{value:Number($("#concurrency").value)});root.concurrency=r.concurrency;$("#settingsDialog").close();say("連線設定已保存。");}));
-window.addEventListener("message",e=>{if(e.origin!==location.origin||!["moduleFrame","cataractFrame"].some(id=>e.source===$("#"+id).contentWindow))return;window.JobProgress.receive(e,[$("#moduleFrame"),$("#cataractFrame")],account,root.read_only);if(e.data?.type==="bot:task-started")act(refresh);else if(page==="module"&&e.source===activeModuleFrame().contentWindow){if(e.data?.type==="bot:compare-open")window.FileCompare?.open();else window.FileCompare?.receive(e,activeModuleFrame(),account);}});
+window.addEventListener("message",event=>{
+ const frames=[$("#moduleFrame"),$("#cataractFrame")];
+ if(event.origin!==location.origin||!frames.some(frame=>event.source===frame.contentWindow))return;
+ if(event.data?.type==="bot:analysis-handoff"){window.ReviewHandoff?.receiveAnalysis(event);return;}
+ if(!root)return;
+ window.JobProgress.receive(event,frames,account,root.read_only);
+ if(event.data?.type==="bot:task-started")act(refresh);
+ else if(page==="module"&&event.source===activeModuleFrame().contentWindow){
+  if(event.data?.type==="bot:compare-open")window.FileCompare?.open();
+  else window.FileCompare?.receive(event,activeModuleFrame(),account);
+ }
+});
 window.addEventListener("jobprogressaction",event=>act(async()=>{
  const {action,run}=event.detail;if(run._owner!==account)return;
  if(action==="debug"){await openLookupDiagnostics(run.id);return;}
@@ -1116,5 +1128,5 @@ async function poll(){
  if(!stopped)pollTimer=setTimeout(poll,window.WorkspacePoll?.active()?2000:10000);
 }
 document.addEventListener("visibilitychange",()=>{window.WorkspacePoll?.visibility();clearTimeout(pollTimer);if(!document.hidden&&!pollBusy&&!stopped)void poll();});
-async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);$("#version").textContent=$("#sidebarVersion").textContent=ClinicalUI.versionLabel(root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
+async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);for(const id of ["version","sidebarVersion"])ClinicalUI.renderVersion($("#"+id),root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
 initialize().catch(e=>say(e.message,true));

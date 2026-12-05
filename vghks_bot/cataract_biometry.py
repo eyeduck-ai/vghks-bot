@@ -142,7 +142,7 @@ class CataractBiometry:
 
     def handle(self, values):
         if biometry.biometry_variant() == "basic":
-            raise ValueError("基本版提供 PDF 預覽與比較。擷取眼科測量請使用文字 PDF 版或離線 OCR 版。")
+            raise biometry.BiometryError(biometry.BASIC_EXTRACTION_ERROR)
         action = values.get("action")
         if action not in ("start", "status", "pages", "load", "save_review"):
             raise ValueError("擷取操作不正確。")

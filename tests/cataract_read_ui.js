@@ -5,13 +5,15 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const nodes = new Map(), messages = new Map();
 class Node {
-  constructor() {this.children=[];this.value="";this.dataset={};this.scrollTop=0;this.classList={toggle(){}};this.attributes={};}
+  constructor() {this.children=[];this.value="";this.dataset={};this.scrollTop=0;this.classList={toggle(){}};this.attributes={};this.listeners={};}
   set id(value) {nodes.set("#"+value,this);}
   before() {} after() {} closest() {return new Node();}
   append(...values) {this.children.push(...values);}
   replaceChildren(...values) {this.children=values;}
   contains() {return false;} setAttribute(name,value) {this.attributes[name]=String(value);} getAttribute(name) {return this.attributes[name]||"";}
-  querySelectorAll() {return [];} querySelector() {return null;} addEventListener() {} focus() {}
+  querySelectorAll(selector) {return this.children.flatMap(child=>[...(selector==="input[data-handoff-mrn]"&&child.dataset.handoffMrn?[child]:[]),...child.querySelectorAll(selector)]);}
+  querySelector() {return null;} addEventListener(name,callback) {this.listeners[name]=callback;} focus() {}
+  emit(name) {return this.listeners[name]?.();}
 }
 const $ = selector => {
   if(selector==="#cataractPatientsToggle"&&!nodes.has(selector))return null;
@@ -19,7 +21,7 @@ const $ = selector => {
   return nodes.get(selector);
 };
 const deferred = () => {let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
-const calls = [], updates = [], surgeryFocus = [];
+const calls = [], updates = [], surgeryFocus = [], posted = [];
 let respond, pending = 0;
 const context = {
   $, $$:()=>[], el:(tag,text,className)=>{const node=new Node();node.tagName=tag.toUpperCase();node.textContent=text;node.className=className||"";return node;}, button:(text,run)=>{const node=new Node();node.click=run;return node;}, embeddedAccount:"b".repeat(32),
@@ -33,11 +35,14 @@ const context = {
   focusSurgeryPatient:mrn=>surgeryFocus.push(mrn),
   ap:(path,values)=>{calls.push({path,values});return respond(path,values);}
 };
-context.parent=context.window;context.parent.postMessage=()=>{};
+context.parent={postMessage:(message,origin)=>posted.push({message,origin})};
 $("#analysisView").value="cataract";$("#analysisPatient").value="TEST001";
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("vghks_bot/static/cataract.js","utf8"),context);
 const ui=context.window.CataractUI;
+const patientControl=(field,mrn)=>$("#analysisPatientRows").children.flatMap(row=>row.children.flatMap(child=>[child,...child.children])).find(node=>node.dataset[field]===mrn);
+const patientButton=mrn=>patientControl("patientMrn",mrn);
+const handoffCheck=mrn=>patientControl("handoffMrn",mrn);
 const values=mrn=>({cohort_id:context.currentCohort.id,mrn,module:"cataract"});
 const data=(mrn,revision="r1")=>({member:{mrn},data_revision:revision,numeric:[],orders:[]});
 const summary=(revision="r1")=>({members:["TEST001","TEST002"].map(mrn=>({mrn,ready:true,data_revision:revision})),queue:{state:"completed",pending:[]}});
@@ -56,7 +61,7 @@ async function main() {
   assert.equal(calls.length,before+1,"concurrent status reads were not combined");
   assert.equal(pending,0,"completed patient displayed background fetch progress");
   assert.equal(calls.filter(call=>call.path==="cataract/queue").length,0);
-  await $("#cataractPatients").children.find(node=>node.dataset.patientMrn==="TEST002").click();
+  await patientButton("TEST002").click();
   assert.equal(calls.filter(call=>call.path==="cataract/queue").length,0,"switching a completed patient sent prioritize");
   $("#analysisPatient").value="TEST001";updates.length=0;
 
@@ -80,7 +85,7 @@ async function main() {
 
   respond=async()=>({members:["TEST001","TEST002"].map(mrn=>({mrn,ready:false,attempted:true})),queue:{state:"completed",pending:[]}});
   await ui.refreshStatus({force:true});await ui.autoStart();
-  await $("#cataractPatients").children.find(node=>node.dataset.patientMrn==="TEST002").click();
+  await patientButton("TEST002").click();
   assert.equal(pending,0,"partial failure was implicitly retried");
   $("#analysisPatient").value="TEST001";
   response=deferred();respond=()=>response.promise;
@@ -91,14 +96,14 @@ async function main() {
   assert.equal(ui.cachedResult(values("TEST001")),null,"in-flight response restored cleared local data");
   const toggle=$("#cataractPatientsToggle");
   assert.equal(toggle.children.length,1,"collapse control has no decorative arrow");assert.equal(toggle.children[0].getAttribute("aria-hidden"),"true");
-  $("#cataractPatients").scrollTop=75;await toggle.click();assert.equal($("#cataractPatients").hidden,true);assert.equal(toggle.getAttribute("aria-expanded"),"false");
-  await toggle.click();assert.equal($("#cataractPatients").hidden,false);assert.equal($("#cataractPatients").scrollTop,75);assert.equal(toggle.getAttribute("aria-expanded"),"true");
+  $("#analysisPatientRows").scrollTop=75;await toggle.click();assert.equal($("#cataractPatients").hidden,true);assert.equal(toggle.getAttribute("aria-expanded"),"false");
+  await toggle.click();assert.equal($("#cataractPatients").hidden,false);assert.equal($("#analysisPatientRows").scrollTop,75);assert.equal(toggle.getAttribute("aria-expanded"),"true");
   let queueState="running";
   const queued=()=>({members:[{mrn:"TEST001",ready:true},{mrn:"TEST002",ready:false,attempted:true}],
     queue:{state:queueState,pending:["TEST002"],active_mrn:queueState==="running"?"TEST002":""}});
   respond=async(path,values)=>{if(path==="cataract/queue"){queueState=values.action==="pause"?"paused":"running";return {};}return queued();};
   await ui.refreshStatus({force:true});
-  const queueControls=()=>$("#cataractPatients").children.find(node=>node.className==="cataract-queue-controls");
+  const queueControls=()=>$("#analysisPatientQueue").children.find(node=>node.className==="cataract-queue-controls");
   const bar=queueControls().children[0].children.find(node=>node.tagName==="PROGRESS");
   assert.equal(bar.max,2);assert.equal(bar.value,1,"incomplete/attempted patient was counted as saved");
   assert.equal(bar.getAttribute("aria-label"),"本集合已保存病人");assert.equal(bar.getAttribute("aria-valuetext"),"1 / 2 位已保存");
@@ -107,18 +112,42 @@ async function main() {
   await queueToggle.click();assert.equal(calls.filter(call=>call.path==="cataract/queue").at(-1).values.action,"pause");
   queueToggle=queueControls().children[1];assert.equal(queueToggle.getAttribute("aria-label"),"繼續背景抓取");assert.equal(queueToggle.children[0].className,"cataract-queue-icon is-play");
   await queueToggle.click();assert.equal(calls.filter(call=>call.path==="cataract/queue").at(-1).values.action,"resume");assert.equal(pending,0);
-  context.config.read_only=true;ui.renderPatients();assert.equal(queueControls().children[1].disabled,true);context.config.read_only=false;
+  const checkbox=handoffCheck("TEST002");checkbox.checked=true;checkbox.emit("change");
+  assert.equal($("#analysisPatient").value,"TEST001","checking a patient changed the result in view");
+  assert.equal($("#analysisSelectionCount").textContent,"已選 1 位");
+  $("#analysisHandoffSelected").emit("click");
+  const cataractHandoff=posted.at(-1);
+  assert.equal(cataractHandoff.origin,context.location.origin);
+  assert.equal(cataractHandoff.message.type,"bot:analysis-handoff");
+  assert.equal(cataractHandoff.message.account,context.embeddedAccount);
+  assert.equal(cataractHandoff.message.cohort,context.currentCohort.id);
+  assert.equal(cataractHandoff.message.module,"cataract");
+  assert.deepEqual([...cataractHandoff.message.mrns],["TEST002"]);
+  await ui.refreshStatus({force:true});assert.equal(handoffCheck("TEST002").checked,true,"queue polling erased selection");
+  context.config.read_only=true;ui.renderPatients();assert.equal(queueControls().children[1].disabled,true);
+  assert.equal(handoffCheck("TEST002").disabled,true);assert.equal($("#analysisHandoffSelected").disabled,true);
+  $("#analysisHandoffSelected").emit("click");assert.equal(posted.at(-1),cataractHandoff);
+  context.config.read_only=false;
   $("#analysisView").value="retina";ui.layout();
   assert.equal($("#cataractPatients").hidden,false,"retina has no patient rail");assert.equal($("#cataractUpdate").hidden,true);
+  assert.equal(handoffCheck("TEST002").checked,false,"retina inherited cataract selections");
   const beforeRetinaCalls=calls.length,beforeRetinaUpdates=updates.length;
-  await $("#cataractPatients").children.find(node=>node.dataset.patientMrn==="TEST002").click();
+  await patientButton("TEST002").click();
   assert.equal($("#analysisPatient").value,"TEST002");assert.equal(updates.length,beforeRetinaUpdates+1);assert.equal(calls.length,beforeRetinaCalls,"retina selection touched the cataract queue");
   ui.renderPatients();assert.ok($("#analysisSelectedPatient").textContent.includes("TEST002"),"retina header lost the selected patient identity");
   await toggle.click();assert.equal($("#analysisSelectedPatient").hidden,false,"collapsed retina rail hid the patient identity");await toggle.click();
+  handoffCheck("TEST001").checked=true;handoffCheck("TEST001").emit("change");
+  $("#analysisHandoffSelected").emit("click");assert.equal(posted.at(-1).message.module,"retina");
+  $("#analysisSelectionClear").emit("click");assert.equal(handoffCheck("TEST001").checked,false);
+  assert.equal($("#analysisHandoffSelected").disabled,true);
+  handoffCheck("TEST001").checked=true;handoffCheck("TEST001").emit("change");
+  context.currentCohort={...context.currentCohort,id:"e".repeat(32)};ui.layout();
+  assert.equal(handoffCheck("TEST001").checked,false,"new cohort inherited handoff selection");
   $("#analysisView").value="surgery";ui.layout();const beforeSurgeryUpdates=updates.length;
-  await $("#cataractPatients").children.find(node=>node.dataset.patientMrn==="TEST001").click();
+  assert.equal($("#analysisPatientActions").hidden,true);
+  await patientButton("TEST001").click();
   assert.deepEqual(surgeryFocus,["TEST001"]);assert.equal(updates.length,beforeSurgeryUpdates,"surgery navigation rebuilt unsaved candidate editors");assert.equal(calls.length,beforeRetinaCalls);
-  const selected=$("#cataractPatients").children.find(node=>node.dataset.patientMrn==="TEST001");assert.equal(selected.getAttribute("aria-current"),"true");
+  assert.equal(patientButton("TEST001").getAttribute("aria-current"),"true");
   console.log("Patient cache, request coalescing, completed queue suppression and stale context checks passed.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
