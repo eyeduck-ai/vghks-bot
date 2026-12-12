@@ -19,6 +19,7 @@ dialog.approval-dialog{padding:0;max-height:90dvh}
 .approval-dialog .dialog-heading>div{min-width:0}
 .approval-dialog .dialog-heading h2{overflow-wrap:anywhere}
 .approval-dialog .dialog-heading .caption{margin:5px 0 0;overflow-wrap:anywhere}
+.approval-copy-feedback:not(:empty){margin-inline-start:8px}
 .approval-dialog-body{padding:0 24px 24px}
 .approval-dialog .approval-parts{justify-content:flex-start;margin:18px 0 8px}
 .approval-dialog-body>details{margin-top:24px;border-top:1px solid var(--line);padding-top:14px}
@@ -426,6 +427,26 @@ body.review-result-compact .review-page .review-layout{flex:1;height:auto;max-he
 #approvalForm #approvalDecision{width:104px}
 #approvalForm #approvalSort{width:134px}
 #approvalForm>button{min-height:30px;margin-left:auto;padding:3px 8px;font-size:12px}
+.approval-application-date{display:block;color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.approval-patient-cell{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.approval-patient-cell>:is(.patient-mrn-copy,.patient-mrn-fallback){flex:none}
+#approvalCases .patient-table :is(th,td):nth-child(3){width:1%;padding-inline:8px}
+.approval-provider{display:grid;gap:2px;max-width:8em;color:var(--muted);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+.approval-result-cell{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.approval-result{
+ display:inline-block;
+ padding:3px 7px;
+ border-radius:5px;
+ font-size:12px;
+ font-weight:650;
+ line-height:1.35;
+ white-space:nowrap;
+}
+.approval-result--approved{color:#25573e;background:#e6f2e8}
+.approval-result--partial{color:#704705;background:#fff2d8}
+.approval-result--denied{color:#8a322c;background:#faece9}
+.approval-result--pending{color:#484e54;background:#edf0f2}
+.approval-result--other{color:#285879;background:#e7f1f8}
 .approval-order-cell{min-width:160px;max-width:300px;line-height:1.35;overflow-wrap:anywhere}
 .approval-order-cell>div+div{margin-top:3px}
 .approval-order-cell details{margin-top:3px}
@@ -442,10 +463,6 @@ body.review-result-compact .review-page .review-layout{flex:1;height:auto;max-he
 #earningsFilterBar>label{display:flex;align-items:center;gap:5px;min-width:0;flex:none;font-size:11px;white-space:nowrap}
 #earningsFilterBar>label>select{width:130px;min-height:30px;margin:0;padding:3px 6px;font-size:12px}
 #earningsFilterBar>button{min-height:30px;padding:3px 8px;font-size:12px}
-.earnings-export{padding:10px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:5px;background:#fff;font-size:12px}
-.earnings-export .actions:not(:empty){margin-top:7px;gap:8px 16px}
-.earnings-export a{display:inline-flex;align-items:center;min-height:38px;overflow-wrap:anywhere}
-@media(pointer:coarse){.earnings-export a{min-height:44px}}
 @media(max-width:780px){#approvalForm>label,#earningsFilterBar>label{flex:1 1 160px}#approvalForm>label.grow{flex-basis:100%}#approvalForm>label>input,#approvalForm>label>select,#earningsFilterBar>label>select{flex:1;min-width:0;width:100%;max-width:none}#earningsFilterBar>.choice-field{flex-basis:100%}}
 @media(pointer:coarse){#approvalForm>label>input,#approvalForm>label>select,#approvalForm>button,#earningsControls .actions button,#earningsFilterBar>label>select,#earningsFilterBar>button{min-height:44px}#earningsFilterBar .choice-options span{min-height:44px}}
 /* The history marker stays inside its icon button. */

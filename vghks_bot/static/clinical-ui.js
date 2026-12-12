@@ -190,10 +190,17 @@ window.ClinicalUI = (() => {
     });
     return link;
   }
-  function saveBlob(blob, name) {
+  function saveBlob(blob, name, signal) {
+    if (signal?.aborted) return;
     const url = URL.createObjectURL(blob), link = document.createElement("a");
+    const release = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", release);
+      URL.revokeObjectURL(url);
+    };
+    const timer = setTimeout(release, 60000);
+    signal?.addEventListener("abort", release, {once: true});
     link.href = url;link.download = name;document.body.append(link);link.click();link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   function reportText(value) {
     const order = value.order || value;

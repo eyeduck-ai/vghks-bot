@@ -346,9 +346,18 @@ class Approvals:
             filtered = named + unnamed
         from .pagination import slice_rows
 
+        options = self.db.get("approval_options", "all", required=False)
+        if values.get("include_list_revision"):
+            # Detect ordered-list changes between offset reads without hashing case payloads.
+            display_fields = ("application_date", "patient_name", "mrn", "doctor_card", "department",
+                              "verify_code", "processing_status")
+            data["list_revision"] = digest([(options or {}).get("fetched_at"), [
+                (row["id"], row.get("checked_at"), row.get("unread"), row.get("needs_attention"),
+                 row["orders_fetched"], row["order_names"], tuple(row["case"].get(key) for key in display_fields))
+                for row in filtered]])
         return {**data, "rows": slice_rows(filtered, values), "total": len(filtered),
                 "orders_fetched": sum(r["orders_fetched"] for r in filtered),
-                "options": self.db.get("approval_options", "all", required=False),
+                "options": options,
                 "runs": self.db.documents("approval_sync_run", limit=20)}
 
     def saved_orders(self):

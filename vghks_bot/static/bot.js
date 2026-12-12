@@ -9,6 +9,7 @@ iconPaths.panelOpen=["M3 4.5h18v15H3z","M9 4.5v15","M13 9l3 3-3 3"];
 iconPaths.orders=["M5 3h14v18H5z","M8 8h8M8 12h8M8 16h5"];
 iconPaths.history=["M12 3a9 9 0 1 1-8.5 6","M3 3v6h6","M12 7v5l3 2"];
 iconPaths.info=["M12 11v6M12 7h.01","M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20"];
+iconPaths.download=["M12 3v12m-4-4 4 4 4-4","M5 16v4h14v-4"];
 const reviewIconFiles={reportCurrent:"review-report-current.svg",reportHistory:"review-report-history.svg",ordersCurrent:"review-orders-current.svg",ordersHistory:"review-orders-history.svg",scanCurrent:"review-scan-current.svg",scanHistory:"review-scan-current.svg",visitsHistory:"review-visits-history.svg",registrationRecords:"review-registration-records.svg",tagAdd:"review-tag-add.svg",noteAdd:"review-note-add.svg"};
 const reviewIconImages=new Map();
 function reviewIconImage(name){
@@ -124,6 +125,7 @@ function loginFields(key="",reveal=true){
 }
 function showEntry(key="",reveal=true){
  window.AccountSwitcher?.close(false);
+ window.Approvals?.reset();
  window.Earnings?.reset();
  window.JobProgress?.context("");window.LibraryDataUI?.reset();
  cataractScroll=null;

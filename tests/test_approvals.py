@@ -151,6 +151,14 @@ class ApprovalTests(unittest.TestCase):
                          ["1002", "1001", "1003"])
         self.assertEqual([r["id"] for r in self.work.approvals.cases({"sort": "order_desc"})["rows"]],
                          ["1001", "1002", "1003"])
+        paged = {"sort": "order_asc", "limit": 1, "include_list_revision": True}
+        first = self.work.approvals.cases(paged)
+        second = self.work.approvals.cases({**paged, "offset": 1})
+        reordered = self.work.approvals.cases({**paged, "sort": "order_desc"})
+        self.assertEqual([first["rows"][0]["id"], second["rows"][0]["id"]], ["1002", "1001"])
+        self.assertEqual(first["list_revision"], second["list_revision"])
+        self.assertNotEqual(first["list_revision"], reordered["list_revision"])
+        self.assertNotIn("list_revision", self.work.approvals.cases())
         self.assertEqual([r["id"] for r in self.work.approvals.cases({"order_name": "alpha"})["rows"]], ["1001"])
         self.assertEqual([r["id"] for r in self.work.approvals.cases({"q": "zulu"})["rows"]], ["1001"])
         self.assertTrue(next(r for r in self.work.approvals.cases()["rows"] if r["id"] == "1003")["orders_fetched"])

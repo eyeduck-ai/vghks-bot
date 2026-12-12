@@ -879,6 +879,8 @@ async function earningsViewTests(){
  const s=surface(),c=s.context,$=s.$,calls=[],detail=deferred(),exported=deferred();
  let scoped=false,hasArchive=true,confirm=true;
  c.epoch=0;c.work.online=true;c.AbortController=AbortController;
+ const downloads=[];c.Blob=Blob;c.window.ClinicalUI={saveBlob:(_blob,name)=>downloads.push(name)};
+ c.setIcon=button=>button;
  c.Option=function(label,value){const option=s.node("option",label);option.value=value;return option;};
  c.JobProgress.visible=()=>true;c.check=()=>s.node("input");
  c.table=(_headers,rows)=>{const element=s.node("table");for(const row of rows)for(const cell of row)if(typeof cell==="object")element.append(cell);return element;};
@@ -909,12 +911,14 @@ async function earningsViewTests(){
  await $("#earningsCaptureAll").emit("click");
  assert.equal(calls.length,1,"archive started a portal query");
  await selection();$("#earningsKind").value="payroll";$("#earningsMonth").value="2026-10";
- const staleDetail=$("#earningsReports").querySelector("button").run(),staleExport=$("#earningsExportJson").emit("click");
+ const [detailButton,exportButton]=$("#earningsReports").querySelectorAll("button");
+ const staleDetail=detailButton.run(),staleExport=exportButton.run();
  assert.ok(calls.filter(call=>/\/(detail|export)$/.test(call.path)).every(call=>call.body.view==="archive"));
- const exportSignal=calls.find(call=>call.path.endsWith("/export")).options.signal;assert.equal(exportSignal.aborted,false);
- await choose("active");assert.equal(exportSignal.aborted,true,"changing salary view did not cancel its pending export");detail.resolve({});exported.resolve({});await Promise.all([staleDetail,staleExport]);
- assert.equal($("#earningsKind").value,"");assert.equal($("#earningsMonth").value,"");assert.equal($("#earningsExportJson").disabled,true);
- assert.equal($("#earningsExportDownloads").children.length,0,"an old salary view restored export links");assert.equal($("#earningsExportStatus").textContent,"");assert.equal($("#earningsExportPanel").hidden,true);
+ const exportRequest=calls.find(call=>call.path.endsWith("/export")),exportSignal=exportRequest.options.signal;
+ assert.deepEqual(Array.from(exportRequest.body.ids),["archive"]);assert.equal(exportRequest.body.format,"json");assert.equal(exportSignal.aborted,false);
+ await choose("active");assert.equal(exportSignal.aborted,true,"changing salary view did not cancel its pending export");detail.resolve({});exported.resolve({files:[{content:"{}",mime:"application/json",filename:"archive.json"}]});await Promise.all([staleDetail,staleExport]);
+ assert.equal($("#earningsKind").value,"");assert.equal($("#earningsMonth").value,"");
+ assert.deepEqual(downloads,[],"an old salary view started a download");
  assert.equal($("#earningsDetail").firstElementChild.textContent,"選擇已保存報表檢閱內容。");
 
  await choose("archive");await selection();

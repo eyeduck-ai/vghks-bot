@@ -1,7 +1,8 @@
 "use strict";
 window.Earnings = (()=>{
   let data=null,selected=new Set(),opened="",signature="",revision=0,detailRevision=0,scopeRevision=0,optionsTask="",catalogDialog=false,offset=0,view="";
-  let exportController=null,exportUrls=[];
+  let downloadScope=null;
+  const exportRequests=new Map();
   const call=(path,body={},options)=>api("/earnings/"+path,body,options),names={performance:"醫療績點明細",payroll:"專勤工作獎金明細"};
   const active=()=>data?.view==="active";
   function syncActions(){
@@ -10,17 +11,12 @@ window.Earnings = (()=>{
     $("#earningsMonitorSettings").disabled=!active()||root.read_only||!data.monitor;
     $("#earningsCredentials").disabled=root.read_only;
     $("#earningsDelete").disabled=root.read_only||!selected.size;
-    $("#earningsExportCsv").disabled=$("#earningsExportJson").disabled=!!exportController||!selected.size;
   }
   const runAction=callback=>act(callback).finally(syncActions);
-  function clearExports(){
-    $("#earningsExportDownloads").replaceChildren();
-    for(const url of exportUrls)URL.revokeObjectURL(url);
-    exportUrls=[];$("#earningsExportStatus").textContent="";$("#earningsExportPanel").hidden=true;
-  }
   function resetReports(next=""){
     view=next;offset=0;data=null;selected.clear();opened=signature=optionsTask="";revision++;detailRevision++;scopeRevision++;catalogDialog=false;
-    exportController?.abort();exportController=null;clearExports();
+    for(const {controller} of exportRequests.values())controller.abort();
+    exportRequests.clear();downloadScope?.abort();downloadScope=null;
     for(const id of ["earningsTasks","earningsReports","earningsDetail","earningsPager"])$("#"+id)?.replaceChildren();
     for(const id of ["earningsSummary","earningsMonitorStatus","earningsMonitorSchedule"])$("#"+id).textContent="";
     syncActions();$("#earningsSelectAll").disabled=true;
@@ -42,7 +38,17 @@ window.Earnings = (()=>{
     render();renderMonitor();if(!opened)$("#earningsDetail").replaceChildren(empty("選擇已保存報表檢閱內容。"));
   }
   function render(){Choices.sync();syncActions();const rows=data.reports,archive=$("#earningsReports");$("#earningsSummary").textContent=`${rows.length} 份報表 · 勾選 ${selected.size} 份`;$("#earningsCredentialState").textContent=data.credentials.configured?(data.credentials.remembered?"已記住薪資登入資訊":"本次登入資訊已設定"):"尚未設定薪資登入資訊";$("#earningsSelectAll").disabled=!rows.length;const checked=rows.filter(r=>selected.has(r.id)).length;$("#earningsSelectAll").checked=!!rows.length&&checked===rows.length;$("#earningsSelectAll").indeterminate=checked>0&&checked<rows.length;
-    archive.replaceChildren(table(["選取","期別／報表","版本"],rows.map(r=>{const label=node("span");label.append(btn(r.month||r.label||r.period,()=>detail(r.id),"quiet"),node("div",names[r.kind],"caption"));return [check("選取 "+names[r.kind]+" "+r.period,selected.has(r.id),v=>{if(v)selected.add(r.id);else selected.delete(r.id);render();}),label,r.version_count];})));if(!rows.length)archive.append(empty("尚無符合的已保存報表。"));
+    archive.replaceChildren(table(["選取","期別／報表","版本","JSON"],rows.map(report=>{
+      const period=report.month||report.label||report.period,label=node("span");
+      label.append(btn(period,()=>detail(report.id),"quiet"),node("div",names[report.kind],"caption"));
+      const selection=check(`選取 ${names[report.kind]} ${report.period}`,selected.has(report.id),checked=>{
+        if(checked)selected.add(report.id);
+        else selected.delete(report.id);
+        render();
+      });
+      return [selection,label,report.version_count,downloadButton(report,period)];
+    })));
+    if(!rows.length)archive.append(empty("尚無符合的已保存報表。"));
     $("#earningsTasks").replaceChildren(...data.tasks.filter(JobProgress.visible).map(t=>{const box=node("div",undefined,"task-row"),desc=node("div"),controls=node("div",undefined,"actions");box.dataset.transient=String(t.status==="completed");desc.append(node("strong",(t.automatic?"自動監控 · ":"")+t.name+" · "+(labels[t.status]||t.status)),JobProgress.create(t));if(!root.read_only){if(inProgress.has(t.status))controls.append(btn("暫停",async()=>{await api("/tasks/stop",{id:t.id});await open();}));else if(["paused","partial","failed"].includes(t.status))controls.append(btn("續跑",async()=>{await api("/tasks/start",{resume:t.id});await open();}));}if(t.status==="partial"||t.status==="failed")controls.append(btn("未完成項目",async()=>{const task=await api("/tasks/detail?id="+t.id);$("#dataTitle").textContent="未完成項目";$("#dataContent").replaceChildren(node("p",task.message),table(["報表","期別","原因"],task.items.filter(i=>i.status==="error").map(i=>[names[i.kind]||i.kind,i.period||"期別選單",i.message])));dialog("dataDialog");}));box.append(desc,controls);return box;}));
   }
   function renderMonitor(){
@@ -92,31 +98,34 @@ window.Earnings = (()=>{
   }
   function monthPicker(){const body=node("form"),list=node("div",undefined,"earnings-months"),choices=[];for(const catalog of data.catalogs){list.append(node("h3",names[catalog.id]),node("p","期別取得 "+time(catalog.fetched_at),"caption"));for(const p of catalog.periods){const row=node("label",undefined,"check"),saved=p.saved,input=check(names[catalog.id]+" "+p.label,!saved,()=>{});row.append(input,node("span",p.label+(saved?" · 已保存":"")));list.append(row);choices.push({input,kind:catalog.id,period:p.value});}}const force=node("input"),label=node("label",undefined,"check");force.type="checkbox";label.append(force,node("span","更新已保存報表，內容變更時另存版本"));const save=node("button","保存勾選期別","primary");save.type="submit";body.append(list,label,save);body.addEventListener("submit",e=>{e.preventDefault();act(async()=>{await start({kind:"earnings_capture",reports:choices.filter(c=>c.input.checked).map(c=>({kind:c.kind,period:c.period})),force:force.checked});$("#dataDialog").close();});});$("#dataTitle").textContent="院方目前可取得期別";$("#dataContent").replaceChildren(body);catalogDialog=true;dialog("dataDialog");$("#dataDialog").addEventListener("close",()=>catalogDialog=false,{once:true});}
   async function detail(id,version){if(!data)return;const n=++detailRevision;opened=id;const value=await call("detail",{id,version,view});if(n!==detailRevision||opened!==id)return;const {report,version:v,versions}=value,container=$("#earningsDetail"),select=node("select"),label=node("label","內容版本");select.append(...versions.map(i=>new Option(time(i.fetched_at)+(i.id===report.latest?" · 最新":""),i.id)));select.value=v.id;select.addEventListener("change",()=>act(()=>detail(id,select.value)));label.append(select);container.replaceChildren(node("h2","院內期別 "+(report.label||report.period)+" · "+names[report.kind]),node("p","院內期別 "+report.period+" · 取得 "+time(v.fetched_at),"caption"),label);container.append(node("p","最後核對 "+time(report.fetched_at)+" · "+value.fetches.length+" 次抓取","caption"));const fetchHistory=node("details");fetchHistory.append(node("summary","抓取紀錄"),table(["時間","內容"],value.fetches.map(f=>[time(f.fetched_at),f.changed?"內容變更":"相同或首次保存"])));container.append(fetchHistory);for(const note of v.payload.notes)container.append(node("p",note,"caption"));for(const t of v.payload.tables){const wrap=node("div",undefined,"table-wrap"),tab=node("table",undefined,"earnings-table"),body=node("tbody");tab.setAttribute("aria-label","報表表格 "+(t.index+1));const rows=new Map();for(const c of t.cells){if(!rows.has(c.row))rows.set(c.row,node("tr"));const cell=node(c.header?"th":"td",c.raw);if(c.header)cell.scope=c.rowspan>1?"row":"col";cell.rowSpan=c.rowspan;cell.colSpan=c.colspan;if(c.number!==null){cell.dataset.number=c.number;cell.title="可解析數值："+c.number+(c.unit?" "+c.unit:"");}rows.get(c.row).append(cell);}for(const r of rows.values())body.append(r);tab.append(body);wrap.append(tab);container.append(node("h3",t.id||"表格 "+(t.index+1)),wrap);}const raw=node("details");raw.append(node("summary","原始報表文字"),node("pre",v.payload.text));container.append(raw);}
-  async function download(format){
-    if(!data||!selected.size||exportController)return;
-    const scope=scopeRevision,ids=[...selected],controller=new AbortController();
-    exportController=controller;clearExports();syncActions();
-    $("#earningsExportPanel").hidden=false;
-    $("#earningsExportStatus").textContent=`正在準備 ${ids.length} 份報表的 ${format.toUpperCase()} 檔案…`;
+  function downloadButton(report,period){
+    const pending=exportRequests.get(report.id);
+    if(pending)return pending.button;
+    const label=`下載 ${period} ${names[report.kind]} JSON`;
+    const button=btn(label,()=>download(report.id,button),"quiet");
+    return setIcon(button,"download",label);
+  }
+  async function download(id,button){
+    if(!data||exportRequests.has(id))return;
+    const scope=scopeRevision,controller=new AbortController();
+    exportRequests.set(id,{controller,button});
     let timedOut=false;
     const timeout=setTimeout(()=>{timedOut=true;controller.abort();},60000);
     try{
-      const out=await call("export",{ids,format,view},{signal:controller.signal});
-      if(scope!==scopeRevision||controller.signal.aborted)return;
-      for(const file of out.files){
-        const url=URL.createObjectURL(new Blob([file.content],{type:file.mime})),a=node("a",`下載 ${names[file.kind]} ${format.toUpperCase()}`);
-        exportUrls.push(url);a.href=url;a.download=file.filename;$("#earningsExportDownloads").append(a);
-      }
-      $("#earningsExportStatus").textContent=`已產生 ${out.files.length} 個 ${format.toUpperCase()} 檔案（${ids.length} 份報表），請分別點選下方連結下載。`;
+      const {files}=await call("export",{ids:[id],format:"json",view},{signal:controller.signal});
+      if(scope!==scopeRevision)return;
+      if(controller.signal.aborted)throw controller.signal.reason;
+      const file=files?.[0];
+      if(!file)throw new Error("找不到可下載的 JSON 檔案。");
+      downloadScope??=new AbortController();
+      window.ClinicalUI.saveBlob(new Blob([file.content],{type:file.mime}),file.filename,downloadScope.signal);
     }catch(error){
       if(scope!==scopeRevision)return;
-      clearExports();$("#earningsExportPanel").hidden=false;
-      const message=timedOut?"匯出逾時，請重試。":error.message||"匯出未完成，請重試。";
-      $("#earningsExportStatus").textContent=message;
-      throw new Error(message);
+      if(timedOut)throw new Error("JSON 匯出逾時，請重試。");
+      throw error;
     }finally{
       clearTimeout(timeout);
-      if(exportController===controller){exportController=null;syncActions();}
+      if(exportRequests.get(id)?.controller===controller)exportRequests.delete(id);
     }
   }
   async function removeSelected(){
@@ -145,6 +154,6 @@ window.Earnings = (()=>{
   $("#earningsView").addEventListener("change",()=>act(async()=>{const next=$("#earningsView").value;if(next!==view){resetReports(next);await open();}}));
   for(const id of ["earningsKind","earningsMonth"])$("#"+id).addEventListener("change",()=>{offset=0;act(open);});
   $("#earningsSelectAll").addEventListener("change",e=>{if(!data)return;for(const r of data.reports){if(e.target.checked)selected.add(r.id);else selected.delete(r.id);}render();});
-  $("#earningsExportCsv").addEventListener("click",()=>runAction(()=>download("csv")));$("#earningsExportJson").addEventListener("click",()=>runAction(()=>download("json")));$("#earningsDelete").addEventListener("click",()=>runAction(removeSelected));
+  $("#earningsDelete").addEventListener("click",()=>runAction(removeSelected));
   return {reset,open,poll};
 })();
