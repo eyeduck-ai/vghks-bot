@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections import Counter
 
 from vghks_sdk.models import VisitCase
 from vghks_sdk.order_status import classify_order_execution
 
 from .analysis_fetch import model, validate_patient, validate_visits
-from .analysis_numeric import EMPTY_MEASUREMENT, MODULES, glaucoma_exam, iso_day, norm, side
-from .analysis_store import digest
+from .analysis_numeric import EMPTY_MEASUREMENT, MODULES, glaucoma_exam, iso_day, norm
 from .clinical_resources import ClinicalResources
 from .glaucoma_drugs import medications
 from .ophthalmic_orders import (
@@ -113,15 +111,22 @@ def _numeric_sources(app, mrn):
 
 
 def _measurements(app, mrn, days, issues):
+    sources = ((app.analysis.store.numeric_rows(step, persist=False), step["assessment"].get("complete"))
+               for step in _numeric_sources(app, mrn))
+    project_measurements(sources, days, issues)
+
+
+def project_measurements(sources, days, issues):
+    """Add cached or freshly parsed numeric rows to a glaucoma timeline."""
     # A case report can repeat the full history. Keep distinct readings, including
     # same-day rechecks, and preserve the highest multiplicity in any one source.
     seen = Counter()
     exams = set(MODULES["glaucoma"]["numeric"])
-    for step in _numeric_sources(app, mrn):
+    for rows, complete in sources:
         counts = Counter()
-        if step["assessment"].get("complete") is False:
+        if complete is False:
             issues.add("部分數值來源不完整。")
-        for row in app.analysis.store.numeric_rows(step, persist=False):
+        for row in rows:
             if row["unparsed"] and exams.intersection(row["exams"]):
                 issues.add("部分數值缺日期或無法解析，請核對原表。")
             for cell in row["cells"]:
@@ -146,26 +151,8 @@ def _groups(app, mrn, visits):
                             and row.get("case_type") == "O" and glaucoma_exam(row.get("name"))), visits=visits)
 
 
-def _eye_key(reference, sha):
-    return "orders-vf-eye:" + digest([reference, sha])
-
-
-def _vf_label(order, payload, item, complete):
-    # Only use explicit laterality. PACS sequence and UID never identify an eye.
-    labels = [item.get("eye"), item.get("laterality")]
-    if complete and len(payload.get("assets", [])) == 1:
-        labels.append(order["name"])
-        for row in payload.get("texts", []):
-            labels.extend(value for key, value in (row.get("fields") or {}).items()
-                          if norm(key).casefold() in {"eye", "眼別", "側別", "laterality"})
-            labels.extend(re.findall(r"(?im)^\s*(?:eye|laterality|眼別|側別)\s*[:：]\s*([^\r\n]+)", row.get("text") or ""))
-    eyes = {side(label) for label in labels} - {""}
-    return eyes.pop() if len(eyes) == 1 else ""
-
-
-def _images(store, mrn, order, payload, owned, complete):
+def _images(store, payload, owned):
     result, seen = [], set()
-    vf = glaucoma_exam(order["name"]) == "VF"
     for item in payload.get("assets", []):
         sha = item.get("digest")
         if sha in seen or sha not in owned:
@@ -177,14 +164,7 @@ def _images(store, mrn, order, payload, owned, complete):
         if mime != item.get("mime"):
             continue
         seen.add(sha)
-        image = {"digest": sha, "mime": mime, "eye": ""}
-        if vf:
-            prior = store.step(mrn, _eye_key(order["id"], sha))
-            edit = prior["payload"] if prior else {}
-            auto = _vf_label(order, payload, item, complete)
-            image.update(auto=auto, manual=edit.get("eye", ""), revision=edit.get("revision", 0),
-                         eye=edit.get("eye") or auto)
-        result.append(image)
+        result.append({"digest": sha, "mime": mime})
     return result
 
 
@@ -223,7 +203,7 @@ def _reports(app, mrn, visits, issues, *, reference=None):
         complete = bool(saved and result_complete(payload, store))
         if collected and collected["payload"].get("retained_assets") and not complete:
             issues.add("部分報告更新未完成，仍保留上次取得的影像。")
-        images = _images(store, mrn, order, payload, owned, complete)
+        images = _images(store, payload, owned)
         text = []
         for row in payload.get("texts", []):
             text.append(row.get("text") or "")
@@ -240,7 +220,7 @@ def _attachment(app, mrn, values):
         for report in _reports(app, mrn, _visits(app, mrn), set(), reference=ref):
             for image in report["images"]:
                 if image["digest"] == sha:
-                    return report, image
+                    return image
     raise ValueError("找不到此病人的報告附件，請重新整理。")
 
 
@@ -248,7 +228,7 @@ def asset(app, params):
     if params.get("context") != app.root.context_token:
         raise ValueError("資料庫已切換。")
     with app.store.library.read_snapshot():
-        _, image = _attachment(app, _member(app, params), params)
+        image = _attachment(app, _member(app, params), params)
         path, mime = app.analysis.store.asset(image["digest"])
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != image["digest"]:
@@ -275,24 +255,7 @@ def preview_pdf(path):
         raise ValueError("無法顯示 PDF 首頁。") from exc
 
 
-def _save_eye(app, values):
-    eye = values.get("eye")
-    if app.root.read_only or eye not in ("OD", "OS", "OU", ""):
-        raise ValueError("無法儲存視野眼別。")
-    with app.store.library.batch():
-        mrn = _member(app, values)
-        report, image = _attachment(app, mrn, values)
-        if (report["kind"] != "vf" or type(values.get("revision")) is not int
-                or image["revision"] != values["revision"]):
-            raise ValueError("請重新開啟目前的視野報告再核對。")
-        edit = {"eye": eye, "revision": image["revision"] + 1}
-        app.analysis.store.save_step(mrn, _eye_key(report["id"], image["digest"]), "vf_eye", edit, app.username)
-        return edit
-
-
 def handle(app, action, values):
-    if action == "eye":
-        return _save_eye(app, values)
     with app.store.library.read_snapshot():
         if action == "source":
             return _source(app, values)

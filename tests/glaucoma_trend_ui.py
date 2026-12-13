@@ -18,9 +18,10 @@ def verify(page, preview=None):
           {exam:"IOP-pneumo", side:"OD", raw:String(od), value:od, unit:"mmHg"},
           {exam:"IOP-pneumo", side:"OS", raw:String(os), value:os},
           {exam:"Va", side:"OD", raw:va}, {exam:"Va", side:"OS", raw:"0.8"}
-        ], reports:exams.map(kind=>({kind,id:kind+date,images:kind==="vf" ? [{eye:"OD"},{eye:"OS"}] : []}))
+        ], reports:exams.map(kind=>({kind,id:kind+date,
+          images:kind==="vf" ? ["a","b"].map(digest=>({digest,mime:"image/jpeg"})) : []}))
       });
-      window.data = {eye:"OU", start:"2026-01-01", end:"2026-05-01", dates:[
+      window.data = {start:"2026-01-01", end:"2026-05-01", dates:[
         visit("2026-04-01", 17, 13, "0.9", ["oct","vf","color"]),
         visit("2026-01-01", 24, 18, "20/40", ["vf"]),
         visit("2026-01-31", 20, 16, "CF", ["oct"])
@@ -37,7 +38,7 @@ def verify(page, preview=None):
         {exam:"VAcC",side:"OS",raw:"0.7"},
         {exam:"Va",side:"",raw:"<img onerror=invalid>"});
       window.chart = GlaucomaTrend.mount(document.querySelector("main"), data, {
-        report:(report,eye)=>window.opened=[report.id,eye],
+        report:report=>window.opened=[report.id,report.images.length],
         soap:id=>window.opened=id, day:iso=>window.opened=iso});
     }""")
     picker = page.get_by_label("趨勢圖日期")
@@ -59,10 +60,12 @@ def verify(page, preview=None):
         "node=>node.transform.baseVal.getItem(0).matrix.f")
     prior.hover()
     expect(page.locator(".gt-tip")).to_contain_text("2025-12-01 至 2026-02-28")
-    page.locator('.gt-report[data-date="2026-04-01"][data-eye="OS"]').click()
-    assert page.evaluate("opened") == ["vf2026-04-01", "OS"]
+    expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
+    expect(page.locator(".gt-report[data-eye]")).to_have_count(0)
+    page.locator('.gt-report[data-date="2026-04-01"][data-kind="vf"]').click()
+    assert page.evaluate("opened") == ["vf2026-04-01", 2]
     page.locator('.gt-report[data-kind="color"]').press("Enter")
-    assert page.evaluate("opened") == ["color2026-04-01", ""]
+    assert page.evaluate("opened") == ["color2026-04-01", 0]
     page.locator('.gt-rx[data-end=""]').click()
     assert page.evaluate("opened") == "unknown"
     expect(picker).to_have_value("2026-01-31")
@@ -84,8 +87,10 @@ def verify(page, preview=None):
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     if preview:
         page.screenshot(path=preview / "glaucoma-trend-narrow.png", full_page=True)
-    page.evaluate("chart.update({...data,eye:'OD'})")
-    expect(page.locator('.gt-report[data-eye="OS"]')).to_have_count(0)
+    page.evaluate("""chart.update({...data, dates:data.dates.map(day=>({...day,
+        measurements:day.measurements.filter(m=>m.side==="OD")}))})""")
+    expect(page.locator('.gt-point[data-eye="OS"]')).to_have_count(0)
+    expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
     prior.click()
     assert page.evaluate("opened") == "prior"
     page.evaluate("""() => {

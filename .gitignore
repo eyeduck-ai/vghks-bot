@@ -24,6 +24,11 @@ VGHKS-bot-data/
 retina-patients.txt
 VGHKS-Retina-Downloader.exe
 Retina-*.zip
+**/Glaucoma-data/
+**/Glaucoma-demo/
+glaucoma-patients.txt
+VGHKS-Glaucoma-*.exe
+Glaucoma-*.zip
 *.sqlite
 *.sqlite-*
 *.sqlite3

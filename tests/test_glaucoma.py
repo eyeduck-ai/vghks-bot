@@ -163,46 +163,25 @@ class GlaucomaTests(unittest.TestCase):
                 self.assertFalse(row["complete"])
                 continue
             self.assertTrue(row["complete"])
-            self.assertEqual(row["images"][0]["eye"], "OD" if row["kind"] == "vf" else "")
+            self.assertEqual(set(row["images"][0]), {"digest", "mime"})
 
-    def test_vf_explicit_evidence_manual_override_reset_and_stale_edits(self):
-        order = self.order(VF)
-        image = self.image("vf")
-        params = self.report(order, [image], text="合成檢查\nLaterality: OS")
+    def test_vf_keeps_all_unique_attachments_in_source_order_without_side_metadata(self):
+        first = {**self.image("1"), "eye": "OD"}
+        second = {**self.image("2"), "laterality": "OS"}
+        self.report(self.order(VF + " OD"), [first, second, first], fields={"眼別": "OD"},
+                    text="合成檢查\nLaterality: OS", source="collected-order:")
+        report, = self.read()["dates"][0]["reports"]
+        self.assertEqual(report["kind"], "vf")
+        self.assertEqual(report["images"], [{"digest": row["digest"], "mime": row["mime"]} for row in (first, second)])
+        self.assertIn("Laterality: OS", report["text"])
+        self.assertIn("眼別　OD", report["text"])
 
-        def current():
-            return self.read()["dates"][0]["reports"][0]["images"][0]
-
-        self.assertEqual(current()["eye"], "OS")
-        edit = {**params, "eye": "OD", "revision": 0}
-        self.assertEqual(handle(self.work, "eye", edit), {"eye": "OD", "revision": 1})
-        saved = current()
-        self.assertEqual((saved["auto"], saved["manual"], saved["eye"]), ("OS", "OD", "OD"))
-        for bad in (edit, {**edit, "revision": 1, "eye": "right"}):
-            with self.assertRaises(ValueError):
-                handle(self.work, "eye", bad)
-        self.assertEqual(current(), saved)
-        handle(self.work, "eye", {**params, "eye": "", "revision": 1})
-        self.assertEqual(current()["eye"], "OS")
-        handle(self.work, "eye", {**params, "eye": "OU", "revision": 2})
-        self.report(order, [self.image("new")])
-        self.assertEqual((current()["eye"], current()["revision"]), ("", 0))
-        with self.assertRaises(ValueError):
-            handle(self.work, "eye", {**edit, "revision": 3})
-
-    def test_vf_multiple_images_do_not_inherit_report_eye_or_guess_from_order(self):
-        images = [self.image("1"), {**self.image("2"), "laterality": "OS"}]
-        self.report(self.order(VF + " OD"), images, fields={"眼別": "OD"}, source="collected-order:")
-        self.report(self.order(VF + " OS"), [self.image("3")], fields={"眼別": "OD"})
-        rows = self.read()["dates"][0]["reports"]
-        self.assertEqual({r["name"]: [i["eye"] for i in r["images"]] for r in rows},
-                         {VF + " OD": ["", "OS"], VF + " OS": [""]})
-
-    def test_partial_study_does_not_assign_report_eye_to_first_image(self):
-        self.report(self.order(VF + " OD"), [self.image("1")], source="collected-order:", status="partial")
+    def test_vf_partial_study_preserves_available_image(self):
+        image = self.image("1")
+        self.report(self.order(VF + " OD"), [image], source="collected-order:", status="partial")
         report, = self.read()["dates"][0]["reports"]
         self.assertFalse(report["complete"])
-        self.assertEqual(report["images"][0]["eye"], "")
+        self.assertEqual(report["images"], [{"digest": image["digest"], "mime": image["mime"]}])
 
     def test_changed_execution_cannot_reuse_a_previous_composition_or_its_attachment(self):
         order = self.order(VF)
@@ -236,8 +215,6 @@ class GlaucomaTests(unittest.TestCase):
                         {**valid, "id": oct_file["id"]}, {**valid, "report_id": oct_file["report_id"]}):
             with self.assertRaises(ValueError):
                 asset(self.work, invalid)
-        with self.assertRaises(ValueError):
-            handle(self.work, "eye", {**oct_file, "eye": "OD", "revision": 0})
         path.write_bytes(path.read_bytes()[:-1] + b"!")
         with self.assertRaises(ValueError):
             asset(self.work, valid)
@@ -248,8 +225,7 @@ class GlaucomaTests(unittest.TestCase):
         other = self.login("OTHER")
 
         def denied(work):
-            for action, values in (("read", self.scope), ("soap", soap),
-                                   ("eye", {**params, "eye": "OS", "revision": 0})):
+            for action, values in (("read", self.scope), ("soap", soap)):
                 with self.assertRaises(ValueError):
                     handle(work, action, values)
             with self.assertRaises(ValueError):
@@ -277,8 +253,6 @@ class GlaucomaTests(unittest.TestCase):
         self.assertTrue(self.read()["medications"])
         self.assertIn("Azopt", handle(self.work, "soap", soap)["soap"])
         self.assertTrue(asset(self.work, params)[0].is_file())
-        with self.assertRaises(ValueError):
-            handle(self.work, "eye", {**params, "eye": "OD", "revision": 0})
         with self.assertRaises(ValueError):
             self.work.analysis.glaucoma_queue.handle(self.scope)
         self.assertEqual(before, self.store.patient_revision(MRN))

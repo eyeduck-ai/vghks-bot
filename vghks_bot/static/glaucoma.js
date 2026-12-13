@@ -11,7 +11,7 @@
   const timeline = $("#g-timeline"), graph = $("#g-trend"), filters = $("#g-filters");
   const kinds = {oct:"OCT", vf:"VF", color:"Color"};
   const labels = {running:"更新中", queued:"等候中", paused:"暫停", interrupted:"已中斷",
-    partial:"部分完成", failed:"未完成", cancelled:"已停止", completed:"已完成", idle:""};
+    partial:"部分完成", failed:"未完成", cancelled:"已停止", completed:"已完成", skipped:"已略過", idle:""};
   const embedded = window.parent !== window;
   const state = embedded ? parent.ToolWorkspace?.glaucomaState(account, cohort) || {} : {};
   const checked = state.checked ??= new Set();
@@ -281,12 +281,11 @@
     const {start,end,eye} = view;
     const matches = side => eye === "OU" || !side || side === "OU" || side === eye;
     const dates = course.dates.filter(d => (!start || d.date >= start) && (!end || d.date <= end))
-      .map(d => ({...d,measurements:d.measurements.filter(m => matches(m.side)),
-        reports:d.reports.filter(r => r.kind !== "vf" || !r.images.length || r.images.some(i => matches(i.eye)))}))
+      .map(d => ({...d,measurements:d.measurements.filter(m => matches(m.side))}))
       .filter(d => d.measurements.length || d.reports.length || d.visits.length);
     const medications = course.medications.filter(m => matches(m.eye) &&
       (!start || (m.end || m.start) >= start) && (!end || m.start <= end));
-    return {dates,medications,start,end,eye};
+    return {dates,medications,start,end};
   }
   function switchMode(mode, date) {
     if (!course) return;
@@ -338,10 +337,7 @@
       else trend = GlaucomaTrend.mount(graph,data,{report:openReport,soap:openSoap,day:date=>switchMode("timeline",date)},view.trend);
       return;
     }
-    const columns = [];
-    if (!view.hidden.has("oct")) columns.push("oct");
-    if (!view.hidden.has("vf")) columns.push(...(view.eye === "OU" ? ["OD","OS"] : [view.eye]));
-    if (!view.hidden.has("color")) columns.push("color");
+    const columns = Object.keys(kinds).filter(kind => !view.hidden.has(kind));
     const dates = data.dates.filter(d => !view.images || d.reports.some(r => !view.hidden.has(r.kind)));
     if (!dates.length) {
       rowCache.clear();
@@ -370,17 +366,17 @@
       const meds = data.medications.filter(m => m.date===day.date ||
         (m.start<=day.date && m.end && day.date<=m.end));
       const folded = view.folded.has(day.date);
-      const signature = JSON.stringify([day,meds,folded,key,view.eye]);
+      const signature = JSON.stringify([day,meds,folded,key]);
       let cached = rowCache.get(day.date);
       if (cached?.signature !== signature) {
         // New measurements and prescriptions can arrive after the attachments.
         // Reuse unchanged tiles, including their loaded images and selected pages.
         const tiles = new Map();
-        function picture(report,files,col) {
-          const key = report.id + col;
+        function picture(report) {
+          const key = report.id;
           const stamp = JSON.stringify(report);
           const old = cached?.tiles.get(key);
-          const entry = old?.stamp === stamp ? old : {stamp,node:tile(report,files,col)};
+          const entry = old?.stamp === stamp ? old : {stamp,node:tile(report)};
           tiles.set(key,entry);
           return entry.node;
         }
@@ -396,7 +392,7 @@
   }
 
   function columnTitle(col) {
-    return col === "oct" ? "OCT · Microsonography" : col === "color" ? "Color" : "VF "+col;
+    return col === "oct" ? "OCT · Microsonography" : kinds[col];
   }
   function dayRow(day,meds,folded,columns,picture) {
     const section = el("article",null,"g-day"), grid = el("div",null,"g-grid");
@@ -433,32 +429,10 @@
       if (visit.status !== "ready") info.append(el("small","藥囑待核對","g-note"));
     }
     grid.append(info);
-    const waiting = el("div",null,"g-waiting");
-    const vfReports = view.hidden.has("vf") ? [] : day.reports.filter(r => r.kind === "vf");
-    for (const report of vfReports) {
-      const files = report.images.filter(i => !i.eye);
-      if (files.length || !report.images.length) waiting.append(picture(report,files,"unknown"));
-    }
-    if (waiting.children.length) waiting.prepend(el("strong","VF · 待核對眼別"));
-    const inline = waiting.children.length && !vfReports.some(report =>
-      report.images.some(i => i.eye === "OU" || columns.includes(i.eye)));
     for (const col of columns) {
-      const vf = col === "OD" || col === "OS";
-      if (vf && inline) {
-        if (!waiting.parentNode) {
-          waiting.classList.add("g-inline-vf");
-          waiting.classList.toggle("g-wide-vf",view.eye === "OU");
-          grid.append(waiting);
-        }
-        continue;
-      }
       const cell = el("div",null,"g-cell");
       cell.dataset.column = col;
-      for (const report of day.reports.filter(r => r.kind === (vf ? "vf" : col))) {
-        const files = vf ? report.images.filter(i => i.eye === col || i.eye === "OU") : report.images;
-        if (vf && !files.length) continue;
-        cell.append(picture(report,files,col));
-      }
+      for (const report of day.reports.filter(r => r.kind === col)) cell.append(picture(report));
       if (!cell.children.length) {
         cell.classList.add("g-absent");
         cell.append(el("span","—"));
@@ -466,7 +440,6 @@
       grid.append(cell);
     }
     section.append(grid);
-    if (!inline && waiting.children.length) section.append(waiting);
     if (meds.length) {
       const list = el("div",null,"g-meds");
       for (const med of meds) {
@@ -482,16 +455,16 @@
     return section;
   }
 
-  function tile(report,files,col) {
+  function tile(report) {
     const root = el("div",null,"g-tile"), pager = el("div",null,"g-pager");
-    const key = report.id + col, title = [report.time,kinds[report.kind]].filter(Boolean).join(" ");
-    const main = button("",()=>openReport(report,col,files[index]?.digest),"g-photo");
+    const files = report.images, title = [report.time,kinds[report.kind]].filter(Boolean).join(" ");
+    const main = button("",()=>openReport(report,files[index]?.digest),"g-photo");
     const label = el("span");
-    let index = Math.max(0,files.findIndex(file => file.digest === view.pages.get(key)));
+    let index = Math.max(0,files.findIndex(file => file.digest === view.pages.get(report.id)));
     function paint() {
       const file = files[index];
       main.title = report.name;
-      main.setAttribute("aria-label","開啟 "+report.date+" "+title+" "+(file?.eye || "")+" 報告");
+      main.setAttribute("aria-label","開啟 "+report.date+" "+title+" 報告");
       if (!file) main.textContent = report.text ? "查看文字報告" : report.complete ? "未提供影像" : "報告尚未齊全";
       else {
         const img = el("img");
@@ -501,12 +474,12 @@
         main.replaceChildren(img);
       }
       label.textContent = [report.time,file?.mime==="application/pdf" && "PDF 首頁",
-        file?.eye && file.eye+(file.manual ? " ✓" : " 候選"),file && (index+1)+" / "+files.length,
+        file && (index+1)+" / "+files.length,
         !report.complete && "未齊"].filter(Boolean).join(" · ");
     }
     function turn(step) {
       index = (index + files.length + step) % files.length;
-      view.pages.set(key,files[index].digest); paint();
+      view.pages.set(report.id,files[index].digest); paint();
     }
     if (files.length > 1) {
       const prev = button("‹",()=>turn(-1)), next = button("›",()=>turn(1));
@@ -548,48 +521,15 @@
   }
   $("#g-latest").onclick = () => openSoap(course.dates.flatMap(d=>d.visits).at(-1).id);
 
-  function openReport(report,eye,initialDigest) {
-    const ticket = openSource(report.date+" · "+report.name);
+  function openReport(report,initialDigest) {
+    openSource(report.date+" · "+report.name);
     const feedback = el("div",null,"g-note");
     feedback.setAttribute("role","status");
     if (!report.complete) feedback.textContent = "報告尚未齊全，請核對原始資料。";
     body.append(feedback);
     if (report.images.length) {
-      const controls = el("div",null,"g-vf-controls");
-      const vf = report.kind === "vf";
-      if (vf) body.append(controls);
-      function showEye(file) {
-        if (!vf) return;
-        const description = file.manual ? "已核對 "+file.eye : file.auto ? "候選 "+file.auto : "眼別未明";
-        controls.replaceChildren(el("strong","本張 VF · "+description));
-        if (config.read_only) return;
-        for (const [value,label] of [["OD","OD"],["OS","OS"],["OU","雙眼共圖"],["","恢復自動"]]) {
-          const btn = button(label,async () => {
-            if (source.dataset.saving === "yes") return;
-            source.dataset.saving = "yes";
-            controls.inert = true;
-            try {
-              const edit = await api("eye",{mrn:current,report_id:report.id,id:file.digest,revision:file.revision,eye:value});
-              if (ticket !== modalTicket) return;
-              file.manual = edit.eye; file.eye = edit.eye || file.auto; file.revision = edit.revision;
-              if (controls.dataset.file === file.digest) showEye(file);
-              feedback.textContent = "已保存眼別，關閉後更新時間軸。";
-              pending = true;
-            } catch (e) {
-              if (ticket === modalTicket) {feedback.textContent = e.message; pending = true;}
-            } finally {
-              controls.inert = false;
-              delete source.dataset.saving;
-            }
-          });
-          btn.disabled = !value && !file.manual;
-          btn.setAttribute("aria-pressed",String(!!value && value === file.manual));
-          controls.append(btn);
-        }
-        controls.dataset.file = file.digest;
-      }
       gallery = ReportGallery.create({identity:{mrn:current,account,glaucoma:{cohort,context:config.context}},urlFor:file=>asset(report,file),
-        initialDigest:initialDigest || report.images.find(file=>file.eye===eye)?.digest,onSelect:showEye});
+        initialDigest});
       body.append(gallery.element);
       gallery.update({order:report,assets:report.images});
     }
@@ -601,8 +541,7 @@
       } else body.append(text);
     } else if (!report.images.length && report.complete) feedback.textContent = "此報告沒有可檢視的附件或文字。";
   }
-  source.oncancel = event => {if (source.dataset.saving === "yes") event.preventDefault();};
-  $("#g-close").onclick = () => {if (source.dataset.saving !== "yes") source.close();};
+  $("#g-close").onclick = () => source.close();
 
   const form = range.querySelector("form");
   const from = form.elements.start, to = form.elements.end;

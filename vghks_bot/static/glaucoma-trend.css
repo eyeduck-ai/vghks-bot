@@ -46,7 +46,7 @@
 .gt-plot [role=button]:is(:hover,:focus-visible) :is(rect,circle,path):not(.gt-hit) {stroke:#9e4c0a;stroke-width:2.5}
 .gt-report rect,.gt-raw rect {fill:#eef5f1;stroke:#abc8b9}
 .gt-report path {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.gt-plot :is(.gt-report,.gt-raw) text {font-weight:700;fill:currentColor;font-size:11px}
+.gt-plot .gt-raw text {font-weight:700;fill:currentColor;font-size:11px}
 .gt-rx rect {fill:#ffe3a3;stroke:#c18a27}
 .gt-rx path {fill:white;stroke:#99620b;stroke-width:1.8}
 .gt-plot .gt-rx text {font-size:11px;fill:#5e400c;font-weight:650}

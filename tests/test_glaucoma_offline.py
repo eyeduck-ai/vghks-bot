@@ -1,0 +1,105 @@
+"""Verify both local boundaries using a synthetic archive and loopback only."""
+import json
+import threading
+import unittest
+from contextlib import closing
+from http.client import HTTPConnection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+from urllib.parse import urlencode
+
+from tools.retina_downloader import DEMO_MRNS, sample
+from vghks_bot.glaucoma_offline import Offline, ViewerServer
+from vghks_bot.retina_download.job import Job, glaucoma_roster
+from vghks_bot.server import resource_token
+
+
+class RosterTests(unittest.TestCase):
+    def test_approved_roster_only_changes_before_login_and_retains_zeros(self):
+        connector = Mock()
+        job = Job(Path("."), (), connector=connector, glaucoma=True)
+        with self.assertRaises(ValueError):
+            job.action("start", {"username": "demo", "password": "demo"})
+        state = job.action("roster", {"mrns": "００１１，22\r\n33 44、55"})
+        self.assertEqual([p["mrn"] for p in state["patients"]], ["0011", "22", "33", "44", "55"])
+        for raw in ("", "0", "100 0100", "12ab", "0123456789012", None, ["12"], " ".join(map(str, range(1, 22)))):
+            with self.assertRaises(ValueError):
+                job.action("roster", {"mrns": raw})
+        self.assertEqual(job.action("state", {}), state)
+        job.action("roster", {"mrns": "0022"})
+        self.assertEqual(job.mrns, ("0022",))
+        self.assertEqual(len(glaucoma_roster("\n".join(map(str, range(1, 21))))), 20)
+        job.state["phase"] = "choose"
+        for locked in (job, Job(Path("."), DEMO_MRNS), Job(Path("."), DEMO_MRNS[:2], demo=True, glaucoma=True)):
+            with self.assertRaises(ValueError):
+                locked.action("roster", {"mrns": "11"})
+        connector.assert_not_called()
+
+
+class StandaloneTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.data = sample(self.folder, glaucoma=True)
+        self.picker = Mock(return_value=self.data)
+        self.app = self.enterContext(closing(Offline(self.data, picker=self.picker)))
+        self.server = self.enterContext(ViewerServer(self.app))
+        thread = threading.Thread(target=self.server.serve_forever, args=(.03,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(self.server.shutdown)
+        self.headers = {"Origin": self.server.origin, "Content-Type": "application/json"}
+        response = self.request("/api/session", {"token": self.app.launch_token})
+        self.headers["X-VGHKS-Session"] = response["session"]
+        config = self.request("/api/bootstrap")
+        self.headers.update({"X-CSRF-Token": config["csrf"], "X-Database-Context": config["context"]})
+        self.base = self.app.base + "/analysis/glaucoma/"
+        self.scope = {"cohort_id": config["cohort"], "mrn": "DEMO1"}
+
+    def request(self, path, values=None, *, status=200, headers=None):
+        with closing(HTTPConnection(*self.server.server_address, timeout=6)) as conn:
+            conn.request("GET" if values is None else "POST", path,
+                         None if values is None else json.dumps(values),
+                         headers=self.headers if headers is None else headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, status)
+            data = response.read()
+            return json.loads(data) if response.getheader("Content-Type").startswith("application/json") else data
+
+    def test_viewer_only_serves_authorized_local_reads(self):
+        self.request("/api/bootstrap", headers={}, status=401)
+        self.request("/api/session", {"token": "no"}, status=401)
+        self.request(self.base + "read", self.scope, headers={**self.headers, "X-CSRF-Token": "no"}, status=403)
+        self.request(self.base + "read", self.scope, headers={**self.headers, "Origin": "https://foreign.invalid"}, status=403)
+        self.request(self.base + "read", {**self.scope, "mrn": "DEMO3"}, status=400)
+        self.request(self.base + "read", {**self.scope, "cohort_id": "wrong"}, status=404)
+        for route in (self.base + "queue", self.base + "eye", "/api/start", "/api/accounts/save"):
+            self.request(route, self.scope, status=404)
+        status = self.request(self.base + "status", self.scope)
+        self.assertFalse(status["online"])
+        self.assertEqual(len(status["members"]), 2)
+        self.picker.assert_not_called()
+
+    def test_switch_keeps_previous_on_error_and_rejects_old_references(self):
+        course = self.request(self.base + "read", self.scope)
+        day = course["dates"][0]
+        report = day["reports"][0]
+        visit = day["visits"][0]
+        note = {**self.scope, "visit_id": visit["id"], "updated_at": visit["updated_at"]}
+        self.assertTrue(self.request(self.base + "soap", note)["soap"])
+        params = {**self.scope, "context": self.app.context, "glaucoma": "1", "report_id": report["id"],
+                  "id": report["images"][0]["digest"], "access": resource_token(self.app.session_token)}
+        url = self.app.base + "/analysis/asset?" + urlencode(params)
+        self.assertEqual(self.request(url, headers={"Range": "bytes=0-2"}, status=206), b"\xff\xd8\xff")
+        self.request(url + "&access=wrong", headers={}, status=401)
+        self.request(url + "&mrn=DEMO2", headers={}, status=404)
+        self.request("/api/open", {"path": "untrusted"}, status=400)
+        self.picker.assert_not_called()
+        self.picker.side_effect = [None, self.folder / "missing.zip", self.data]
+        original = self.app.context
+        self.assertEqual(self.request("/api/open", {})["context"], original)
+        self.request("/api/open", {}, status=400)
+        self.assertTrue(self.request(url, headers={}))
+        self.assertNotEqual(self.request("/api/open", {})["context"], original)
+        self.request(url, status=404)
+        self.request(self.base + "soap", note, status=409)

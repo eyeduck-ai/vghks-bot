@@ -272,8 +272,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset_reply(self, path, mime, *, filename=None, download=False, headers=None):
         import re
+        from io import BytesIO
 
-        size = path.stat().st_size
+        # Verified offline ZIP entries can be served without extracting a second
+        # clinical copy. PDF readers still need the same byte-range support.
+        memory = isinstance(path, bytes)
+        size = len(path) if memory else path.stat().st_size
         start, end, status = 0, size - 1, 200
         requested = self.headers.get("Range") if self.command == "GET" else None
         if requested:
@@ -303,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         try:
-            with path.open("rb") as handle:
+            with (BytesIO(path) if memory else path.open("rb")) as handle:
                 handle.seek(start)
                 remaining = end - start + 1
                 while remaining:

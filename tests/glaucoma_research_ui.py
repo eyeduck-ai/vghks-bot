@@ -1,0 +1,255 @@
+"""Headless Edge smoke test for the two standalone glaucoma executables (Python 3.10+)."""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import threading
+from contextlib import contextmanager, suppress
+from pathlib import Path
+from queue import Empty, Queue
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+from playwright.sync_api import Error, expect, sync_playwright
+
+DEMO = ["DEMO1", "DEMO2"]
+ROSTER = ["000000000001", "000000000002"]
+EXAMS = {"Microsonography", "Visual field octopus (Hunphrey)", "Fundus Color Photo Picture, eac"}
+
+
+def startup_url(process):
+    """Wait for the private loopback URL without logging the session fragment."""
+    result = Queue()
+
+    def read():
+        for line in process.stdout:
+            if re.fullmatch(rb"http://127\.0\.0\.1:\d+/\S+", line.strip()):
+                result.put(line.strip().decode("ascii"))
+                return
+        result.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        url = result.get(timeout=60)
+    except Empty as exc:
+        raise RuntimeError("等待本機網址逾時。") from exc
+    if not url:
+        raise RuntimeError("程式已結束，未取得本機網址。")
+    return url
+
+
+@contextmanager
+def app_page(browser, folder, *command, roster_only=False):
+    """Run a temporary copy. Only the demo downloader may start a scan."""
+    with subprocess.Popen([*command, "--no-browser"], cwd=folder, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+        page = browser.new_page(viewport={"width": 1480, "height": 940}, service_workers="block")
+        errors = []
+        try:
+            url = startup_url(process)
+            host = urlsplit(url).netloc
+
+            def guard(route):
+                request = route.request
+                target = urlsplit(request.url)
+                allowed = target.scheme == "http" and target.netloc == host
+                if target.path == "/api/start":
+                    allowed &= "--demo" in command
+                if roster_only:
+                    allowed &= (request.method, target.path) in {
+                        ("GET", "/"), ("GET", "/favicon.ico"), ("POST", "/api/state"),
+                        ("POST", "/api/roster"), ("POST", "/api/exit"),
+                    }
+                if not allowed or target.path.endswith("/glaucoma/queue"):
+                    errors.append("攔截非預期的請求")
+                    return route.abort()
+                route.continue_()
+
+            page.route("**/*", guard)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("response", lambda res: errors.append(res.status) if res.status >= 400 else None)
+            page.set_default_timeout(15000)
+            page.goto(url)
+            yield page
+            page.locator("#exit").click()
+            status = process.wait(timeout=20)
+            assert status == 0, status
+            assert not errors, errors
+        finally:
+            if process.poll() is None:
+                with suppress(Error, subprocess.TimeoutExpired):
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.locator("#exit").click(timeout=2000)
+                    process.wait(timeout=10)
+                if process.poll() is None:
+                    process.kill()
+            page.close()
+
+
+def capture(page, folder, name):
+    if folder:
+        folder.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=folder / (name + ".png"), full_page=True)
+
+
+def manual_roster(page, preview):
+    """Confirm synthetic identifiers locally. Never fill or submit the login form."""
+    find = page.locator
+    expect(find("#mrns")).to_be_visible()
+    expect(find("#demo")).to_be_hidden()
+    expect(find("#login")).to_be_hidden()
+    find("#mrns").fill("\n".join(ROSTER))
+    find("#confirmRoster").click()
+    expect(find("#patients th")).to_have_text(ROSTER)
+    for field in ("#username", "#password"):
+        expect(find(field)).to_be_visible()
+        expect(find(field)).to_have_value("")
+    expect(find("#requests")).to_have_text("0")
+    capture(page, preview, "manual-roster")
+
+
+def download(page, folder, preview):
+    find = page.locator
+    expect(find("#toolName")).to_have_text("青光眼資料下載")
+    expect(find("#demo")).to_be_visible()
+    expect(find("#patients th")).to_have_text(DEMO)
+    expect(find("#mrns")).to_be_hidden()
+    find("#start").click()
+    expect(find("#choose")).to_be_visible(timeout=60000)
+    choices = find("#options input")
+    selected = find("#options input:checked")
+    assert choices.count() > len(EXAMS)
+    expect(selected).to_have_count(choices.count())
+    find("#clear").click()
+    expect(selected).to_have_count(0)
+    find("#selectAll").click()
+    expect(selected).to_have_count(choices.count())
+    find("#defaults").click()
+    assert set(selected.evaluate_all("nodes => nodes.map(node => node.value)")) == EXAMS
+    capture(page, preview, "download-options")
+    find("#download").click()
+    expect(find("#export")).to_be_visible(timeout=90000)
+    expect(find("#issues")).to_have_text("0")
+    find("#export").click()
+    expect(find("#output")).to_be_visible(timeout=30000)
+    archive = Path(find("#output").inner_text()).resolve(strict=True)
+    assert archive.is_relative_to(folder) and archive.suffix == ".zip"
+    with ZipFile(archive) as package:
+        manifest = json.loads(package.read("manifest.json"))
+        assert manifest["format"] == "glaucoma-offline-v1" and manifest["demo"] is True
+        assert set(manifest["selected"]) == EXAMS
+        assert [row["mrn"] for row in manifest["patients"]] == DEMO
+    return archive
+
+
+def viewer(page, preview):
+    summary = page.locator("#toolRunSummary")
+    expect(summary).to_be_visible()
+    expect(summary).to_have_text("合成示範 · 唯讀")
+    find = page.frame_locator("#moduleFrame").locator
+    expect(find("#r-patient")).to_contain_text(DEMO[0])
+    for selector in ("#r-handoff", "#r-refresh", "#r-queue"):
+        expect(find(selector)).to_be_hidden()
+    expect(find(".g-columns span")).to_have_text(["日期與量測", "OCT · Microsonography", "VF", "Color"])
+    expect(find(".g-day")).to_have_count(2)
+    vf = find(".g-cell[data-column=vf]")
+    expect(vf).to_have_count(2)
+    # Each date has two separate VF reports, both with two images.
+    expect(vf.locator(".g-photo")).to_have_count(4)
+    tile = vf.first.locator(".g-tile").first
+    tile.get_by_label("下一張").click()
+    expect(tile.locator(".g-pager")).to_contain_text("2 / 2")
+    tile.locator("img").evaluate("img => img.decode()")
+    capture(page, preview, "viewer-timeline")
+    tile.locator(".g-photo").click()
+    images = find(".report-gallery-tile")
+    expect(images).to_have_count(2)
+    expect(images.last).to_have_attribute("aria-pressed", "true")
+    for item in (images.last, images.first):
+        item.click()
+        find(".report-gallery-original").evaluate("img => img.decode()")
+        # The surrounding workspace confirms comparison membership asynchronously.
+        find(".attachment-compare input").click()
+        expect(find(".attachment-compare input")).to_be_checked()
+    find("#g-close").click()
+    page.locator("#fileCompareTray").click()
+    panes = page.locator(".file-compare-pane img")
+    expect(panes).to_have_count(2)
+    for image in panes.all():
+        image.evaluate("img => img.decode()")
+    assert len(set(panes.evaluate_all("nodes => nodes.map(img => img.src)"))) == 2
+    capture(page, preview, "viewer-compare")
+    page.keyboard.press("Escape")
+    find("#g-latest").click()
+    expect(find("#g-body .soap-view")).to_contain_text("Cosopt")
+    expect(find("#g-body .soap-view")).to_contain_text("慢性處方箋")
+    find("#g-close").click()
+    find('[data-view="trend"]').click()
+    for exam in ("IOP", "Va"):
+        expect(find(f'.gt-point[data-exam="{exam}"]')).to_have_count(4)
+    expect(find('.gt-rx[data-drug="Cosopt"][data-end="2025-05-19"]')).to_have_count(1)
+    capture(page, preview, "viewer-trend")
+    find('#g-toolbar [data-eye="OD"]').click()
+    expect(find('.gt-point[data-eye="OS"]')).to_have_count(0)
+    reports = find('.gt-report[data-kind="vf"]')
+    expect(reports).to_have_count(4)
+    reports.first.click()
+    expect(images).to_have_count(2)
+    find("#g-close").click()
+    find('.gt-rx[data-drug="Xalatan"]').click()
+    expect(find("#g-body .soap-view")).to_contain_text("Xalatan")
+    find("#g-close").click()
+    find("#r-rows button").last.click()
+    expect(find("#r-patient")).to_contain_text(DEMO[1])
+    expect(vf).to_have_count(2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--downloader", type=Path, default=Path("dist/VGHKS-Glaucoma-Downloader.exe"))
+    parser.add_argument("--viewer", type=Path, default=Path("dist/VGHKS-Glaucoma-Viewer.exe"))
+    parser.add_argument("--preview-dir", type=Path)
+    parser.add_argument("--manual-roster", action="store_true",
+                        help="另啟非示範下載器，只在本機核對合成名單與空白登入欄位，不登入。")
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp, sync_playwright() as client:
+        folder = Path(tmp).resolve()
+        downloader = shutil.copy2(args.downloader, folder / args.downloader.name)
+        reader = shutil.copy2(args.viewer, folder / args.viewer.name)
+        browser = client.chromium.launch(channel="msedge", headless=True)
+        try:
+            if args.manual_roster:
+                with app_page(browser, folder, downloader, roster_only=True) as page:
+                    manual_roster(page, args.preview_dir)
+                print("PASS: local synthetic roster only, no login")
+            with app_page(browser, folder, downloader, "--demo") as page:
+                archive = download(page, folder, args.preview_dir)
+            before = hashlib.sha256(archive.read_bytes()).digest()
+            with app_page(browser, folder, reader, archive) as page:
+                viewer(page, args.preview_dir)
+            assert hashlib.sha256(archive.read_bytes()).digest() == before
+            with app_page(browser, folder, reader) as page:
+                expect(page.locator("#toolRunSummary")).to_have_text("合成示範 · 唯讀")
+                find = page.frame_locator("#moduleFrame").locator
+                expect(find(".g-day")).to_have_count(2)
+                cards = find(".g-photo img")
+                expect(cards).to_have_count(8)
+                for card in cards.all():
+                    assert card.evaluate("async img => {await img.decode(); return img.naturalWidth}") == 960
+                capture(page, args.preview_dir, "built-in-timeline")
+                page.set_viewport_size({"width": 460, "height": 800})
+                expect(find("#r-patient")).to_contain_text(DEMO[0])
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert find("body").evaluate("node => node.scrollWidth <= window.innerWidth")
+                capture(page, args.preview_dir, "built-in-narrow")
+        finally:
+            browser.close()
+    print("PASS: glaucoma demo download, ZIP, offline viewer, VF, comparison, SOAP and trends")
+
+
+if __name__ == "__main__":
+    main()

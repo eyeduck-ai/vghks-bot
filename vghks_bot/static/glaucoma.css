@@ -7,7 +7,7 @@ body {
 #g-reason {font-size:12px; color:var(--muted)}
 #g-reason:empty,#g-issues:empty,.g-note:empty {display:none}
 #r-layout.has-patients main {padding:0 12px 24px}
-#g-toolbar,#g-filters,.g-switch,#g-kinds,.g-vf-controls,.g-meds,.g-pager {
+#g-toolbar,#g-filters,.g-switch,#g-kinds,.g-meds,.g-pager {
   display:flex; flex-wrap:wrap; align-items:center; gap:6px;
 }
 #g-toolbar {padding:10px 0; gap:8px 12px; border-bottom:1px solid var(--line)}
@@ -17,8 +17,8 @@ body {
 .g-switch button[aria-pressed=true] {background:var(--green); color:#fff}
 .g-switch button:focus-visible {outline-offset:-3px}
 #g-scope {font-size:12px; color:var(--muted); margin-left:auto}
-#g-filter,#g-sort,#g-filters button,.g-vf-controls button {font-size:13px; min-height:32px; padding:4px 10px}
-#g-filter[aria-expanded=true],.g-vf-controls [aria-pressed=true] {background:var(--selection-bg); border-color:var(--selection-border)}
+#g-filter,#g-sort,#g-filters button {font-size:13px; min-height:32px; padding:4px 10px}
+#g-filter[aria-expanded=true] {background:var(--selection-bg); border-color:var(--selection-border)}
 #g-filters {background:#edf4ef; border-bottom:1px solid var(--line); padding:8px; gap:8px; font-size:13px}
 #g-filters input[type=date] {padding:4px 6px; min-height:32px; border:1px solid #bdcec6; border-radius:5px}
 #g-kinds label {display:flex; align-items:center; gap:4px; cursor:pointer}
@@ -54,12 +54,6 @@ body {
 .g-photo:not(:has(img)) {min-height:80px; padding:8px; font-size:13px}
 .g-pager {justify-content:center; color:var(--muted); padding-top:3px; font-size:11px}
 .g-pager button {font-size:20px; padding:0 7px; line-height:1; width:30px; min-height:26px}
-.g-waiting {display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; border-top:1px dashed #dfd5b3; padding-top:8px; margin-top:8px; color:#87551b; font-size:13px}
-.g-waiting .g-tile {max-width:min(100%,390px); margin:0}
-.g-waiting strong {flex:0 0 148px}
-.g-inline-vf {display:block; min-width:0; text-align:center; border:0; padding:0; margin:0}
-.g-inline-vf .g-tile {margin:4px auto}
-.g-wide-vf {grid-column:span 2}
 .g-meds {padding-top:7px; margin-top:7px; border-top:1px solid #e6ebe7}
 .g-rx {display:flex; flex-wrap:wrap; gap:3px 9px; align-items:baseline; text-align:left; min-height:31px; padding:4px 8px; border-color:#d5c8a8; background:#fffbef; font-size:13px; color:#614713}
 .g-rx:hover:enabled {background:#fff3ce}
@@ -89,7 +83,6 @@ body {
 @container timeline (max-width:850px) {
  .g-columns {display:none}
  .g-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
- .g-wide-vf {grid-column:auto}
  .g-info {grid-column:1/-1; align-items:center}
  .g-readings {width:auto}
  .g-absent {display:none}
@@ -101,7 +94,6 @@ body {
  .g-grid {grid-template-columns:minmax(0,1fr)}
  .g-readings {flex:1 0 120px}
  .g-date {width:100%}
- .g-waiting strong {flex-basis:100%}
 }
 @media(max-width:780px) {
  #r-layout.has-patients main {padding:0 7px 16px}

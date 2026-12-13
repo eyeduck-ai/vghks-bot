@@ -4,7 +4,7 @@ window.ReportGallery=(()=>{
  const labels={pending:"等待下載",downloading:"下載中",ready:"已取得",failed:"未取得"};
  function element(tag,text,cls){const value=document.createElement(tag);if(text!==undefined)value.textContent=text;if(cls)value.className=cls;return value;}
  function button(label,run){const value=element("button",label,"attachment-control");value.type="button";value.addEventListener("click",run);return value;}
- function create({urlFor,identity,onSelect,initialDigest}){
+ function create({urlFor,identity,initialDigest}){
   const root=element("section",undefined,"report-gallery"),sidebar=element("div",undefined,"report-gallery-sidebar"),rail=element("div",undefined,"report-gallery-rail"),main=element("div",undefined,"report-gallery-main");
   const heading=element("div",undefined,"report-gallery-heading"),title=element("strong"),tools=element("div",undefined,"attachment-toolbar"),viewport=element("div",undefined,"report-gallery-viewport"),notice=element("p",undefined,"caption report-gallery-notice");
   const header=element("div",undefined,"report-gallery-header dialog-toolbar");
@@ -190,7 +190,6 @@ window.ReportGallery=(()=>{
     restorePosition(position);
    }
    controls(entry);for(const item of entries.values())item.tile.setAttribute("aria-pressed",String(item.key===selected));
-   if(entry.asset)onSelect?.(entry.asset);
   }
   function select(key){if(disposed||!entries.has(key))return;userSelected=true;if(key===selected)return;savePosition();selected=key;show();}
   function update(data){

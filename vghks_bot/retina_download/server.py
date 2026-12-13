@@ -41,6 +41,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, data, *, html=False):
+        if self.command == "POST" and not getattr(self, "_body_consumed", False):
+            # With an unread body Windows may reset the connection before
+            # the client receives a 403. Never parse or dispatch rejected data.
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if 0 < size <= 1048576 and not self.headers.get("Transfer-Encoding"):
+                    self.connection.settimeout(2)
+                    self.rfile.read(size)
+            except (OSError, ValueError):
+                pass
         payload = data if html else json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", ("text/html" if html else "application/json") + "; charset=utf-8")
@@ -68,13 +78,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 1024 * 1024:
+            if not 0 < size <= 1024 * 1024 or self.headers.get("Transfer-Encoding"):
                 raise ValueError()
+            self._body_consumed = True
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError()
             self.server.last_seen = time.monotonic()
             state = self.server.job.action(self.path.removeprefix("/api/"), data)
         except (ValueError, SDKError, TypeError, RecursionError):
-            return self.reply(400, {"error": "請確認登入欄位、勾選內容和目前作業階段。"})
+            message = ("請輸入 1 至 20 個不重複的病歷號，每個限 1 至 12 位數字。"
+                       if self.path == "/api/roster" and self.server.job.glaucoma else
+                       "請確認登入欄位、勾選內容和目前作業階段。")
+            return self.reply(400, {"error": message})
         self.reply(200, state)

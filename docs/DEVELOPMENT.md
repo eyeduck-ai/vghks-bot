@@ -95,7 +95,7 @@ py -3.11 -m venv .venv
 ```
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
-- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、視野核對、雙檔比較、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動。
+- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、視野單欄、雙檔比較、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
@@ -169,6 +169,18 @@ py -3.11 -m venv .venv
 | `v*` 標籤 | 核對同 commit 已成功的 `main` 產物再發布，不重新建置 |
 
 發布版不可覆蓋。Artifact 保留 14 天，過期時完整重跑同 commit。
+
+### 青光眼研究工具建置
+
+在 Windows 固定依賴環境完成升版後，執行 `python tools/build_glaucoma.py`。只需一支時加 `--only downloader` 或 `--only viewer`。兩支單檔 EXE 都會離線自測並核對版號，通過後移入 `dist`，不加入正式發行 ZIP。建置時不讀個案名單或既有匯出檔，檢閱器的合成資料由測試 SDK 即時產生。
+
+```powershell
+.\dist\VGHKS-Glaucoma-Downloader.exe --self-test
+.\dist\VGHKS-Glaucoma-Viewer.exe --self-test
+python tests/glaucoma_research_ui.py --downloader dist/VGHKS-Glaucoma-Downloader.exe --viewer dist/VGHKS-Glaucoma-Viewer.exe --manual-roster
+```
+
+最後一行需 Edge 及 Python Playwright。測試在暫存目錄操作 EXE，核對合成名單時禁止登入，再以示範模式下載、匯出、檢閱與比較，並確認讀取前後 ZIP 雜湊相同。下載器可加 `--demo` 手動試跑，或用 `--verify <ZIP 路徑>` 離線核對資料包。操作範圍與限制見[青光眼院內下載與單機檢閱](USER_GUIDE.md#青光眼院內下載與單機檢閱)。
 
 `BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
 

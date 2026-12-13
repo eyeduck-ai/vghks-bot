@@ -53,11 +53,6 @@ window.GlaucomaTrend = (() => {
     }
     return value;
   }
-  function examLinks(report, filter) {
-    const sides = report.kind === "vf" ? [...new Set(report.images.map(image => image.eye || ""))] : [];
-    return (sides.length ? sides.sort() : [""]).filter(side => !eyes.includes(filter) || !eyes.includes(side) || side === filter)
-      .map(eye => ({report, eye, title:label[report.kind] + (report.kind === "vf" ? " " + (eye || "未分眼") : "")}));
-  }
   function project(data) {
     const days = new Map();
     function getDay(date) {
@@ -68,7 +63,7 @@ window.GlaucomaTrend = (() => {
       const day = getDay(row.date);
       day.row = true;
       day.readings.push(...row.measurements.map(reading));
-      day.links.push(...row.reports.flatMap(report => examLinks(report, data.eye)));
+      day.links.push(...row.reports.map(report => ({report, title:label[report.kind]})));
     }
     const drugs = new Map();
     let last = "";
@@ -159,7 +154,7 @@ window.GlaucomaTrend = (() => {
       if (day.links.length) {
         const links = box("gt-links");
         for (const link of day.links)
-          links.append(button(link.title + " ›", "開啟 " + link.title + " 報告", () => callbacks.report(link.report, link.eye)));
+          links.append(button(link.title + " ›", "開啟 " + link.title + " 報告", () => callbacks.report(link.report)));
         nodes.push(links);
       }
       const active = data.medications.filter(m => intersects(m, day.date) || m.date === day.date);
@@ -277,14 +272,17 @@ window.GlaucomaTrend = (() => {
         mark(day, cx, cy, "gt-raw", day.date + " " + hint, {}, null,
           svg("rect", {x:-14,y:-10,width:28,height:20,rx:4}), svg("text", {y:4}, "原值"));
       });
-      for (const kind of ["oct", "vf", "color"]) {
+      const icons = {
+        oct:"M-8 -4Q-4 -6 -2 -3T2 -3Q4 -6 8 -4 M-8 0Q0 4 8 0 M-8 4H8",
+        vf:"M0 -8V8M-8 0H8M-7 0A7 7 0 1 0 7 0A7 7 0 1 0 -7 0M-3 -3h.1M3 3h.1",
+        color:"M-8 -4H-4L-2 -6H2L4 -4H8V6H-8Z M3 1a3 3 0 1 1 -6 0a3 3 0 1 1 6 0"
+      };
+      for (const kind of Object.keys(label)) {
         const links = rows.flatMap(day => day.links.filter(link => link.report.kind === kind).map(link => ({day,...link})));
-        lane(label[kind], links, ({day, report, title, eye}, cx, cy) => {
-          const icon = kind === "oct" ? "M-8 -4Q-4 -6 -2 -3T2 -3Q4 -6 8 -4 M-8 0Q0 4 8 0 M-8 4H8"
-            : "M-8 -4H-4L-2 -6H2L4 -4H8V6H-8Z M3 1a3 3 0 1 1 -6 0a3 3 0 1 1 6 0";
-          mark(day, cx, cy, "gt-report", day.date + " 開啟 " + title + " 報告", {"data-kind":kind, "data-eye":eye},
-            () => callbacks.report(report, eye), svg("rect", {x:-14,y:-11,width:28,height:22,rx:4}),
-            kind === "vf" ? svg("text", {y:4}, eye || "未分") : svg("path", {d:icon}));
+        lane(label[kind], links, ({day, report, title}, cx, cy) => {
+          mark(day, cx, cy, "gt-report", day.date + " 開啟 " + title + " 報告", {"data-kind":kind},
+            () => callbacks.report(report), svg("rect", {x:-14,y:-11,width:28,height:22,rx:4}),
+            svg("path", {d:icons[kind]}));
         });
       }
       if (drugs.size) top += 5;

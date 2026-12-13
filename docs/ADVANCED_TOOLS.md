@@ -89,8 +89,12 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 青光眼與白內障共用 `cataract_queue.EyeAnalysisQueue` 的排程、暫停和續跑。各子類別定義工具名稱、日期和完成條件，在同一帳號排程器內逐人派送。青光眼另存 `glaucoma-coverage` 描述下載範圍與缺漏，切換清單仍能讀取近期的部分結果。狀態輪詢只讀索引及修訂摘要，選人後才載入該人病程。
 
 - `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
-- `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。VF 人工眼別依醫囑識別碼與檔案摘要另存，保留自動候選，部分下載的首張圖不可繼承整份報告眼別。
+- `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。三類檢查各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。眼別篩選限量測及處方，無須推論或人工核對影像眼別。
 - `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。就診、量測、報告和處方分別保留各自的日期。操作及品項見[青光眼分析](USER_GUIDE.md#青光眼分析)。
+
+獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
+
+`glaucoma_archive.GlaucomaArchive` 先核對 ZIP 結構、大小、SHA-256、病人與就診關聯，再共用主程式的數值整理、處方辨識與前端。檢閱器只讀取獲准的檔案，切換成功後更換清單與資料來源識別碼，舊網址隨即失效。讀取失敗時保留原包。詳見[青光眼研究工具建置](DEVELOPMENT.md#青光眼研究工具建置)。
 
 ## 驗收
 
@@ -103,7 +107,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
-| 青光眼處方、視野分眼、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，換圖後重新核對眼別，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
+| 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
+| 青光眼研究下載與檢閱 | 核對執行時名單、跨批續抓、下載缺漏、ZIP 格式與檔案完整性、舊網址失效、示範和唯讀開啟。 | `test_glaucoma_download.py`、`test_glaucoma_archive.py`、`test_glaucoma_offline.py`、`glaucoma_research_ui.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 
 設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。

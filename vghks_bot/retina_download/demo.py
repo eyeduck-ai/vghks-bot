@@ -1,7 +1,8 @@
 """Synthetic SDK responses for the standalone downloader. No hospital connection."""
 from base64 import b64decode
 from contextlib import nullcontext
-from datetime import date
+from datetime import date, timedelta
+from functools import partial
 from types import SimpleNamespace
 
 from vghks_sdk import models as m
@@ -9,6 +10,8 @@ from vghks_sdk import models as m
 _FIRST = date(2025, 1, 14)
 _FOLLOWUP = date(2025, 2, 25)
 _EXAMS = ("Microsonography", "FAG", "Fundus Color Photo Picture, eac", "OCT")
+_VF = "Visual field octopus (Hunphrey)"
+_GLAUCOMA_EXAMS = ("Microsonography", _VF, _VF, "Fundus Color Photo Picture, eac", "FAG")
 _INJECTION = "Intravitreous injection"
 _DRUG = "Vabysmo Inj 6mg/0.05mL"
 # One grayscale JPEG block. The sample byte varies per order and eye so the
@@ -32,25 +35,55 @@ def _soap(case):
     return m.SoapRecord(case, (text,), subjective=text, orders=orders)
 
 
-def _tables(*days):
+def _glaucoma_soap(case):
+    chronic = case.visit_date == _FOLLOWUP
+    name, frequency = ("Cosopt", "BID") if chronic else ("Xalatan", "HS")
+    text = f"合成示範 {name} 1 DROP OU {frequency} 28 天"
+    periods = ()
+    if chronic:
+        end = _FOLLOWUP + timedelta(days=83)
+        notice = f"慢性病連續處方箋 服藥期限 {_FOLLOWUP} 至 {end}"
+        periods = (m.SoapChronicPrescriptionPeriod(
+            _FOLLOWUP, end, 0, raw_text=notice, printed_period_count=3),)
+        text = f"{notice}\n{text}"
+    medication = m.SoapMedication(
+        name, "1", "DROP", "OU", frequency, "28", "1", raw_text=text.splitlines()[-1],
+        prescription_type="chronic" if chronic else "regular",
+        chronic_period_index=0 if chronic else None)
+    return m.SoapRecord(case, (text,), medications=(medication,), present_sections=("MEDICATIONS",),
+                        chronic_prescription_periods=periods)
+
+
+def _tables(*days, glaucoma=False):
+    if glaucoma:
+        values = {"Va": (("0.6", "0.8"), ("0.7", "0.9")),
+                  "VAcC": (("0.8", "0.9"), ("0.9", "1.0")),
+                  "IOP": (("21", "19"), ("17", "16"))}
+        return tuple(m.NumericTable(name, ("日期", "OD", "OS"),
+                                    tuple((d.isoformat(), *rows[d == _FOLLOWUP]) for d in days))
+                     for name, rows in values.items())
     return tuple(m.NumericTable(name, ("日期", "OD", "OS"),
                                 tuple((d.isoformat(), values[d == _FOLLOWUP], "0.9") for d in days))
                  for name, values in (("Va", ("0.3", "0.5")), ("VAcC", ("0.5", "0.7"))))
 
 
-def _orders(case):
+def _orders(case, *, glaucoma=False):
     day = case.visit_date.isoformat()
     names = (*_EXAMS, _INJECTION) if case.visit_date == _FIRST else _EXAMS
+    if glaucoma:
+        names = (*_GLAUCOMA_EXAMS, "眼科檢查文字說明")
     return [m.ClinicalOrder(case.mrn, case.case_no, "O", name, day, day, status="完成",
                             report_ref=m.OrderReportRef(case.mrn, case.case_no, "O", str(i)))
             for i, name in enumerate(names, 1)]
 
 
-def _report(ref):
+def _report(ref, *, glaucoma=False):
     exam = int(ref.sequence_no)
-    number = (int(ref.case_no) - 1) * len(_EXAMS) + exam
-    studies = (m.PacsStudyRef(ref.mrn, str(number)),) if exam <= len(_EXAMS) else ()
-    return m.OrderReport(ref, {"眼別": "OU" if studies else "OD"}, pacs_refs=studies,
+    exams = _GLAUCOMA_EXAMS if glaucoma else _EXAMS
+    number = (int(ref.case_no) - 1) * len(exams) + exam
+    studies = (m.PacsStudyRef(ref.mrn, str(number)),) if exam <= len(exams) else ()
+    eye = {2: "OD", 3: "OS"}.get(exam, "OU") if glaucoma else ("OU" if studies else "OD")
+    return m.OrderReport(ref, {"眼別": eye}, pacs_refs=studies,
                          report_text="合成示範報告", report_data_status="AVAILABLE")
 
 
@@ -65,28 +98,35 @@ def _image(ref):
 
 
 def connect(login, controller):
-    cases = {mrn: m.ReviewCase(m.ReviewCaseRef(str(i)), "20250110", mrn, "合成示範",
-                               "DEMO", "70", "1", "sent", "done", {"OrderName": _DRUG})
+    glaucoma = getattr(controller, "glaucoma", False)
+    drug = "Xalatan" if glaucoma else _DRUG
+    procedure = "眼科青光眼手術 合成示範" if glaucoma else "IVI VABYSMO 6mg/0.05ml OD"
+    events = partial(_orders, glaucoma=True) if glaucoma else _orders
+    cases = {mrn: m.ReviewCase(m.ReviewCaseRef(mrn.removeprefix("DEMO") if glaucoma else str(i)),
+                               "20250110", mrn, "合成示範", "DEMO", "70", "1", "sent", "done",
+                               {"OrderName": drug})
              for i, mrn in enumerate(controller.mrns, 1)}
     reviews = SimpleNamespace(
         get_cases=lambda query: [cases[query.mrn]],
         get_case=lambda ref: next(c for c in cases.values() if c.reference == ref),
         get_orders=lambda ref: m.ReviewCasePart(
-            ref, "orders", ({"ApplySeq": ref.apply_seq, "OrderName": _DRUG},), 1),
+            ref, "orders", ({"ApplySeq": ref.apply_seq, "OrderName": drug},), 1),
     )
     records = SimpleNamespace(
-        get_visit_cases=_visits, get_soap=_soap,
-        get_numeric_report=lambda case: m.NumericReport(case, _tables(case.visit_date)),
-        get_numeric_history=lambda mrn, query: m.NumericHistoryReport(mrn, _tables(_FIRST, _FOLLOWUP)),
+        get_visit_cases=_visits, get_soap=_glaucoma_soap if glaucoma else _soap,
+        get_numeric_report=lambda case: m.NumericReport(case, _tables(case.visit_date, glaucoma=glaucoma)),
+        get_numeric_history=lambda mrn, query: m.NumericHistoryReport(
+            mrn, _tables(_FIRST, _FOLLOWUP, glaucoma=glaucoma)),
         get_surgery_history=lambda mrn, query: [
-            m.PatientSurgeryRecord(mrn, _FIRST.isoformat(), "IVI VABYSMO 6mg/0.05ml OD")],
+            m.PatientSurgeryRecord(mrn, _FIRST.isoformat(), procedure)],
     )
     orders = SimpleNamespace(
-        get_case_orders=_orders, get_order_report=_report, get_pacs_study=_study,
+        get_case_orders=events, get_order_report=partial(_report, glaucoma=True) if glaucoma else _report,
+        get_pacs_study=_study,
         download_pacs_image=_image,
         get_order_history=lambda mrn, query, *, verified_cases: [
             order for case in verified_cases if case.section_code == "70"
-            for order in _orders(case) if query.category == "*" or order.name == _INJECTION],
+            for order in events(case) if query.category == "*" or order.name == _INJECTION],
     )
     auth = SimpleNamespace(check=lambda only: m.AuthCheckReport(1, "demo", "", "OK", ()))
     return nullcontext(SimpleNamespace(auth=auth, records=records, orders=orders, reviews=reviews))

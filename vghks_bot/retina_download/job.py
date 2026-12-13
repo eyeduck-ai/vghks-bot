@@ -1,10 +1,12 @@
-"""Single-owner worker. The local UI can select reports, pause or stop, never supply MRNs."""
+"""Single-owner worker. Only the standalone glaucoma tool accepts a local roster."""
 from __future__ import annotations
 
 import copy
+import re
 import secrets
 import sqlite3
 import threading
+import unicodedata
 from zipfile import BadZipFile
 
 from vghks_sdk import PortalCredentials
@@ -12,7 +14,7 @@ from vghks_sdk.core.errors import SDKError, error_info
 
 from ..connection_state import failure_message
 from ..settings import credentials
-from .archive import export_zip
+from . import archive
 from .collect import NoVerifiedPatients, collect
 from .portal import connect
 
@@ -23,22 +25,38 @@ class Stopped(Exception):
     pass
 
 
-def _initial(mrns, folder, demo):
+def glaucoma_roster(raw):
+    if not isinstance(raw, str) or len(raw) > 1024:
+        raise ValueError("請核對病歷號名單。")
+    rows = tuple(re.split(r"[\s,、;]+", unicodedata.normalize("NFKC", raw).strip()))
+    if not archive.valid_glaucoma_roster(rows):
+        raise ValueError("請輸入 1 至 20 個不同的病歷號，每個限 1 至 12 位數字。")
+    return rows
+
+
+def _initial(mrns, folder, demo, glaucoma=False):
+    editable = glaucoma and not demo
+    message = ("請先輸入本次獲授權調閱的病歷號，再核對名單。" if not mrns else
+               "已確認名單。登入後依序掃描所有可見的眼科門診。")
     return {"phase": "idle", "requests": 0, "cached": 0, "issues": 0, "options": [],
             "demo": demo, "folder": str(folder), "output": "",
-            "message": "僅供院內授權使用。僅查詢本次指定的四位病人，不必輸入病歷號。",
+            "glaucoma": glaucoma, "editable": editable,
+            "message": message if glaucoma else "僅供院內授權使用。僅查詢本次指定的四位病人，不必輸入病歷號。",
             "patients": [{"mrn": mrn, "status": "等待中", "problems": [], **dict.fromkeys(COUNTS, 0)}
                          for mrn in mrns]}
 
 
 class Job:
-    def __init__(self, folder, mrns, *, demo=False, connector=connect, gateway=None):
+    def __init__(self, folder, mrns, *, demo=False, connector=connect, gateway=None, glaucoma=False):
         self.folder, self.mrns, self.demo = folder, tuple(mrns), demo
+        self.glaucoma = glaucoma
+        if glaucoma and not demo and self.mrns:
+            self.mrns = glaucoma_roster("\n".join(self.mrns))
         self.gateway = gateway
         self.yielding = threading.Event()
         self.connector = connector
         self.cv = threading.Condition()
-        self.state = _initial(mrns, folder, demo)
+        self.state = _initial(self.mrns, folder, demo, glaucoma)
         self.stopping = threading.Event()
         self.thread = None
         self.current = None
@@ -54,7 +72,7 @@ class Job:
             self.current = None
             self.reason = None
             self.mrns = (mrn,)
-            self.state = _initial(self.mrns, self.folder, self.demo)
+            self.state = _initial(self.mrns, self.folder, self.demo, self.glaucoma)
 
     def _phase(self, phase, message):
         self.state.update(phase=phase, message=message)
@@ -73,9 +91,14 @@ class Job:
                 self.stopping.set()
                 self.cv.notify_all()
                 return {}
-            if action == "start" and phase in {"idle", "ready", "error"}:
+            if action == "roster" and phase == "idle" and self.glaucoma and not self.demo:
+                self.mrns = glaucoma_roster(data.get("mrns"))
+                self.state = _initial(self.mrns, self.folder, self.demo, self.glaucoma)
+            elif action == "start" and phase in {"idle", "ready", "error"}:
+                if not self.mrns:
+                    raise ValueError("請先核對名單。")
                 login = PortalCredentials(*credentials(data.get("username"), data.get("password"))).validate()
-                self.state = _initial(self.mrns, self.folder, self.demo)
+                self.state = _initial(self.mrns, self.folder, self.demo, self.glaucoma)
                 self.result = None
                 self._phase("scan", "正在確認院內登入與 PRQ 權限。" if not self.demo else "正在準備模擬資料。")
                 self._spawn(self._run, login)
@@ -161,7 +184,8 @@ class Job:
             self.checkpoint()
             self.choice = None
             self.state["options"] = options
-            self._phase("choose", "預選三類視網膜檢查。SOAP、數值、IVI 相關紀錄與審查會另外收集。")
+            self._phase("choose", "核對要取得報告與附件的眼科醫囑。門診 SOAP、數值、手術與審查會另外收集。"
+                        if self.glaucoma else "預選三類視網膜檢查。SOAP、數值、IVI 相關紀錄與審查會另外收集。")
             self.cv.wait_for(lambda: self.stopping.is_set() or self.choice is not None)
             self.checkpoint()
             return self.choice
@@ -180,7 +204,7 @@ class Job:
         except Stopped:
             return
         except NoVerifiedPatients:
-            message = "四位均未完成身分或調閱確認，未產生匯出檔案。"
+            message = "所有病人均未完成身分或調閱確認，未產生匯出檔案。"
         except SDKError as exc:
             message = f"{failure_message(exc)} ({error_info(exc).code})"
         except (OSError, sqlite3.Error):
@@ -192,7 +216,9 @@ class Job:
 
     def _export(self):
         try:
-            path = export_zip(self.folder / "exports", *self.result, demo=self.demo, checkpoint=self.checkpoint)
+            schema = archive.GLAUCOMA_SCHEMA if self.glaucoma else archive.SCHEMA
+            path = archive.export_zip(self.folder / "exports", *self.result, demo=self.demo,
+                                      checkpoint=self.checkpoint, schema=schema)
             with self.cv:
                 self.state["output"] = str(path)
                 self.result = None
