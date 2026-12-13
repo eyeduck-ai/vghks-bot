@@ -95,6 +95,20 @@ class GlaucomaQueueTests(unittest.TestCase):
     def reports(self):
         return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
 
+    def test_glaucoma_batch_read_and_refresh_do_not_query_approvals(self):
+        with patch.object(self.sdk, "reviews") as reviews, patch.object(
+                self.sdk.auth, "check", wraps=self.sdk.auth.check) as check:
+            self.action()
+            self.finish()
+            self.assertTrue(self.reports())
+            self.action("refresh", start="", end="")
+            self.finish()
+            self.assertTrue(self.reports())
+            self.assertEqual(reviews.mock_calls, [])
+            for call in check.call_args_list:
+                self.assertEqual(call.kwargs["only"], ("prq",))
+            self.assertFalse(any(event[1].startswith("review-") for event in EyeSDK.calls))
+
     def test_only_eye_cases_in_range_and_requested_exams_with_bidirectional_reuse(self):
         self.assertEqual(glaucoma_exam("Visual field octopus (Humphrey) OD"), "VF")
         self.assertEqual(glaucoma_exam("Fundus Colour Photo Picture, each"), "Color")

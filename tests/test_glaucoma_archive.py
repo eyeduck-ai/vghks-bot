@@ -107,6 +107,17 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 archive.asset("DEMO1", oct_report["id"], sha)
 
+    def test_legacy_review_gaps_do_not_affect_clinical_completeness(self):
+        previous = [{"kind": kind} for kind in ("review", "review_index", "review_detail", "review_orders")]
+        self.first.update(status="partial", issues=previous, reviews={"records": [{"note": "legacy-only"}]})
+        mixed = patient(self.root, 2)
+        mixed.update(status="partial", issues=[*previous, {"kind": "soap"}])
+        with closing(GlaucomaArchive(self.export(mixed))) as archive:
+            self.assertEqual([m["status"] for m in archive.members], ["completed", "partial"])
+            self.assertEqual(archive.read("DEMO1")["issues"], [])
+            self.assertNotIn("legacy-only", str(archive.read("DEMO1")))
+            self.assertTrue(archive.read("DEMO2")["issues"])
+
     def test_partial_skipped_and_missing_execution_are_distinguished(self):
         self.first.update(status="partial", issues=[{"kind": "report"}])
         self.first["orders"][0]["execution_date"] = ""

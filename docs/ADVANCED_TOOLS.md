@@ -92,7 +92,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。三類檢查各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。眼別篩選限量測及處方，無須推論或人工核對影像眼別。
 - `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。就診、量測、報告和處方分別保留各自的日期。操作及品項見[青光眼分析](USER_GUIDE.md#青光眼分析)。
 
-獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
+獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。青光眼下載與分析只檢查 PRQ 權限，保留病歷調閱原因確認，不呼叫事審服務。新匯出省略 `reviews` 資料及計數，檢閱舊包時忽略事審缺漏。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
 
 `glaucoma_archive.GlaucomaArchive` 先核對 ZIP 結構、大小、SHA-256、病人與就診關聯，再共用主程式的數值整理、處方辨識與前端。檢閱器只讀取獲准的檔案，切換成功後更換清單與資料來源識別碼，舊網址隨即失效。讀取失敗時保留原包。詳見[青光眼研究工具建置](DEVELOPMENT.md#青光眼研究工具建置)。
 

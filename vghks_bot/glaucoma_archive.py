@@ -27,6 +27,7 @@ from .soap_data import display_chronic_prescriptions, scope_status
 _INVALID = (OSError, BadZipFile, ZlibError, ValueError, TypeError, KeyError, AttributeError,
             IndexError, RuntimeError, OverflowError, SDKError)
 _STATUS = {"skipped": "skipped", "partial": "partial", "collected": "completed"}
+_LEGACY_REVIEW_ISSUES = {"review", "review_index", "review_detail", "review_orders"}
 _LINK = re.compile(r"(?i)(?:https?://|javascript:|\\\\)\S+")
 
 
@@ -162,7 +163,10 @@ class GlaucomaArchive:
                 self.demo = manifest["demo"]
                 for slot, summary in enumerate(manifest["patients"], 1):
                     name = summary["path"]
-                    patient = filtered(json.loads(self._archive.read(name)), export=True)
+                    patient = json.loads(self._archive.read(name))
+                    # Older glaucoma packages also contained IVI preauthorization records.
+                    patient.pop("reviews", None)
+                    patient = filtered(patient, export=True)
                     self._add(patient, slot, manifest["files"][name]["sha256"])
                 self._stack = stack.pop_all()
         except _INVALID as exc:
@@ -177,7 +181,10 @@ class GlaucomaArchive:
                 raise ValueError("已略過的病人不應含病歷。")
             issues.add("下載時已略過這位病人，沒有可供檢閱的資料。")
         else:
-            if status == "partial" or patient.get("issues"):
+            gaps = patient.get("issues")
+            if gaps and all(gap.get("kind") in _LEGACY_REVIEW_ISSUES for gap in gaps):
+                status = "completed"
+            elif status == "partial" or gaps:
                 issues.add("下載資料有缺漏，請核對原始病歷。")
             verified = _visits(patient, revision, days, issues, self._notes, drugs)
             project_measurements(_numeric(patient), days, issues)

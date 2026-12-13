@@ -97,21 +97,22 @@ def _image(ref):
     return m.BinaryAsset(_JPEG + bytes([index * 4 + 1]) + b"\xff\xd9", "image/jpeg")
 
 
-def connect(login, controller):
-    glaucoma = getattr(controller, "glaucoma", False)
-    drug = "Xalatan" if glaucoma else _DRUG
-    procedure = "眼科青光眼手術 合成示範" if glaucoma else "IVI VABYSMO 6mg/0.05ml OD"
-    events = partial(_orders, glaucoma=True) if glaucoma else _orders
-    cases = {mrn: m.ReviewCase(m.ReviewCaseRef(mrn.removeprefix("DEMO") if glaucoma else str(i)),
-                               "20250110", mrn, "合成示範", "DEMO", "70", "1", "sent", "done",
-                               {"OrderName": drug})
-             for i, mrn in enumerate(controller.mrns, 1)}
-    reviews = SimpleNamespace(
+def _retina_reviews(mrns):
+    cases = {mrn: m.ReviewCase(m.ReviewCaseRef(str(i)), "20250110", mrn, "合成示範",
+                               "DEMO", "70", "1", "sent", "done", {"OrderName": _DRUG})
+             for i, mrn in enumerate(mrns, 1)}
+    return SimpleNamespace(
         get_cases=lambda query: [cases[query.mrn]],
         get_case=lambda ref: next(c for c in cases.values() if c.reference == ref),
         get_orders=lambda ref: m.ReviewCasePart(
-            ref, "orders", ({"ApplySeq": ref.apply_seq, "OrderName": drug},), 1),
+            ref, "orders", ({"ApplySeq": ref.apply_seq, "OrderName": _DRUG},), 1),
     )
+
+
+def connect(login, controller):
+    glaucoma = getattr(controller, "glaucoma", False)
+    procedure = "眼科青光眼手術 合成示範" if glaucoma else "IVI VABYSMO 6mg/0.05ml OD"
+    events = partial(_orders, glaucoma=True) if glaucoma else _orders
     records = SimpleNamespace(
         get_visit_cases=_visits, get_soap=_glaucoma_soap if glaucoma else _soap,
         get_numeric_report=lambda case: m.NumericReport(case, _tables(case.visit_date, glaucoma=glaucoma)),
@@ -129,4 +130,7 @@ def connect(login, controller):
             for order in events(case) if query.category == "*" or order.name == _INJECTION],
     )
     auth = SimpleNamespace(check=lambda only: m.AuthCheckReport(1, "demo", "", "OK", ()))
-    return nullcontext(SimpleNamespace(auth=auth, records=records, orders=orders, reviews=reviews))
+    sdk = SimpleNamespace(auth=auth, records=records, orders=orders)
+    if not glaucoma:
+        sdk.reviews = _retina_reviews(controller.mrns)
+    return nullcontext(sdk)

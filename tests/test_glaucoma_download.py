@@ -33,14 +33,14 @@ class GlaucomaDownloadTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
-    def download(self, mrns=DEMO, *, account="tester", select="core", setup=lambda sdk: None):
+    def download(self, mrns=DEMO, *, account="tester", select="core", setup=lambda sdk: None, demo_mode=True):
         def connector(login, controller):
             cm = demo.connect(login, controller)
             with cm as sdk:
                 setup(sdk)
             return cm
 
-        job = Job(self.folder, mrns, glaucoma=True, demo=True, connector=connector)
+        job = Job(self.folder, mrns, glaucoma=True, demo=demo_mode, connector=connector)
         job.sleep = lambda _: job.checkpoint()
         job.action("start", {"username": account, "password": "password-marker"})
         try:
@@ -66,6 +66,32 @@ class GlaucomaDownloadTests(unittest.TestCase):
         self.assertEqual(job.state["phase"], "done", job.state["message"])
         return Path(job.state["output"])
 
+    def test_download_and_resume_use_prq_without_review_login_or_lookups(self):
+        checks = []
+        reviews = Mock()
+
+        def setup(sdk):
+            check = sdk.auth.check
+
+            def record(*, only):
+                checks.extend(only)
+                return check(only=only)
+
+            sdk.auth.check = record
+            sdk.reviews = reviews
+
+        # Exercise the operator's mode with a synthetic connector, including a cached second pass.
+        for selection in ("all", "core"):
+            checks.clear()
+            job = self.download(("000000000001",), setup=setup, select=selection, demo_mode=False)
+            self.export(job)
+            self.assertEqual(set(checks), {"prq"})
+            self.assertEqual(reviews.mock_calls, [])
+            self.assertNotIn("reviews", job.state["patients"][0])
+            self.assertEqual(job.state["issues"], 0)
+            if selection == "core":
+                self.assertGreater(job.state["cached"], 0)
+
     def test_full_export_keeps_prescriptions_both_numeric_sources_and_all_eye_reports(self):
         path = self.export(self.download(select="all"))
         self.assertTrue(path.name.startswith("Glaucoma-DEMO-"))
@@ -85,9 +111,10 @@ class GlaucomaDownloadTests(unittest.TestCase):
                     self.assertEqual(len(data["visits"]), 2)
                     self.assertEqual(len(data["orders"]), 12)
                     self.assertEqual(len(data["surgery"]["records"]), 1)
-                    review, = data["reviews"]["records"]
-                    self.assertEqual(review["detail"]["mrn"], data["mrn"])
-                    self.assertTrue(review["orders"]["rows"])
+                    self.assertNotIn("reviews", data)
+                    self.assertNotIn("reviews", data["counts"])
+                    self.assertNotIn("reviews", summary["counts"])
+                    self.assertEqual(summary["issues"], [])
                     self.assertTrue(all(o["selection"] == "selected" for o in data["orders"]))
                     text = [o for o in data["orders"] if not o["attachments"]]
                     self.assertEqual(len(text), 2)

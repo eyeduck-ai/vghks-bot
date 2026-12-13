@@ -129,8 +129,9 @@ class Patient:
         self.cases = []
         self.orders = []
         self.skipped = False
-        self.payload = {"mrn": mrn, "visits": [], "orders": [], "surgery": None, "reviews": None,
-                        "numeric_history": None}
+        self.payload = {"mrn": mrn, "visits": [], "orders": [], "surgery": None, "numeric_history": None}
+        if not self.glaucoma:
+            self.payload["reviews"] = None
 
     def progress(self, **changes):
         self.controller.update(self.slot, **changes)
@@ -323,9 +324,10 @@ class Patient:
                     and not row["attachments"]):
                 row["issues"].append("NO_DOWNLOADABLE_ATTACHMENT")
                 self.issue("missing_attachment", row["id"], "NO_DOWNLOADABLE_ATTACHMENT")
-        self.progress(status="讀取審查紀錄")
-        self.payload["reviews"] = collect_reviews(self)
-        self.progress(reviews=len(self.payload["reviews"]["records"]))
+        if not self.glaucoma:
+            self.progress(status="讀取審查紀錄")
+            self.payload["reviews"] = collect_reviews(self)
+            self.progress(reviews=len(self.payload["reviews"]["records"]))
         self.progress(status="有缺漏" if self.issues else "已讀取")
 
     def run(self, operation, *args):

@@ -230,7 +230,14 @@ footer {display:grid;gap:7px}
       <span class="muted">逐筆查詢，每次間隔 2–4 秒</span>
     </div>
     <table aria-labelledby="cohortTitle">
-      <thead><tr><th scope="col">病歷號</th><th scope="col">就診</th><th scope="col">SOAP</th><th scope="col">數值</th><th scope="col">醫囑</th><th scope="col">影像</th><th scope="col">PDF</th><th scope="col">手術</th><th scope="col">審查</th><th scope="col">缺漏</th><th scope="col">進度</th></tr></thead>
+      <thead><tr>
+        <th scope="col">病歷號</th>
+        <th scope="col" data-count="visits">就診</th><th scope="col" data-count="soap">SOAP</th>
+        <th scope="col" data-count="numeric">數值</th><th scope="col" data-count="orders">醫囑</th>
+        <th scope="col" data-count="images">影像</th><th scope="col" data-count="pdfs">PDF</th>
+        <th scope="col" data-count="surgeries">手術</th><th scope="col" data-count="reviews">審查</th>
+        <th scope="col" data-count="issues">缺漏</th><th scope="col">進度</th>
+      </tr></thead>
       <tbody id="patients"></tbody>
     </table>
     <div id="problems" aria-label="各病人缺漏明細"></div>
@@ -264,7 +271,6 @@ footer {display:grid;gap:7px}
     done: [3, "ZIP 已匯出"],
     error: [0, "作業中斷，請重新登入"]
   };
-  const counts = ["visits","soap","numeric","orders","images","pdfs","surgeries","reviews","issues"];
   const buttons = ["start","pause","resume","download","export","exit","relogin","confirmRoster","editRoster"];
   let phase = "", step = 0, pending = false, timer, revision = 0;
   let optionKey = "", patientKey = "", entries = [], access = null, editing = false;
@@ -313,6 +319,9 @@ footer {display:grid;gap:7px}
     const key = JSON.stringify([state.phase === "idle", state.patients]);
     if (key === patientKey) return;
     patientKey = key;
+    const header = byId("cohort").querySelector("thead");
+    if (state.glaucoma) header.querySelector('[data-count="reviews"]')?.remove();
+    const counts = header.querySelectorAll("[data-count]");
     const rows = state.patients.map(patient => {
       const tr = document.createElement("tr");
       const mrn = document.createElement("th");
@@ -324,9 +333,10 @@ footer {display:grid;gap:7px}
         mrn.append(span);
       }
       tr.append(mrn);
-      counts.forEach((field, index) => {
+      counts.forEach(column => {
+        const field = column.dataset.count;
         const td = tr.insertCell();
-        td.dataset.title = byId("cohort").querySelector("thead tr").cells[index + 1].textContent;
+        td.dataset.title = column.textContent;
         td.textContent = state.phase === "idle" ? "—" : patient[field] ?? "—";
         if (field === "issues" && patient[field] > 0) td.className = "missing";
       });
@@ -415,7 +425,7 @@ footer {display:grid;gap:7px}
     const active = phase === "scan" || phase === "download";
     if (state.glaucoma) {
       text("toolName", "青光眼資料下載");
-      text("scope", "收集所有可見的眼科門診 SOAP 與藥囑、數值、醫囑清單、眼科手術與審查資料。預設全選眼科報告與附件，下載前可改為只選 OCT、VF、Color。取得的原始資料請留在授權環境。");
+      text("scope", "收集所有可見的眼科門診 SOAP 與藥囑、數值、醫囑清單及眼科手術。預設全選眼科報告與附件，下載前可改為只選 OCT、VF、Color。取得的原始資料請留在授權環境。");
       text("defaults", "只選 OCT、VF、Color");
     } else {
       text("toolName", "視網膜資料下載");

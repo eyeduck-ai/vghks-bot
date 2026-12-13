@@ -19,6 +19,7 @@ from .collect import NoVerifiedPatients, collect
 from .portal import connect
 
 COUNTS = ("visits", "soap", "numeric", "orders", "images", "pdfs", "surgeries", "reviews", "issues")
+GLAUCOMA_COUNTS = tuple(key for key in COUNTS if key != "reviews")
 
 
 class Stopped(Exception):
@@ -36,13 +37,14 @@ def glaucoma_roster(raw):
 
 def _initial(mrns, folder, demo, glaucoma=False):
     editable = glaucoma and not demo
+    counts = dict.fromkeys(GLAUCOMA_COUNTS if glaucoma else COUNTS, 0)
     message = ("請先輸入本次獲授權調閱的病歷號，再核對名單。" if not mrns else
                "已確認名單。登入後依序掃描所有可見的眼科門診。")
     return {"phase": "idle", "requests": 0, "cached": 0, "issues": 0, "options": [],
             "demo": demo, "folder": str(folder), "output": "",
             "glaucoma": glaucoma, "editable": editable,
             "message": message if glaucoma else "僅供院內授權使用。僅查詢本次指定的四位病人，不必輸入病歷號。",
-            "patients": [{"mrn": mrn, "status": "等待中", "problems": [], **dict.fromkeys(COUNTS, 0)}
+            "patients": [{"mrn": mrn, "status": "等待中", "problems": [], **counts}
                          for mrn in mrns]}
 
 
@@ -109,7 +111,8 @@ class Job:
                     raise ValueError("選取的項目不在清單內。")
                 self.choice = set(selected)
                 self.state["options"] = []
-                self._phase("download", "依序讀取病歷、數值、手術、報告附件及審查。可暫停或下次登入續抓。")
+                self._phase("download", "依序讀取病歷、數值、手術及報告附件。可暫停或下次登入續抓。"
+                            if self.glaucoma else "依序讀取病歷、數值、手術、報告附件及審查。可暫停或下次登入續抓。")
             elif action == "access" and phase == "access":
                 prompt = self.state["access"]
                 allowed = {o["code"] for o in prompt["options"] if o["label"]} | {""}
@@ -155,7 +158,8 @@ class Job:
 
     def counts(self, slot):
         with self.cv:
-            return {k: self.state["patients"][slot - 1][k] for k in COUNTS}
+            fields = GLAUCOMA_COUNTS if self.glaucoma else COUNTS
+            return {k: self.state["patients"][slot - 1][k] for k in fields}
 
     def access(self, mrn, options):
         if getattr(self, "repair", False):
@@ -184,7 +188,7 @@ class Job:
             self.checkpoint()
             self.choice = None
             self.state["options"] = options
-            self._phase("choose", "核對要取得報告與附件的眼科醫囑。門診 SOAP、數值、手術與審查會另外收集。"
+            self._phase("choose", "核對要取得報告與附件的眼科醫囑。門診 SOAP、數值與手術會另外收集。"
                         if self.glaucoma else "預選三類視網膜檢查。SOAP、數值、IVI 相關紀錄與審查會另外收集。")
             self.cv.wait_for(lambda: self.stopping.is_set() or self.choice is not None)
             self.checkpoint()

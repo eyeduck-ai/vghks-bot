@@ -91,7 +91,7 @@ def self_test(*, glaucoma=False):
             from vghks_bot.retina_download.portal import connect
 
             ok = info["demo"] and len(info["patients"]) == 2 and all(
-                p["counts"]["images"] >= 6 and p["counts"]["visits"] >= 2
+                "reviews" not in p["counts"] and p["counts"]["images"] >= 6 and p["counts"]["visits"] >= 2
                 and p["counts"]["soap"] == p["counts"]["numeric"] == p["counts"]["visits"]
                 for p in info["patients"])
             # Initialize the packaged TLS and transport stack without logging in or sending requests.

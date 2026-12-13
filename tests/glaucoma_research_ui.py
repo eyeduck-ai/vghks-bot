@@ -109,7 +109,17 @@ def manual_roster(page, preview):
         expect(find(field)).to_be_visible()
         expect(find(field)).to_have_value("")
     expect(find("#requests")).to_have_text("0")
+    check_download_columns(page)
     capture(page, preview, "manual-roster")
+
+
+def check_download_columns(page):
+    headings = ["病歷號", "就診", "SOAP", "數值", "醫囑", "影像", "PDF", "手術", "缺漏", "進度"]
+    expect(page.locator("#cohort thead th")).to_have_text(headings)
+    expect(page.locator("body")).not_to_contain_text(re.compile("事審|審查"), use_inner_text=True)
+    for row in page.locator("#patients tr").all():
+        expect(row.locator("td")).to_have_count(len(headings) - 1)
+        assert row.locator("td[data-title]").evaluate_all("cells => cells.map(td => td.dataset.title)") == headings[1:-1]
 
 
 def download(page, folder, preview):
@@ -120,6 +130,7 @@ def download(page, folder, preview):
     expect(find("#mrns")).to_be_hidden()
     find("#start").click()
     expect(find("#choose")).to_be_visible(timeout=60000)
+    check_download_columns(page)
     choices = find("#options input")
     selected = find("#options input:checked")
     assert choices.count() > len(EXAMS)
@@ -134,6 +145,7 @@ def download(page, folder, preview):
     find("#download").click()
     expect(find("#export")).to_be_visible(timeout=90000)
     expect(find("#issues")).to_have_text("0")
+    check_download_columns(page)
     find("#export").click()
     expect(find("#output")).to_be_visible(timeout=30000)
     archive = Path(find("#output").inner_text()).resolve(strict=True)
@@ -143,6 +155,9 @@ def download(page, folder, preview):
         assert manifest["format"] == "glaucoma-offline-v1" and manifest["demo"] is True
         assert set(manifest["selected"]) == EXAMS
         assert [row["mrn"] for row in manifest["patients"]] == DEMO
+        for row in manifest["patients"]:
+            assert "reviews" not in row["counts"]
+            assert "reviews" not in json.loads(package.read(row["path"]))
     return archive
 
 
