@@ -13,6 +13,7 @@ REPORTS = ROOT / ".build" / "ci"
 sys.path.insert(0, str(ROOT))
 
 from tools.release_variants import SOURCE_REPORT, VARIANTS  # noqa: E402
+from tools.versioning import build_version  # noqa: E402
 
 
 def run(arguments, log=None):
@@ -45,6 +46,10 @@ def main():
     REPORTS.mkdir(parents=True, exist_ok=True)
     os.environ["PYTHONUTF8"] = "1"
     python = sys.executable
+    if args.build or args.build_only:
+        build_version()
+    elif args.checks_only or not (args.tests_only or args.source_only):
+        run([python, "tools/versioning.py", "--check"])
     if not (args.tests_only or args.source_only or args.build_only):
         run([python, "tools/check_workflows.py", "--self-test"])
     if args.build_only:

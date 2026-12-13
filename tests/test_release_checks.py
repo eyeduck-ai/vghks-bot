@@ -66,6 +66,26 @@ class ReleaseBoundaryTests(unittest.TestCase):
         revision = check_sdk_installation()
         self.assertEqual(len(revision), 40)
 
+    def test_windows_file_and_product_versions_require_matching_strings_and_numbers(self):
+        strings = {b"FileVersion": b"6.23.1", b"ProductVersion": b"6.23.1"}
+        fixed = Mock(FileVersionMS=6 << 16 | 23, FileVersionLS=1 << 16,
+                     ProductVersionMS=6 << 16 | 23, ProductVersionLS=1 << 16)
+        with patch("pefile.PE") as reader:
+            pe = reader.return_value.__enter__.return_value
+            pe.FileInfo = [[Mock(Key=b"StringFileInfo", StringTable=[Mock(entries=strings)])]]
+            pe.VS_FIXEDFILEINFO = [fixed]
+            verify_bundle.verify_windows_version("synthetic.exe", "6.23.1")
+            for field in ("FileVersion", "ProductVersion"):
+                with self.subTest(field=field), patch.dict(strings, {field.encode(): b"6.23.0"}):
+                    with self.assertRaisesRegex(ValueError, field):
+                        verify_bundle.verify_windows_version("synthetic.exe", "6.23.1")
+                with self.subTest(field=field), patch.object(fixed, field + "LS", 0):
+                    with self.assertRaisesRegex(ValueError, field):
+                        verify_bundle.verify_windows_version("synthetic.exe", "6.23.1")
+            pe.FileInfo = []
+            with self.assertRaisesRegex(ValueError, "FileVersion"):
+                verify_bundle.verify_windows_version("synthetic.exe", "6.23.1")
+
     def test_installed_biometry_parser_matches_the_pinned_git_commit(self):
         self.assertEqual(len(check_biometry_installation()), 40)
 

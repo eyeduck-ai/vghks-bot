@@ -22,7 +22,7 @@ def main(root=ROOT, version=__version__):
         checksum = digest(output / variant.executable)
         for name in variant.reports:
             report = json.loads((reports / name).read_text(encoding="utf-8"))
-            verify_report(report, name, variant, checksum)
+            verify_report(report, name, variant, checksum, version)
         sums[variant.executable] = checksum
 
     changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")

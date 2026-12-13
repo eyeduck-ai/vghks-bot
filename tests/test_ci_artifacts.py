@@ -171,7 +171,7 @@ class ArtifactTests(unittest.TestCase):
             exe.write_bytes(variant.executable.encode())
             status = {"ok": True, "variant": variant.kind, "sha256": ci.digest(exe), "executable": variant.executable}
             ci.write_json(reports / variant.selftest, status)
-            ci.write_json(reports / variant.verification, {**status, "credentials_blank": True})
+            ci.write_json(reports / variant.verification, {**status, "version": "1.2.3", "credentials_blank": True})
         (self.directory / "README.md").write_text("Synthetic readme", encoding="utf-8")
         (self.directory / "CHANGELOG.md").write_text("## 1.2.3\n\nSynthetic changes", encoding="utf-8")
         notices = self.directory / ".build/licenses/THIRD_PARTY_NOTICES.txt"
@@ -186,8 +186,8 @@ class ArtifactTests(unittest.TestCase):
             package_release.main(self.directory, "1.2.3")
 
     @staticmethod
-    def update_checksums(release):
-        names = ci.release_files("1.2.3") - {"SHA256SUMS.txt", "RELEASE_NOTES.md"}
+    def update_checksums(release, version="1.2.3"):
+        names = ci.release_files(version) - {"SHA256SUMS.txt", "RELEASE_NOTES.md"}
         (release / "SHA256SUMS.txt").write_text(
             "".join(f"{ci.digest(release / name)}  {name}\n" for name in sorted(names)), encoding="utf-8")
 
@@ -216,6 +216,30 @@ class ArtifactTests(unittest.TestCase):
                     self.package_release()
                 self.assertEqual(list(release.glob("*.zip")), [])
                 ci.write_json(report, original)
+
+    def test_package_rejects_old_or_unversioned_exe_even_with_matching_hash(self):
+        release = self.public_files(package=False)
+        for variant in VARIANTS:
+            report = self.directory / ".build/ci" / variant.verification
+            original = ci.read_json(report)
+            for version in ("1.2.2", None):
+                with self.subTest(variant=variant.kind, version=version):
+                    stale = {**original, "version": version}
+                    if version is None:
+                        del stale["version"]
+                    ci.write_json(report, stale)
+                    with self.assertRaisesRegex(ValueError, "version must match"):
+                        self.package_release()
+                    self.assertEqual(list(release.glob("*.zip")), [])
+            ci.write_json(report, original)
+
+    def test_promotion_rejects_old_archives_renamed_and_rehashed_for_new_version(self):
+        release = self.public_files()
+        for variant in VARIANTS:
+            (release / variant.archive("1.2.3")).rename(release / variant.archive("1.2.4"))
+        self.update_checksums(release, "1.2.4")
+        with self.assertRaisesRegex(ValueError, "version must match"):
+            ci.verify_files(release, "1.2.4")
 
     def test_package_rejects_stale_frozen_self_test_for_same_variant(self):
         release = self.public_files(package=False)

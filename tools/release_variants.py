@@ -35,7 +35,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_report(report, name, variant, checksum):
+def verify_report(report, name, variant, checksum, version):
     if report.get("ok") is not True:
         raise ValueError("Failed packaged validation: " + name)
     if name == SOURCE_REPORT:
@@ -44,5 +44,8 @@ def verify_report(report, name, variant, checksum):
         raise ValueError("Packaged validation names a different variant: " + name)
     if report.get("sha256") != checksum or report.get("executable") != variant.executable:
         raise ValueError("Packaged executable validation differs: " + name)
-    if name == variant.verification and report.get("credentials_blank") is not True:
-        raise ValueError("Packaged executable verification has non-blank login defaults: " + name)
+    if name == variant.verification:
+        if report.get("version") != version:
+            raise ValueError(f"Packaged executable version must match {version}: {name}")
+        if report.get("credentials_blank") is not True:
+            raise ValueError("Packaged executable verification has non-blank login defaults: " + name)

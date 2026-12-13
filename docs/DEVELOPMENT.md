@@ -137,6 +137,23 @@ py -3.11 -m venv .venv
 
 ## 建置、CI 與發布
 
+### 自動升版
+
+`./build.ps1`、`tools/run_checks.py --build`、`--build-only` 和直接執行 `tools/build_exe.py` 都會在本機建置前同步版號。提交前可先執行 `python tools/versioning.py --write`，再用 `python tools/versioning.py --check` 唯讀核對。
+
+| 產品變更 | 最低升幅 | 從 6.22.0 起 |
+| --- | --- | --- |
+| 不相容，提交標題如 `feat!:`、`fix(api)!:` 或內文有 `BREAKING CHANGE:` | 主版 | 7.0.0 |
+| 新功能，提交標題如 `feat:`、`feat(ivi):`，或主介面新增 `data-tool` 入口 | 次版 | 6.23.0 |
+| 其餘主程式、依賴或 EXE 組裝變更，包含 `fix:`、`perf:` | 修訂版 | 6.22.1 |
+| 僅文件、測試或重建相同內容 | 沿用 | 6.22.0 |
+
+工具從主線最近一次已提交的版本計算，同時核對上次正式標籤以來的最大影響。內測版號提交後即保留，後續修正仍會升版。尚未提交的功能若沒有新增入口，請在 `--write` 後加 `--bump minor`，不相容改動用 `--bump major`。指定值只提高最低升幅。
+
+自動同步 `pyproject.toml`、`vghks_bot/__init__.py`、README 和 CHANGELOG。補寫或保留新版繁中說明，核對後與功能一起提交。工具不會把提交訊息複製到發行包，也不會代為暫存、提交或建立標籤。CI 使用完整 Git 歷史唯讀檢查，漏升、升幅不足或兩版 EXE 的 Windows 版本、封裝報告與目標版號不符時停止。淺層 checkout 先執行 `git fetch --unshallow`。
+
+### 建置與發布
+
 - 完整建置使用 `./build.ps1`。已有固定依賴與 actionlint 時可用 `python tools/run_checks.py --build`。依序執行工作流程、來源版本、依賴、Ruff、JS、GAS、合成測試、來源自測、PyInstaller、EXE 自測、封裝、ZIP 與 SHA-256 核對。
 - 僅打包用 `python tools/build_exe.py --variant lite` 或 `--variant full`。標準版驗證文字層，OCR 版另以空白模型快取測影像 PDF。加 `--variant all --retina` 可產生獨立檢閱入口。它和[研究下載器](RETINA_ANALYSIS.md#私有建置)均不在正式 ZIP 內。
 - `tools/verify_repository.py` 的靜態資源來自 Git 索引及 `UNSTAGED_PUBLIC_ASSETS` 明列的公開檔。`tools/package_release.py` 只包入根目錄 README、CHANGELOG 及 Git 索引中的 `docs/*.md`。核對新增檔案、連結、第三方授權、空白憑證、自測檔名與雜湊。
@@ -148,7 +165,7 @@ py -3.11 -m venv .venv
 | `main` push | 驗證後建置、自測、封裝與上傳 Artifact |
 | `v*` 標籤 | 核對同 commit 已成功的 `main` 產物再發布，不重新建置 |
 
-自上次正式標籤起，依最大影響選版本。相容修正升修訂版，相容功能升次版，不相容流程、介面或資料格式升主版。同步更新 `pyproject.toml`、`vghks_bot/__init__.py`、README、CHANGELOG。發布版不可覆蓋。Artifact 保留 14 天，過期時完整重跑同 commit。
+發布版不可覆蓋。Artifact 保留 14 天，過期時完整重跑同 commit。
 
 `BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
 

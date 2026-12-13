@@ -25,7 +25,7 @@ from tools.verify_repository import (  # noqa: E402
     check_core_installation,
     check_sdk_installation,
 )
-from vghks_bot import __version__  # noqa: E402
+from tools.versioning import build_version  # noqa: E402
 from vghks_bot.biometry import (  # noqa: E402
     BIOMETRY_EXECUTABLES,
     BIOMETRY_VARIANT_FILE,
@@ -88,7 +88,7 @@ def pdf_flags(variant):
     return flags
 
 
-def write_windows_version(path, variant, filename):
+def write_windows_version(path, variant, filename, release):
     from PyInstaller.utils.win32.versioninfo import (
         FixedFileInfo,
         StringFileInfo,
@@ -99,13 +99,13 @@ def write_windows_version(path, variant, filename):
         VSVersionInfo,
     )
 
-    version = tuple(map(int, __version__.split("."))) + (0,)
+    version = tuple(map(int, release.split("."))) + (0,)
     fields = {
         "FileDescription": f"VGHKS-bot {BIOMETRY_VARIANT_LABELS[variant]}" if variant == "full" else "VGHKS-bot",
-        "FileVersion": __version__,
+        "FileVersion": release,
         "OriginalFilename": filename,
         "ProductName": "VGHKS-bot",
-        "ProductVersion": __version__,
+        "ProductVersion": release,
     }
     info = VSVersionInfo(FixedFileInfo(filevers=version, prodvers=version), [
         StringFileInfo([StringTable("040404b0", [StringStruct(key, value) for key, value in fields.items()])]),
@@ -149,6 +149,7 @@ def main():
         parser.error("視網膜獨立分析器請搭配 --variant full。")
     if sys.platform != "win32":
         parser.error("請在 Windows 上建置 Windows EXE。")
+    release = build_version()
     source = args.defaults or ROOT / "vghks_bot" / "defaults.json"
     raw = json.loads(source.read_text(encoding="utf-8-sig"))
     settings = Settings().update(raw)
@@ -178,7 +179,7 @@ def main():
         for variant in variants:
             filename = BIOMETRY_EXECUTABLES[variant]
             marker.write_bytes(variant.encode("ascii") + b"\n")
-            write_windows_version(version_resource, variant, filename)
+            write_windows_version(version_resource, variant, filename, release)
             subprocess.run([*command, "--name", Path(filename).stem, *pdf_flags(variant), str(ROOT / "run.py")],
                            cwd=ROOT, env=environment, check=True)
             executable = ROOT / "dist" / filename

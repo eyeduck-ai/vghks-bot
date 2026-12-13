@@ -130,7 +130,7 @@ def verify_files(directory, version):
                     raise ValueError("ZIP executable differs from the verified release executable")
             for name in variant.reports:
                 report = json.loads(bundle.read("validation/" + name))
-                verify_report(report, name, variant, sums[exe])
+                verify_report(report, name, variant, sums[exe], version)
     return {**sums, **{name: digest(directory / name) for name in sorted(RELEASE_METADATA)}}
 
 

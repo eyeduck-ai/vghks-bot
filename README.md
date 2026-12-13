@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml/badge.svg)](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml)
 
-VGHKS 院內系統的 Windows 本機工作台。版本 **6.22.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
+VGHKS 院內系統的 Windows 本機工作台。版本 **6.23.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
 
 ## 下載與更新
 
@@ -24,4 +24,4 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.22.0**，提供門診
 
 ## 開發與建置
 
-專案根目錄的 `AGENTS.md` 定義 Codex 開工前的閱讀順序與驗收要求。完整建置需 Windows x64、Python 3.11、Git 與 Node.js 24，在專案根目錄執行 `./build.ps1`。驗證通過後兩版成品位於 `dist/`。
+專案根目錄的 `AGENTS.md` 定義 Codex 開工前的閱讀順序與驗收要求。完整建置需 Windows x64、Python 3.11、Git 與 Node.js 24。執行 `./build.ps1` 時會先[自動升版](docs/DEVELOPMENT.md#自動升版)，驗證通過後兩版成品位於 `dist/`。

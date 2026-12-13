@@ -21,12 +21,31 @@ from tools.verify_repository import (  # noqa: E402
     check_core_installation,
     check_sdk_installation,
 )
+from vghks_bot import __version__  # noqa: E402
 from vghks_bot.biometry import (  # noqa: E402
     BIOMETRY_FROZEN_VARIANTS,
     BIOMETRY_VARIANT_FILE,
     BUNDLED_OCR_MODELS,
     OCR_MODEL_NAME,
 )
+
+
+def verify_windows_version(exe, expected):
+    """Check both Explorer's strings and the numeric Windows version resource."""
+    import pefile
+
+    major, minor, patch = map(int, expected.split("."))
+    numbers = (major << 16 | minor, patch << 16)
+    with pefile.PE(str(exe), fast_load=True) as pe:
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+        fixed = getattr(pe, "VS_FIXEDFILEINFO", [])
+        tables = [table.entries for group in getattr(pe, "FileInfo", []) for info in group
+                  if info.Key == b"StringFileInfo" for table in info.StringTable]
+        for key in ("FileVersion", "ProductVersion"):
+            if not tables or any(t.get(key.encode()) != expected.encode() for t in tables):
+                raise ValueError(f"Windows {key} must match {expected}")
+            if not fixed or any((getattr(v, key + "MS"), getattr(v, key + "LS")) != numbers for v in fixed):
+                raise ValueError(f"Numeric Windows {key} must match {expected}.0")
 
 
 def verify_ocr_models(names, embedded, *, variant="full"):
@@ -125,10 +144,11 @@ def verify(exe, *, root=ROOT, variant="full"):
                f"biometry-parser commit {biometry_commit}", *ocr_models)
     if any(notice.encode() not in licenses for notice in notices):
         raise ValueError("Embedded third-party notices are incomplete")
+    verify_windows_version(exe, __version__)
     with exe.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     return {"ok": True, "variant": variant, "executable": exe.name, "size_bytes": exe.stat().st_size,
-            "sha256": checksum,
+            "sha256": checksum, "version": __version__,
             "assets_identical": [path.relative_to(root / "vghks_bot/static").as_posix() for path in static],
             "credentials_blank": True, "third_party_notices": True,
             "ocr_model": OCR_MODEL_NAME if ocr_models else None, "ocr_weights_sha256": ocr_models,
