@@ -6,14 +6,18 @@ import threading
 import time
 from contextlib import nullcontext
 
+from .analysis_fetch import AnalysisRepair, PatientCollector, RunSessions
 from .analysis_fetch import AnalysisYield as CataractYield
-from .analysis_fetch import PatientCollector, RunSessions
 from .connection_state import should_pause
 from .scanner import Cancelled, safe_failure
 from .storage import ACTIVE, StorageError
 
 
 class CataractQueue:
+    # Manual analysis and legacy patient workflows can write the same cache.
+    # Keep them serial even while the cataract page has focus.
+    COMPATIBLE = {"review", "approval_refresh", "approval_sync", "earnings_capture", "surgery_schedule"}
+
     def __init__(self, analysis, *, clock=time.monotonic, delay=random.uniform):
         self.analysis, self.app = analysis, analysis.app
         self.clock, self.delay = clock, delay
@@ -150,6 +154,9 @@ class CataractQueue:
         self.persist()
         return self.snapshot(cohort["id"])
 
+    def blocked(self):
+        return self.app.queue.blocks_prefetch("cataract", self.COMPATIBLE)
+
     def checkpoint(self, cohort_id, mrn):
         with self.condition:
             if self.closed or self.app.closing or self.paused or cohort_id != self.cohort_id:
@@ -157,7 +164,7 @@ class CataractQueue:
             if not self.online():
                 self.paused, self.reason = True, "帳號離線，請重新連線後按繼續。"
                 raise CataractYield()
-            if self.priority and self.priority != mrn or self.app.queue.unfinished_tasks:
+            if self.priority and self.priority != mrn or self.blocked():
                 raise CataractYield()
 
     def notify(self):
@@ -168,11 +175,14 @@ class CataractQueue:
         with self.condition:
             self.rebase.add((self.cohort_id, mrn))
 
-    def pause(self, reason):
+    def pause(self, reason, *, drain_timeout=0):
         with self.condition:
             self.paused, self.reason = True, reason
             self.condition.notify_all()
         self.persist()
+        if drain_timeout:
+            with self.condition:
+                self.condition.wait_for(lambda: not self.active, timeout=drain_timeout)
 
     def discard(self, cohort_id):
         with self.condition:
@@ -221,7 +231,7 @@ class CataractQueue:
                     break
                 if not self.online():
                     self.paused, self.reason = True, "帳號離線，請重新連線後按繼續。"
-                if self.paused or not self.pending or self.app.queue.unfinished_tasks:
+                if self.paused or not self.pending or self.blocked():
                     self.condition.wait(.25)
                     continue
                 if self.priority not in self.pending:
@@ -277,7 +287,8 @@ class CataractQueue:
             with self.app.lock:
                 self.app.states[state.data["id"]] = state
                 self.app.idle.clear()
-            context = self.app.gateway.task_context(state.data["id"], "analysis") if hasattr(self.app, "gateway") else nullcontext()
+            context = (self.app.gateway.task_context(state.data["id"], "cataract", state.cancel)
+                       if hasattr(self.app, "gateway") else nullcontext())
             state.update(status="running", stage="analysis", message=f"{mrn} · 背景取得歷年資料…")
             with context:
                 collector.run()
@@ -285,13 +296,30 @@ class CataractQueue:
             state.update(status="partial" if state.data["counts"]["errors"] else "completed", stage="done",
                          message="部分查詢未完成，請查看 DEBUG 後續跑。" if state.data["counts"]["errors"] else "分析完成；資料已保存。")
             completed = True
+        except AnalysisRepair:
+            # Leave completed resources in the existing collector. Cooperate
+            # with the same inter-patient delay, priority and pause controls.
+            state.update(status="paused", message="暫時讀取失敗，已排入本批末尾補查。")
+            with self.condition:
+                if cohort_id == self.cohort_id and mrn in self.pending:
+                    self.pending.remove(mrn)
+                    self.pending.append(mrn)
+                    self.next_at = self.clock() + self.delay(10, 20)
         except CataractYield:
             if state:
                 state.update(status="paused", message="已保存讀取進度，等待背景續接。")
         except Cancelled:
-            if state:
+            # A session reset can invalidate an in-flight shared read after
+            # pause. Rebuild from durable steps on resume, with a fresh session.
+            with self.condition:
+                interrupted = self.paused and state is not None and not state.cancel.is_set()
+                if interrupted and cohort_id == self.cohort_id:
+                    self.rebase.add(key)
+            if interrupted:
+                state.update(status="paused", message="讀取已中斷，繼續時將補查未完成資料。")
+            elif state:
                 state.update(status="cancelled", message="已停止，先前資料已保留。")
-            completed = True
+            completed = not interrupted
         except StorageError:
             if state:
                 self.app._storage_failure(state)
@@ -312,6 +340,7 @@ class CataractQueue:
                 self.finish(state)
             with self.condition:
                 self.active = ""
+                self.condition.notify_all()
                 if completed and cohort_id == self.cohort_id:
                     if mrn in self.pending:
                         self.pending.remove(mrn)

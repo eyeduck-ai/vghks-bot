@@ -29,6 +29,14 @@ if __name__ == "__main__":
     if page_count is not None:
         raise SystemExit(page_count)
 
+    from pathlib import Path
+
+    if "--retina" in sys.argv or (getattr(sys, "frozen", False)
+                                  and Path(sys.executable).stem.casefold() == "vghks-retina"):
+        from vghks_bot.retina_offline import main as retina_main
+
+        raise SystemExit(retina_main())
+
     from vghks_bot.app import main
 
     raise SystemExit(main())

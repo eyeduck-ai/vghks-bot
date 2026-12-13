@@ -30,6 +30,7 @@ include = ["vghks_bot*"]
 
 [tool.setuptools.package-data]
 vghks_bot = ["static/*", "defaults.json", "licenses/*"]
+"vghks_bot.retina_download" = ["panel.html"]
 
 [tool.ruff]
 target-version = "py311"

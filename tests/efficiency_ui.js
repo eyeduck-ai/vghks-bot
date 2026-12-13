@@ -41,6 +41,63 @@ function parentSharing(){
  poll.publish({active_count:0,tasks:[],runs:[]},key);assert.equal(poll.active(),false);
 }
 
+function workspacePriorities(){
+ const source=fs.readFileSync("vghks_bot/static/bot.js","utf8"),html=fs.readFileSync("vghks_bot/static/bot.html","utf8");
+ const start=source.indexOf("window.WorkspaceFocus=(()=>{"),end=source.indexOf("})();",start)+5;
+ const events=()=>({addEventListener(name,callback){this[name]=callback;}}),frame={...events(),contentDocument:{},contentWindow:events()};
+ const requests=[],timers=new Map(),window=events();
+ let focused=true,kind="retina",counter=0;
+ window.ToolWorkspace={currentKind:()=>kind};window.LocalSession={headers:()=>({"X-Local-Session":"demo"})};
+ const document={...events(),hidden:false,hasFocus:()=>focused};
+ const context={window,document,crypto:require("node:crypto").webcrypto,account:key,epoch:1,root:{csrf:"demo",context:"test"},
+  page:"patients",stopped:false,restoringAccountView:true,work:{online:true,mrn:"never-send-this"},DOMException,
+  $$(selector){
+   if(selector==="#moduleFrame,#cataractFrame")return [frame];
+   const field=selector==="[data-page]"?"page":"tool";
+   return [...html.matchAll(new RegExp('data-'+field+'="([^"]+)"','g'))].map(match=>({dataset:{[field]:match[1]}}));
+  },
+  fetch:async(url,options)=>{
+   requests.push({url,options,data:JSON.parse(options.body)});
+   return {ok:true,json:async()=>({ok:true})};
+  },
+  setTimeout(callback,delay){timers.set(++counter,{callback,delay});return counter;},clearTimeout(token){timers.delete(token);}};
+ const tick=delay=>{
+  const current=[...timers].find(([,timer])=>timer.delay===delay);
+  assert.ok(current,"missing timer "+delay);timers.delete(current[0]);current[1].callback();
+ };
+ vm.createContext(context);vm.runInContext(source.slice(start,end)+source.slice(source.indexOf("async function request("),source.indexOf("const time=value=>")),context);
+ const focus=window.WorkspaceFocus,last=()=>requests.at(-1).data.tool;
+ focus.sync();assert.equal(requests.length,0,"transient default page during account restore");
+ context.restoringAccountView=false;focus.sync();window.focus();focus.sync();
+ assert.equal(requests.length,1);assert.equal(last(),"patients");
+ tick(15000);assert.equal(requests.length,2);assert.equal(timers.size,1);
+ for(const {dataset:{page}} of context.$$("[data-page]")){context.page=page;focus.sync();assert.equal(last(),page);}
+ context.page="tool";focus.sync();assert.equal(last(),"retina");
+ context.page="module";const before=requests.length;focus.sync();
+ frame.load();window.blur();frame.contentWindow.focus();tick(0);
+ assert.equal(requests.length,before,"entering the embedded tool dropped its priority");
+ focused=false;frame.contentWindow.blur();tick(0);assert.equal(last(),"");assert.equal(timers.size,0);
+ kind="cataract";focus.sync();assert.equal(last(),"","unfocused window stole priority");
+ focused=true;frame.contentWindow.focus();assert.equal(last(),"cataract");
+ kind="surgery";focus.sync();assert.equal(last(),"sheetSync");
+ context.page="review";focus.sync();assert.equal(last(),"review");
+ document.hidden=true;document.visibilitychange();assert.equal(last(),"");assert.equal(timers.size,0);
+ document.hidden=false;document.visibilitychange();assert.equal(last(),"review");
+ focus.leave();assert.equal(last(),"");assert.equal(requests.at(-1).url,"/api/accounts/"+key+"/tools/focus");
+ context.account=id;context.epoch++;focus.sync();assert.equal(requests.at(-1).url,"/api/accounts/"+id+"/tools/focus");
+ context.work.online=false;focus.sync();assert.equal(last(),"");
+ context.work.online=true;context.root.read_only=true;focus.sync();assert.equal(last(),"");
+ context.root.read_only=false;focus.sync();window.pagehide();focus.sync();assert.equal(last(),"");
+ window.pageshow();assert.equal(last(),"review");context.page="never-send-this";focus.sync();assert.equal(last(),"");
+ assert.match(requests[0].data.client,/^[a-zA-Z0-9_-]{8,64}$/);
+ requests.forEach(({options,data},index)=>{
+  assert.equal(options.method,"POST");assert.equal(options.keepalive,!data.tool);
+  assert.equal(options.headers["X-CSRF-Token"],"demo");assert.equal(options.headers["X-Database-Context"],"test");
+  assert.deepEqual(Object.keys(data).sort(),["client","sequence","tool"]);assert.ok(!options.body.includes("never-send-this"));
+  assert.equal(data.client,requests[0].data.client);assert.equal(data.sequence,index+1);
+ });
+}
+
 async function pollingCadence(){
  const source=fs.readFileSync("vghks_bot/static/bot.js","utf8"),start=source.indexOf("async function poll(){"),end=source.indexOf("async function initialize()",start);
  const delays=[],listeners=new Map();let reads=0,busy=false;
@@ -103,4 +160,4 @@ async function incrementalResolution(){
  assert.equal(requests.filter(path=>path.startsWith("/tasks/detail?id=")).length,2,"unchanged progress fetched full patient items");
 }
 
-(async()=>{progressMemory();parentSharing();await pollingCadence();await embeddedRefresh();await detailVisibility();await incrementalResolution();console.log("Shared polling, detail summaries, visibility, cadence and memory checks passed");})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{progressMemory();parentSharing();workspacePriorities();await pollingCadence();await embeddedRefresh();await detailVisibility();await incrementalResolution();console.log("Shared polling, workspace focus, detail summaries, visibility, cadence and memory checks passed");})().catch(error=>{console.error(error);process.exitCode=1;});

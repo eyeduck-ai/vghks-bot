@@ -30,6 +30,27 @@ class DatabaseTests(unittest.TestCase):
     def test_full_copy_readonly_backup_http_and_credentials(self):
         check_databases(self.path / "integration")
 
+    def test_performance_backup_includes_pending_values_and_readonly_switch_preserves_source(self):
+        manager = self.manager
+        source = manager.current.directory
+        key = manager.current.login({"username": "LOCAL", "password": "synthetic"})["account"]["id"]
+        meter = manager.current.workspace(key).gateway.performance
+        meter.count("repairs", 3)
+        before = contents(source)
+        backup = manager.handle("backup", {})
+        self.assertEqual(contents(source), before)
+        target = Path(backup["database"]["path"]) / meter.history.path.relative_to(source)
+        with closing(sqlite3.connect(target.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT stats FROM performance_hours_v1")
+            self.assertEqual(sum(r[4] for row in rows for r in json.loads(row[0]) if r[0] == "repairs"), 3)
+        meter.count("repairs", 10)
+        before = contents(source)
+        manager.open_entry(manager.active_entry, readonly=True)
+        self.assertEqual(contents(source), before)
+        manager.current.offline(key)
+        snapshot = manager.current.workspace(key).gateway.performance.history.read(1)
+        self.assertEqual(sum(v for block in snapshot.values() for k, v in block.counts.items() if k[0] == "repairs"), 13)
+
     def test_write_protected_backup_can_open_read_only_without_changing_source(self):
         backup = self.manager.handle("backup", {})
         source = Path(backup["database"]["path"])

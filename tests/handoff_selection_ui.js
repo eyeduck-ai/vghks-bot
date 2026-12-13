@@ -109,6 +109,14 @@ async function run(){
  assert.deepEqual(setup,[["review",{id:"WORKLIST"}]]);assert.equal(analysis.opened.length,0);
  analysis.ui.receiveAnalysis(transfer);frame.dataset.cohort="NEW";
  await assert.rejects(analysis.ui.send(false),error=>error.name==="AbortError");assert.equal(analysis.calls.length,1);
+ ac.window.ToolWorkspace.currentKind=()=>"surgery";
+ analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"surgery",cohort:"NEW"}});
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","cataract","retina"]);
+ analysis.$("#handoffModule").value="retina";
+ await analysis.ui.send(false);
+ assert.equal(analysis.calls[1].values.source_module,"surgery");
+ assert.equal(analysis.calls[1].values.module,"retina");
+ assert.equal(analysis.opened.length,0,"adding a worklist navigated away from the surgery editor");
  process.stdout.write("Handoff selection UI checks passed\n");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

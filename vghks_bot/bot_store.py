@@ -106,6 +106,8 @@ class WorkbenchStore:
                 CREATE INDEX IF NOT EXISTS bot_sdk_events_task ON bot_sdk_events(task_id,id);
                 CREATE TABLE IF NOT EXISTS bot_deleted_records (id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS bot_documents_recent ON bot_documents(kind,updated_at DESC,id);
+                CREATE INDEX IF NOT EXISTS bot_approval_patient ON bot_documents(kind,json_extract(payload,'$.case.mrn'),id)
+                    WHERE kind='approval_case';
                 CREATE INDEX IF NOT EXISTS bot_sheet_scope ON bot_documents(kind,json_extract(payload,'$.spreadsheet_id'),
                     json_extract(payload,'$.status'),updated_at DESC);
                 CREATE TABLE IF NOT EXISTS bot_sheet_backups (

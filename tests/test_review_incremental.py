@@ -9,6 +9,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from vghks_sdk import AuthorizationError, RequestError
+
 from vghks_bot.bot import BotApplication
 from vghks_bot.selftest_bot import BotSyntheticSDK, wait_task
 from vghks_bot.settings import Settings, timestamp, today
@@ -44,6 +46,48 @@ class IncrementalReviewTests(unittest.TestCase):
         if base:
             request["base_task_id"] = base["id"]
         return wait_task(self.work, self.work.review.start(request)["task_id"])
+
+    def test_safe_transient_soap_gap_reuses_saved_siblings_and_runs_after_other_patients(self):
+        records = self.work.gateway.connection.records
+        original, requests = records.get_soap, []
+
+        def fetch(case):
+            key = case.mrn, case.case_no
+            requests.append(key)
+            if key == ("TEST001", "ONE") and requests.count(key) == 1:
+                raise RequestError("synthetic", status_code=408, category="HTTP", retry_safe=True)
+            return original(case)
+
+        with patch.object(records, "get_soap", side_effect=fetch):
+            task = self.run_review("TEST001", "TEST002", force=True)
+        self.assertEqual(task["status"], "completed")
+        self.assertEqual(requests[-1], ("TEST001", "ONE"))
+        self.assertEqual(requests.count(("TEST001", "ONE")), 2)
+        for case in ("TWO", "EMPTY"):
+            self.assertEqual(requests.count(("TEST001", case)), 1)
+        self.assertEqual(len(self.work.review.db.item(task["id"], "TEST001")["records"]), 2)
+
+    def test_soap_tail_pass_never_retries_denials_or_permanent_errors(self):
+        records = self.work.gateway.connection.records
+        original, requests = records.get_soap, []
+
+        def fetch(case):
+            requests.append(case.case_no)
+            if case.case_no == "ONE":
+                raise RequestError("synthetic", status_code=408, category="HTTP", retry_safe=True)
+            if case.case_no == "TWO":
+                raise AuthorizationError("synthetic")
+            return original(case)
+
+        with patch.object(records, "get_soap", side_effect=fetch):
+            task = self.run_review("TEST001", force=True)
+        self.assertEqual(task["status"], "partial")
+        self.assertEqual(requests.count("ONE"), 2)
+        self.assertEqual(requests.count("TWO"), 1)
+        self.assertEqual(requests.count("OLD"), 1)
+        snapshot = self.work.review.db.item(task["id"], "TEST001")
+        self.assertTrue(snapshot["fallback"])
+        self.assertIn("forbidden", {item["status"] for item in snapshot["attempts"]})
 
     def expire_caches(self):
         expired = today().isoformat() + "T00:00:00+08:00"

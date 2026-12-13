@@ -9,12 +9,79 @@ from vghks_sdk.models import PdfAttachmentRef
 from .analysis_fetch import clean, model
 from .analysis_store import digest
 from .connection_state import should_pause
-from .scanner import safe_failure
+from .scanner import Cancelled, safe_failure
 from .storage import StorageError
 
 
 def scan_id(ref):
     return digest([ref.mrn, ref.file_path])
+
+
+def reuse_pdf(resources, mrn, ref, *, for_scan=False, dedicated=None):
+    """Link an already verified PDF into the requesting category, without copying its bytes.
+
+    Callers must have checked the original reference against the patient's own
+    scan index or verified visit aliases. Never match by filename or SHA alone.
+    """
+    from .clinical_resources import _intact
+
+    if not isinstance(ref, PdfAttachmentRef):
+        raise ValueError("掃描 PDF 參照不正確。")
+    store, account = resources.app.analysis.store, resources.app.username
+    scan = "scan-asset:" + scan_id(ref)
+    order = "download_pdf:" + digest(clean(ref))
+    order_keys = (order, "history-asset:" + order)
+    sources, targets = (order_keys, (scan,)) if for_scan else ((scan,), order_keys)
+
+    def candidate(db):
+        entries = store.steps_for(mrn, (*targets, *sources))
+        if any(key in entries for key in targets):
+            return None
+        for entry in sorted(entries.values(), key=lambda row: row["saved_at"], reverse=True):
+            value, assessment = entry["payload"], entry["assessment"]
+            if (entry["kind"] != "asset" or entry["account"] != account
+                    or assessment.get("complete") is False or assessment.get("issues")
+                    or not isinstance(value, dict) or value.get("mime") != "application/pdf"):
+                continue
+            sha, size = value.get("digest"), value.get("size")
+            if not isinstance(sha, str) or not isinstance(size, int) or size <= 0:
+                continue
+            # The order and history descriptors share one owner reference.
+            owned = db.execute("SELECT 1 FROM analysis_asset_refs r JOIN analysis_assets a USING(digest) "
+                               "WHERE r.mrn=? AND r.key IN (?,?) AND r.digest=? AND a.mime=? AND a.size=?",
+                               (mrn, sources[0], sources[-1], sha, value["mime"], size)).fetchone()
+            if owned:
+                return {"digest": sha, "mime": value["mime"], "size": size}
+        return None
+
+    with resources.condition:
+        if dedicated is not None:
+            if dedicated.owner is not resources or dedicated.mrn != mrn:
+                raise ValueError("專屬連線的帳號或病人不符。")
+            dedicated.check()
+        epochs = tuple(resources._epoch(mrn, kind) for kind in ("scans", "orders"))
+    with store.library.read_snapshot() as db:
+        value = candidate(db)
+        if not value:
+            return
+        try:
+            path, _ = store.asset(value["digest"])
+        except ValueError:
+            return
+    # Do not hold the account's transaction or resource registry while hashing.
+    if not _intact(path, value["digest"], value["size"]):
+        return
+    with resources.condition:
+        if dedicated is not None:
+            dedicated.check()
+        if resources.closed or epochs != tuple(resources._epoch(mrn, kind) for kind in ("scans", "orders")):
+            raise Cancelled()
+        with store.library.batch() as db:
+            if candidate(db) != value:
+                return
+            db.execute("INSERT OR IGNORE INTO analysis_asset_refs VALUES(?,?,?)", (mrn, targets[0], value["digest"]))
+            for key in targets:
+                store.save_step(mrn, key, "asset", value, account)
 
 
 class ScanArchive:
@@ -351,7 +418,17 @@ class ScanArchive:
 
     def download_verified(self, mrn, ref):
         """Share preview and extraction downloads after account/patient scope verification."""
+        resources = self.app.resources
+        with resources.coalesce(mrn, ("pdf", digest(clean(ref))), ("orders", "scans"),
+                                getattr(self.app.gateway.local, "cancel", None)):
+            return self._verified_download(mrn, ref)
+
+    def _verified_download(self, mrn, ref):
+        from .clinical_resources import _intact
+
         identifier = scan_id(ref)
+        reuse_pdf(self.app.resources, mrn, ref, for_scan=True)
+        repair = False
 
         def load():
             entry = self._asset_entry(mrn, identifier)
@@ -359,11 +436,18 @@ class ScanArchive:
                 return entry["payload"], entry["saved_at"]
             return None
 
+        def fetch():
+            nonlocal repair
+            value = self._download_ref(ref)
+            path = self.store.assets / value.sha256
+            repair = path.exists() and not _intact(path, value.sha256, value.size)
+            return value
+
         def save(value, saved, _assessment):
             with self.store.library.batch():
-                asset = self.store.save_asset(mrn, "scan-asset:" + identifier, value, self.app.username)
+                asset = self.store.save_asset(mrn, "scan-asset:" + identifier, value, self.app.username, repair=repair)
             return asset, saved
 
         result = self.app.resources.acquire(("scan_asset", identifier), mrn, "scans", load=load,
-                                            fetch=lambda: self._download_ref(ref), save=save)
+                                            fetch=fetch, save=save)
         return {"status": "ready", "asset": result.value, "cached": result.source != "network"}

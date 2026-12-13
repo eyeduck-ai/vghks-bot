@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import queue
 import secrets
 import threading
 import uuid
@@ -22,6 +21,7 @@ from .scanner import Cancelled, ScanState, create_sdk, run_scan, safe_failure
 from .settings import Account, Settings, parse_mrns, parse_range, today
 from .storage import ACTIVE, StorageError, Store
 from .tags import classification
+from .task_manager import AccountQueue, TaskManager, task_kind
 from .workflow import patient_model, run_workflow
 
 
@@ -53,9 +53,8 @@ class Application:
         self.session_token = secrets.token_urlsafe(32)
         self.csrf_token = secrets.token_urlsafe(32)
         self.states = {}
-        self.queue = queue.Queue()
-        from .task_manager import TaskManager
-
+        # A gateway replaces its focus on session close, including before login.
+        self.queue = AccountQueue(lambda: self.gateway.focus.kinds()) if hasattr(self, "gateway") else AccountQueue()
         self.task_manager = TaskManager(self.queue)
         self.idle = threading.Event()
         self.idle.set()
@@ -449,60 +448,74 @@ class Application:
 
     def _work(self):
         while True:
-            job = self.queue.get()
+            job = self.queue.take()
             if job is None:
                 self.queue.task_done()
                 self.analysis.cataract_queue.notify()
                 break
-            state, settings, source = job
+            if hasattr(self, "gateway") and task_kind(job) in self.queue.FAMILY:
+                threading.Thread(target=self._dispatch, args=(job,), daemon=True, name="account-read").start()
+            else:
+                self._dispatch(job)
+            job = None
+        self.store.close()
+
+    def _dispatch(self, job):
+        kind = task_kind(job)
+        try:
+            self._execute(job)
+        finally:
+            self.queue.finish(kind)
+            self.analysis.cataract_queue.notify()
+
+    def _execute(self, job):
+        state, settings, source = job
+        try:
+            context = (self.gateway.task_context(state.data["id"], task_kind(job), state.cancel)
+                       if hasattr(self, "gateway") else nullcontext())
+            with context:
+                if source and source.get("sheet_sync"):
+                    self.sheet_sync.execute(state, source["bot_task"])
+                elif source and source.get("bot_task"):
+                    self.review.execute(state, source["bot_task"])
+                elif source and source.get("analysis"):
+                    self.analysis.execute(state, source)
+                elif source and source.get("workflow"):
+                    run_workflow(state, settings, self.store.library, rows=source["rows"], force=source["force"], sdk_factory=self.sdk_factory)
+                elif source is None:
+                    start, end = parse_range(state.data)
+                    run_scan(state, settings, start, end, self.sdk_factory)
+                else:
+                    self._reclassify(state, settings, source)
+        except Cancelled:
             try:
-                context = self.gateway.task_context(state.data["id"], (source or {}).get("bot_task", {}).get("kind", state.data.get("kind", "")), state.cancel) if hasattr(self, "gateway") else nullcontext()
-                with context:
-                    if source and source.get("sheet_sync"):
-                        self.sheet_sync.execute(state, source["bot_task"])
-                    elif source and source.get("bot_task"):
-                        self.review.execute(state, source["bot_task"])
-                    elif source and source.get("analysis"):
-                        self.analysis.execute(state, source)
-                    elif source and source.get("workflow"):
-                        run_workflow(state, settings, self.store.library, rows=source["rows"], force=source["force"], sdk_factory=self.sdk_factory)
-                    elif source is None:
-                        start, end = parse_range(state.data)
-                        run_scan(state, settings, start, end, self.sdk_factory)
-                    else:
-                        self._reclassify(state, settings, source)
-            except Cancelled:
-                try:
-                    state.update(status="cancelled", message="已停止，先前資料已保留。")
-                except StorageError:
-                    self._storage_failure(state)
+                state.update(status="cancelled", message="已停止，先前資料已保留。")
             except StorageError:
                 self._storage_failure(state)
-            except Exception as exc:
-                try:
-                    message, code = safe_failure(exc)
-                    state.issue("查詢", message, code=code)
-                    state.update(status="paused" if should_pause(exc) else "failed", message=message)
-                except StorageError:
-                    self._storage_failure(state)
-            finally:
-                try:
-                    if source and source.get("bot_task"):
-                        self.review.finish(state)
-                    self.analysis.finish(state)
-                except StorageError:
-                    self._storage_failure(state)
-                # Release credentials as soon as this job ends.
-                job = settings = source = None
-                self.queue.task_done()
-                self.analysis.cataract_queue.notify()
-                with self.lock:
-                    if (state.journal is not None or state.data.get("kind") == "bot") and state.data["status"] not in ACTIVE:
-                        self.states.pop(state.data["id"], None)
-                    if not any(s.snapshot(detail=False)["status"] in ACTIVE for s in self.states.values()):
-                        self.idle.set()
-                state = None
-        self.store.close()
+        except StorageError:
+            self._storage_failure(state)
+        except Exception as exc:
+            try:
+                message, code = safe_failure(exc)
+                state.issue("查詢", message, code=code)
+                state.update(status="paused" if should_pause(exc) else "failed", message=message)
+            except StorageError:
+                self._storage_failure(state)
+        finally:
+            try:
+                if source and source.get("bot_task"):
+                    self.review.finish(state)
+                self.analysis.finish(state)
+            except StorageError:
+                self._storage_failure(state)
+            # Release credentials as soon as this job ends.
+            job = settings = source = None
+            with self.lock:
+                if (state.journal is not None or state.data.get("kind") == "bot") and state.data["status"] not in ACTIVE:
+                    self.states.pop(state.data["id"], None)
+                if not any(s.snapshot(detail=False)["status"] in ACTIVE for s in self.states.values()):
+                    self.idle.set()
+            state = None
 
     @staticmethod
     def _storage_failure(state):

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IVI 分析 · VGHKS</title>
+<link rel="stylesheet" href="/clinical-ui.css">
+<link rel="stylesheet" href="/retina-shell.css">
+<link rel="stylesheet" href="/retina.css">
+<link rel="stylesheet" href="/retina-gallery.css">
+<link rel="stylesheet" href="/retina-trend.css">
+<script defer src="/local-session.js"></script>
+<script defer src="/clinical-ui.js"></script>
+<script defer src="/retina-trend.js"></script>
+<script defer src="/retina.js"></script>
+<script defer src="/retina-export.js"></script>
+<script defer src="/retina-shell.js"></script>
+</head>
+<body>
+<div id="r-layout" class="patient-workspace">
+<aside id="r-patients" class="patient-rail" aria-label="病人清單" hidden>
+ <header class="patient-rail-header">
+  <div class="r-rail-title">
+   <h2 class="patient-rail-title">病人清單</h2>
+   <div class="patient-rail-summary">
+    <span id="r-count" role="status"></span>
+    <span id="r-selection-count" role="status" hidden></span>
+   </div>
+  </div>
+  <div id="r-source" role="group" aria-label="病人來源" hidden>
+   <button id="r-cohort" type="button">本次清單</button>
+   <button id="r-local" type="button">本機資料</button>
+  </div>
+  <input id="r-search" type="search" autocomplete="off" aria-label="搜尋病人" placeholder="姓名或病歷號">
+  <div id="r-patient-actions" class="patient-rail-actions" role="group" aria-label="勾選病人轉送" hidden>
+   <button id="r-handoff" type="button" aria-haspopup="dialog" disabled>送至進階工具</button>
+   <button id="r-clear-selection" type="button" aria-label="清除選取" title="清除選取" disabled>清除</button>
+  </div>
+  <div id="r-queue" hidden>
+   <span role="status"></span>
+   <button id="r-queue-action" type="button"></button>
+   <progress aria-label="本次清單處理進度"></progress>
+  </div>
+ </header>
+ <div id="r-rows" class="patient-rail-rows" role="list" aria-label="病人"></div>
+</aside>
+<button id="r-toggle" type="button" class="patient-rail-toggle" aria-controls="r-patients" aria-expanded="true"
+ aria-label="收合病人清單" title="收合病人清單" hidden><span class="sidebar-arrow" aria-hidden="true"></span></button>
+<div class="patient-workspace-main">
+<header id="r-header">
+ <h1>IVI 分析</h1>
+ <button id="r-patient" type="button" title="切換病人" aria-controls="r-patients" disabled>
+  <strong id="r-name"></strong><span id="r-mrn">讀取中…</span>
+ </button>
+ <span id="r-summary"></span>
+ <span id="r-partial" role="status" hidden>部分資料</span>
+ <div class="r-group">
+ <button id="r-today" title="優先更新最近一次眼科就診至今的醫囑影像與數值" hidden>更新最近就診</button>
+ <button id="r-refresh" aria-haspopup="dialog" aria-controls="r-range" title="選擇這位病人的補抓日期" hidden>依區間補抓</button>
+ <button id="r-import" disabled hidden>匯入 ZIP</button><input id="r-zip" type="file" accept=".zip" hidden>
+ <button id="r-close" hidden>結束程式</button>
+ </div>
+</header>
+<main>
+ <div id="r-alert" role="alert" hidden></div>
+ <div id="r-progress" role="status" hidden><span></span><progress></progress><button id="r-cancel">停止作業</button></div>
+ <section id="r-blank" hidden><h2>從眼科門診資料開始</h2><p>選擇視網膜下載器產生的 ZIP，核對檔案後即可比較每次檢查與 IVI。資料只會保存在這部電腦。</p><button id="r-open">選擇 ZIP</button></section>
+ <div id="r-content"></div>
+</main>
+</div>
+</div>
+<dialog id="r-range" aria-labelledby="r-range-title" aria-describedby="r-range-person r-range-note">
+ <form novalidate>
+  <fieldset>
+   <header>
+    <h2 id="r-range-title">補抓院內資料</h2>
+    <span id="r-range-person"></span>
+    <button type="button" id="r-range-close" aria-label="關閉">×</button>
+   </header>
+   <div class="r-range-body">
+    <div class="r-range-presets" role="group" aria-label="補抓區間">
+     <button type="button" data-months="18">近 18 個月</button>
+     <button type="button" data-months="36">近 3 年</button>
+     <button type="button" data-months="60">近 5 年</button>
+     <button type="button" data-months="0">全部歷史</button>
+    </div>
+    <div class="r-range-dates">
+     <label>起始日<input type="date" id="r-range-start"></label>
+     <label>結束日<input type="date" id="r-range-end"></label>
+    </div>
+    <p id="r-range-note">只補抓這位病人的資料，清單仍預設抓取近 18 個月。</p>
+    <p id="r-range-warning" role="status" hidden>將回溯全部眼科就診紀錄，下載時間可能較長。</p>
+    <p id="r-range-error" role="alert"></p>
+   </div>
+   <footer>
+    <button type="button" id="r-range-cancel">取消</button>
+    <button type="submit" id="r-range-submit" class="r-strong">補抓並顯示</button>
+   </footer>
+  </fieldset>
+ </form>
+</dialog>
+<dialog id="r-access">
+ <h2>確認病歷調閱用途</h2><p></p><select aria-label="調閱原因"></select>
+ <div class="r-group"><button id="r-skip">取消抓取</button><button id="r-accept" disabled>送出調閱原因</button></div>
+</dialog>
+</body>
+</html>

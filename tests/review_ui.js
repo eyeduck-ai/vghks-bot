@@ -464,7 +464,8 @@ function layoutTests(){
  c.reviewData=null;c.updateReviewLayout();assert.equal(classes.has("review-result-compact"),false);
 }
 async function sidebarTests(){
- const source=fs.readFileSync("vghks_bot/static/bot.js","utf8"),start=source.indexOf("function initializeSidebar()"),end=source.indexOf('$("#loginAccount")',start);
+ const source=fs.readFileSync("vghks_bot/static/workspace-sidebar.js","utf8");
+ const setup=fs.readFileSync("vghks_bot/static/bot.js","utf8").split("\n").find(line=>line.startsWith("window.WorkspaceSidebar("));
  const stored=new Map(),preference="vghks.sidebar-collapsed";
  function create(storage,{narrow=false}={}){
   const s=surface(),c=s.context,$=s.$;
@@ -477,7 +478,8 @@ async function sidebarTests(){
   $("#shell").append($("#featureSidebar"),$("#sidebarCollapse"),$("#sidebarRestore"),$("#mainShell"));
   $("#featureSidebar").append($("#sidebarAccount"));
   $("#sidebarRestore").append($("#sidebarExpand"));
-  vm.runInContext(source.slice(start,end),c);
+  vm.runInContext(source,c);
+  vm.runInContext(setup,c);
   return s;
  }
  const storage={getItem:key=>stored.get(key),setItem:(key,value)=>stored.set(key,value)};
@@ -619,7 +621,7 @@ async function toolSelectionTests(){
  s.run("vghks_bot/static/adaptive-identifiers.js");s.run("vghks_bot/static/tool-workspace.js");const ui=c.window.ToolWorkspace;
  for(const [index,kind] of kinds.entries()){
   await ui.open(kind,groups[index]);assert.equal(c.selectedSet.members.length,3);assert.equal($("#toolClearPatients").disabled,false);
-  assert.equal($("#toolWorkspaceLabel").textContent,["病歷檢閱","視網膜分析","白內障術前分析","刀表更新"][index]);
+  assert.equal($("#toolWorkspaceLabel").textContent,["病歷檢閱","IVI 分析","白內障術前分析","刀表更新"][index]);
   await $("#toolHeadingToggle").emit("click");assert.equal($("#toolSetupBody").hidden,true);assert.equal($("#toolHeadingToggle")["aria-expanded"],"false");
   await $("#toolRules").emit("click");assert.equal(rules,index+1);assert.equal($("#toolSetupBody").hidden,true,"settings click toggled patient disclosure");
   await $("#toolHeadingToggle").emit("click");assert.equal($("#toolSetupBody").hidden,false);assert.equal(c.document.activeElement,$("#toolIdentifier"));

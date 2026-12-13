@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from vghks_sdk import RequestError
 
@@ -142,6 +142,30 @@ class CataractQueueTests(unittest.TestCase):
         self.assertEqual(len(self.numeric_calls("TEST002")), 1)
         self.assertTrue(any(run["status"] == "partial" for run in self.work.analysis.overview({})["runs"]))
 
+    def test_safe_temporary_gap_goes_to_tail_once_without_restarting_completed_steps(self):
+        records = self.work.gateway.connection.records
+        original, requests = records.get_numeric_history, []
+
+        def fetch(mrn, filters):
+            requests.append(mrn)
+            if len(requests) == 1:
+                raise RequestError("synthetic", status_code=408, category="HTTP", retry_safe=True)
+            return original(mrn, filters)
+
+        with patch.object(records, "get_numeric_history", side_effect=fetch):
+            self.action()
+            self.wait(lambda: self.queue.snapshot()["state"] == "waiting")
+            self.assertEqual(self.queue.snapshot()["pending"], ["TEST002", "TEST001"])
+            self.advance()
+            self.wait(lambda: self.queue.snapshot()["state"] == "waiting" and len(requests) == 2)
+            self.assertEqual(self.queue.snapshot()["pending"], ["TEST001"])
+            self.advance()
+            self.wait(lambda: self.queue.snapshot()["state"] == "completed")
+        self.assertEqual(requests, ["TEST001", "TEST002", "TEST001"])
+        runs = self.work.analysis.overview({})["runs"]
+        self.assertEqual(len(runs), 2)
+        self.assertTrue(all(run["status"] == "completed" for run in runs))
+
     def test_logout_pauses_and_restart_requires_explicit_resume(self):
         QueueSDK.block = "TEST001"
         self.action()
@@ -197,12 +221,34 @@ class CataractQueueTests(unittest.TestCase):
         self.wait(lambda: not self.queue.snapshot()["active_mrn"])
         self.assertIn("TEST001", self.queue.snapshot()["pending"])
         self.assertEqual(len(self.numeric_calls("TEST001")), 1)
+        self.assertIsNotNone(self.work.analysis.store.step("TEST001", "numeric-history"))
         self.app.login({"id": self.key, "password": "synthetic"})
         self.action("prioritize", "TEST001")
         self.assertEqual(self.queue.snapshot()["state"], "paused")
         self.action("resume")
         self.wait(lambda: self.queue.snapshot()["state"] == "waiting")
         self.assertEqual(len(self.numeric_calls("TEST001")), 1)
+
+    def test_session_reset_before_paused_read_returns_keeps_patient_for_resume(self):
+        QueueSDK.block = "TEST001"
+        self.action()
+        self.assertTrue(QueueSDK.entered.wait(4))
+        # Force the other logout ordering: the session fence wins the race.
+        self.queue.pause("synthetic logout")
+        self.work.resources.reset()
+        QueueSDK.release.set()
+        self.wait(lambda: not self.queue.snapshot()["active_mrn"])
+        self.assertEqual(self.queue.snapshot()["pending"], ["TEST001", "TEST002"])
+        self.assertIsNone(self.work.analysis.store.step("TEST001", "numeric-history"))
+        self.work.logout()
+        self.app.login({"id": self.key, "password": "synthetic"})
+        self.assertEqual(self.queue.snapshot()["state"], "paused")
+        self.assertEqual(len(self.numeric_calls("TEST001")), 1)
+        self.action("resume")
+        self.wait(lambda: self.queue.snapshot()["state"] == "waiting")
+        self.assertEqual(self.queue.snapshot()["pending"], ["TEST002"])
+        self.assertEqual(len(self.numeric_calls("TEST001")), 2)
+        self.assertIsNotNone(self.work.analysis.store.step("TEST001", "numeric-history"))
 
     def test_unrecoverable_connection_pauses_without_automatic_retry(self):
         QueueSDK.fail_connection = "TEST001"

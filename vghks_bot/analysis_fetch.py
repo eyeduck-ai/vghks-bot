@@ -4,11 +4,12 @@ from __future__ import annotations
 import threading
 from collections import defaultdict
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import fields, replace
 from datetime import date, timedelta
 
-from vghks_sdk import AuthenticationError, SoapRecord
+from vghks_sdk import AuthenticationError, ParseError, SoapRecord
+from vghks_sdk.core.errors import SDKError
 from vghks_sdk.models import (
     NumericHistoryFilter,
     OrderDetailRef,
@@ -25,7 +26,8 @@ from vghks_sdk.order_status import classify_order_execution
 from .analysis_numeric import MODULES, eye_numeric_history_days, iso_day, term_match
 from .analysis_store import digest
 from .connection_state import require_ready, should_pause
-from .library import current_cache
+from .encoding import report_attachment_downloads
+from .library import encounter_cache
 from .ophthalmic_orders import (
     SCOPE_KEY,
     eye_order_contexts,
@@ -34,7 +36,15 @@ from .ophthalmic_orders import (
     latest_eye_outpatient,
     order_in_eye_context,
 )
-from .report_cache import branch_complete, result_complete
+from .report_cache import (
+    branch_complete,
+    current_reports,
+    obsolete_through,
+    order_revision,
+    result_complete,
+    stale_metadata,
+)
+from .resource_gaps import retryable
 from .scanner import Cancelled, safe_failure
 from .sdk_orders import assess_order_index, order_index_complete
 from .settings import today
@@ -182,6 +192,10 @@ class AnalysisYield(Exception):
     """Cooperative pause after a saved SDK read."""
 
 
+class AnalysisRepair(AnalysisYield):
+    """Move a patient with a transient read gap to the tail of the current batch."""
+
+
 class PatientCollector:
     def __init__(self, store, state, member, settings, factory, options, sessions=None, review=None,
                  checkpoint=None):
@@ -197,6 +211,20 @@ class PatientCollector:
         self.review = review
         self.control = checkpoint
         self.readiness = sessions.token(settings) if sessions is not None else ReadinessToken()
+        self.repair_key = ""
+        self.soap_checked = False
+        self.unavailable = set()
+
+    def _defer(self, key, error):
+        # One tail pass per patient, only for the account workspace's read-only
+        # queries. On resume, self.seen reuses both successes and final errors.
+        if not self.repair_key and self.review and retryable(error):
+            self.repair_key = key
+            raise AnalysisRepair() from error
+
+    def _repaired(self, key):
+        if key == self.repair_key and self.store.library.performance:
+            self.store.library.performance.count("repairs")
 
     def check(self):
         self.state.check_cancel()
@@ -288,6 +316,7 @@ class PatientCollector:
                                      assessment=to_jsonable(assessment))
             self.state.count(**{"analysis_cached" if acquired and acquired.source != "network" else "analysis_fetched": 1})
             self.seen[key] = value
+            self._repaired(key)
             self.note_assessment(key, kind, acquired.assessment if acquired else to_jsonable(assessment))
             self.state.checkpoint()
             return value
@@ -296,6 +325,9 @@ class PatientCollector:
         except Exception as exc:
             if should_pause(exc):
                 raise
+            self._defer(key, exc)
+            if isinstance(exc, SDKError) and not isinstance(exc, ParseError):
+                self.unavailable.add(key)
             message, code = safe_failure(exc)
             if type(exc) is ValueError:
                 message = str(exc)
@@ -332,6 +364,8 @@ class PatientCollector:
             self.stack.close()
 
     def examinations(self, terms, *, prioritize_soap=False):
+        from .order_indexes import OrderIndexes
+
         refresh = self.options["refresh"]
         eye_only = self.options["modules"] == ["cataract"]
         cataract = "cataract" in self.options["modules"]
@@ -340,18 +374,22 @@ class PatientCollector:
             force=refresh or self.options["force"]) if resources else self.sdk().records.get_visit_cases(self.mrn),
                             refresh=refresh, validator=validate_visits, canonical=bool(resources))
         cases = [model(VisitCase, raw) for raw in visits or []]
-        self.verified_cases = cases
+        self.verified_cases = resources.prepare_cases(self.mrn, cases) if resources else cases
         case_models = {digest(case.identity): case for case in cases}
         case_sources = {key: case.mrn for key, case in case_models.items()}
         self.allowed_mrns = {self.mrn, *case_sources.values()}
         eye_contexts = eye_order_contexts(visits, self.mrn)
         history_filter = NumericHistoryFilter()
-        numeric = self.query("numeric-history", "numeric", lambda: self.sdk().records.get_numeric_history(
-            self.mrn, history_filter), refresh=refresh)
-        if prioritize_soap:
+        numeric = self.query("numeric-history", "numeric",
+                             lambda: self.shared(resources.numeric_history, self.mrn,
+                                                 force=refresh or self.options["force"])
+                             if resources else self.sdk().records.get_numeric_history(self.mrn, history_filter),
+                             refresh=refresh, canonical=bool(resources))
+        if prioritize_soap and not self.soap_checked:
             # The first view uses SOAP and numeric history. Save them before
             # requesting any order index, report, or attachment.
             self.latest_eye_soap(visits)
+            self.soap_checked = True
         numeric_cutoff = (today() - timedelta(days=history_filter.lookback_days)).isoformat()
         eye_history_days = eye_numeric_history_days(numeric) if numeric and cataract else set()
         order_cutoff = (today() - timedelta(days=4000)).isoformat()
@@ -398,14 +436,18 @@ class PatientCollector:
 
         # The latest eye clinic report can carry prior measurement dates. Only
         # request it when the bulk response has no usable eye data in scope.
-        numeric_cases_complete = True
+        # A timeout or access error on a bulk index must not expand into a
+        # separate network request for every recent visit. A parsed partial
+        # index can still be completed using the usual targeted fallback.
+        numeric_available = "numeric-history" not in self.unavailable
+        numeric_cases_complete = numeric_available
         has_eye_values = any(self.in_range(day) for day in eye_history_days)
-        if cataract and not has_eye_values:
+        if cataract and not has_eye_values and numeric_available:
             case = latest_eye_outpatient(visits, self.mrn)
             if case:
                 key = digest(case.identity)
                 backfilled.add(key)
-                numeric_cases_complete = fetch_case_numeric(case, key, refresh_case=refresh)
+                numeric_cases_complete = fetch_case_numeric(case, key, refresh_case=refresh and case.visit_date == today())
 
         if not eye_only:
             for raw in eligible:
@@ -413,7 +455,7 @@ class PatientCollector:
                 old_visit = raw["visit_date"] < numeric_cutoff
                 if cataract and is_eye_visit(raw) and not (has_eye_values and old_visit):
                     continue
-                if not old_visit and numeric is not None:
+                if not old_visit and (numeric is not None or not numeric_available):
                     continue
                 selected = backfill_case(raw)
                 if selected:
@@ -421,16 +463,21 @@ class PatientCollector:
 
         sources = {}
         categories = ("*",) if eye_only else ("*", "OR")
+        visit_step = self.store.step(self.mrn, "visits")
+        visits_saved = ((visit_step["assessment"].get("same_since") or visit_step["saved_at"])
+                        if visit_step and visit_step["payload"] == visits else "")
+        indexes = OrderIndexes(self.review.app, self.mrn, cases, visits_saved=visits_saved) if resources else None
+        update_indexes = refresh or self.options["force"]
         for category in categories:
             if eye_only and not eye_contexts:
                 continue
-            saved = self.store.step(self.mrn, "orders-history:" + category)
-            visit_step = self.store.step(self.mrn, "visits")
-            stale = bool(eye_only and saved and visit_step and saved["saved_at"] < visit_step["saved_at"])
+            saved = None if indexes else self.store.step(self.mrn, "orders-history:" + category)
+            stale = bool(eye_only and saved and visits_saved and saved["saved_at"] < visits_saved)
             result = self.query("orders-history:" + category, "order_index",
-                                lambda category=category: self.sdk().orders.get_order_history(
+                                lambda category=category: self.shared(indexes.acquire, category=category, force=update_indexes)
+                                if indexes else self.sdk().orders.get_order_history(
                                     self.mrn, OrderHistoryFilter(category=category), verified_cases=cases), refresh=refresh or stale,
-                                validator=lambda value, _: validate_order_index(value, self.allowed_mrns))
+                                validator=lambda value, _: validate_order_index(value, self.allowed_mrns), canonical=bool(indexes))
             if result is not None:
                 sources[category] = result
         history_incomplete = len(sources) < len(categories)
@@ -438,15 +485,16 @@ class PatientCollector:
         history_complete = not history_incomplete and history_parsed
         # A rejected row from another encounter must not hide confirmed eye
         # orders. Verify each eye encounter when the history index is partial.
-        backfill_eye_scope = eye_only and not history_complete
-        order_indices_complete = visits is not None and (history_parsed or eye_only)
+        history_available = not any("orders-history:" + category in self.unavailable for category in categories)
+        backfill_eye_scope = eye_only and not history_complete and history_available
+        order_indices_complete = visits is not None and history_available and (history_parsed or eye_only)
         checked_eye_contexts = set()
         order_cases = set()
         for raw in eligible:
             self.state.check_cancel()
             if eye_only and not is_eye_visit(raw):
                 continue
-            if raw["visit_date"] >= order_cutoff and not (history_incomplete or backfill_eye_scope):
+            if raw["visit_date"] >= order_cutoff and not (history_available and (history_incomplete or backfill_eye_scope)):
                 continue
             selected = backfill_case(raw)
             if selected is None:
@@ -454,16 +502,18 @@ class PatientCollector:
             case, key = selected
             order_cases.add(key)
             result = self.query("orders-case:" + key, "order_index",
-                                lambda case=case: self.sdk().orders.get_case_orders(case), expected_mrn=case.mrn, refresh=refresh,
-                                validator=lambda value, _, case=case: validate_case_orders(value, case))
+                                lambda case=case: self.shared(indexes.acquire, case=case, force=update_indexes)
+                                if indexes else self.sdk().orders.get_case_orders(case), expected_mrn=case.mrn, refresh=refresh,
+                                validator=lambda value, _, case=case: validate_case_orders(value, case), canonical=bool(indexes))
             if result is not None:
                 sources[key] = result
             if result is None or not order_index_complete(self.store.step(self.mrn, "orders-case:" + key)):
                 order_indices_complete = False
             else:
                 checked_eye_contexts.update(eye_order_contexts([raw], self.mrn))
-        # Include already cached per-case indices when a later run reuses history.
-        for saved in self.store.steps(self.mrn, "order_index"):
+        # Successful reads are already in sources. Only revisit missed branches.
+        missing_keys = [] if indexes else ["orders-case:" + key for key in order_cases if key not in sources]
+        for saved in self.store.steps_for(self.mrn, missing_keys).values():
             source = saved["key"].removeprefix("orders-case:")
             if source in order_cases:
                 case = case_models[source]
@@ -480,6 +530,8 @@ class PatientCollector:
                 "history_complete": history_complete, "case_keys": sorted(order_cases),
                 "complete": order_indices_complete and not (self.options.get("start") or self.options.get("end")),
             }, self.settings.username)
+        if indexes:
+            sources, _ = indexes.current(categories=categories, case_keys=order_cases)
         groups = defaultdict(list)
         for source, orders in sources.items():
             for order in orders:
@@ -500,23 +552,28 @@ class PatientCollector:
             when = iso_day(order.get("execution_date")) or iso_day(order.get("order_date"))
             if when and not self.in_range(when):
                 continue
-            cached = self.store.step(self.mrn, "collected-order:" + key)
-            reviewed = self.store.step(self.mrn, "history-order:" + key)
+            steps = self.store.steps_for(self.mrn, ["collected-order:" + key, "history-order:" + key])
+            order_rows = [v["order"] for v in variants]
+            revision = order_revision(order_rows)
+            reviewed, cached = current_reports(steps, key, order_rows, revision=revision)
             def assets_available(step):
                 return bool(step and result_complete(step["payload"], self.store))
             if (reviewed and reviewed["payload"].get("status") in {"ready", "missing", "not_executed"}
                     and assets_available(reviewed) and not (self.options["force"] or refresh)):
                 self.state.count(analysis_cached=1)
                 continue
-            fingerprint = digest(unique_refs([v["order"] for v in variants]))
-            changed = bool(cached and cached["payload"].get("fingerprint") != fingerprint)
+            changed = bool(cached and not cached["payload"].get("order_revision")
+                           and cached["payload"].get("fingerprint") != digest(unique_refs(order_rows)))
             if (cached and (cached["payload"].get("status") == "complete" or
                             (not refresh and cached["payload"].get("status") in {"no_data", "no_links"}))
                     and assets_available(cached) and not changed and not self.options["force"]):
                 self.state.count(analysis_cached=1)
                 continue
-            value = self.collect_order(variants, key, changed or refresh)
-            value.update(fingerprint=fingerprint, date=when, name=order.get("name", ""),
+            boundary = obsolete_through(steps, order_rows, revision)
+            value = self.collect_order(variants, key, changed or refresh, boundary=boundary)
+            if boundary and value["status"] == "partial":
+                value["obsolete_through"] = boundary
+            value.update(order_revision=revision, date=when, name=order.get("name", ""),
                          id=key, order=order, sources=variants)
             self.store.save_step(self.mrn, "collected-order:" + key, "order", value, self.settings.username)
         coverage = {
@@ -555,34 +612,36 @@ class PatientCollector:
         for case in candidates:
             self.check()
             key = case_key(case)
-            if self.seen.get("cataract-soap:" + key, True) is None:
-                failed = True
+            request = "cataract-soap:" + key
+            if request in self.seen:
+                failed = failed or self.seen[request] is None
                 continue
             if self.review and self.review.db.deleted_since(key, ""):
                 continue
             if (self.options.get("mrn") and not (self.options["force"] or self.options["refresh"])
                     and self.store.step(self.mrn, "cataract-soap-empty:" + key)):
                 continue
-            cached = self.store.library.get_record(key)
-            if (not resources and cached and cached.get("mrn") == self.mrn
-                    and not (self.options["force"] or self.options["refresh"])
-                    and (self.options.get("mrn") or current_cache(case.visit_date.isoformat(), cached["updated_at"]))):
+            refresh_note = self.options["force"] or (self.options["refresh"] and case.visit_date == today())
+            cached = self.store.library.get_record(key) if not resources and not refresh_note else None
+            if (cached and cached.get("mrn") == self.mrn
+                    and encounter_cache(case.visit_date.isoformat(), cached["updated_at"])):
                 self.store.save_step(self.mrn, "cataract-soap", "cataract_soap",
                                      {"status": "ready", "record_id": key}, self.settings.username)
                 self.state.count(analysis_cached=1)
                 return
             try:
                 self.state.update(stage="analysis", message=f"{self.member.get('name') or self.mrn} · 最新眼科 SOAP")
-                resources = getattr(getattr(self.review, "app", None), "resources", None)
                 acquired = self.shared(resources.soap, self.mrn, case, self.member,
-                    force=self.options["force"] or self.options["refresh"]) if resources else None
+                    force=refresh_note) if resources else None
                 soap = None if acquired else self.sdk().records.get_soap(case)
                 if not acquired and (not isinstance(soap, SoapRecord) or soap.case.identity != case.identity
                                      or soap.case.patient_mrn != self.mrn):
                     raise ValueError("眼科 SOAP 就診識別不符。")
+                self._repaired(request)
                 if acquired.value["empty"] if acquired else not soap.full_text.strip():
                     self.store.save_step(self.mrn, "cataract-soap-empty:" + key, "cataract_soap",
                                          {"status": "empty", "record_id": key}, self.settings.username)
+                    self.seen[request] = "empty"
                     continue
                 record = acquired.value["record"] if acquired else {"id": key, "mrn": self.mrn, "name": self.member.get("name", ""),
                           "date": case.visit_date.isoformat(), "section": case.section_name,
@@ -602,8 +661,9 @@ class PatientCollector:
             except Exception as exc:
                 if should_pause(exc):
                     raise
+                self._defer(request, exc)
                 failed = True
-                self.seen["cataract-soap:" + key] = None
+                self.seen[request] = None
                 message, code = safe_failure(exc)
                 self.issues.append({"key": "cataract-soap:" + key, "message": message, "code": code})
                 self.state.issue("最新眼科 SOAP", message, code=code, mrn=self.mrn)
@@ -616,7 +676,7 @@ class PatientCollector:
         return not ((self.options.get("start") and day < self.options["start"])
                     or (self.options.get("end") and day > self.options["end"]))
 
-    def collect_order(self, variants, order_key, changed):
+    def collect_order(self, variants, order_key, changed, *, boundary=""):
         row = {"texts": [], "assets": [], "branches": [], "status": "complete", "report_cache_revision": 1}
         orders = [v["order"] for v in variants]
         if all(classify_order_execution(o.get("status", "")) == "NOT_EXECUTED" for o in orders):
@@ -630,21 +690,26 @@ class PatientCollector:
 
         def fetch(cls, method, reference, *, binary=False):
             key = method + ":" + digest(reference)
+            update = not binary and (changed or stale_metadata(self.store, self.mrn, key, boundary))
+            resources = getattr(getattr(self.review, "app", None), "resources", None)
             def operation():
                 source_mrn = reference.get("mrn", "")
                 if source_mrn not in self.allowed_mrns:
                     raise ValueError("報告參照病歷號未經就診清單核對。")
                 validate_patient(reference, source_mrn)
-                resources = getattr(getattr(self.review, "app", None), "resources", None)
+                image = method == "download_pacs_image"
                 if resources:
                     return self.shared(resources.branch, self.mrn, cls, method, reference,
-                        verified_cases=self.verified_cases, force=self.options["force"] or changed and not binary)
-                return getattr(self.sdk().orders, method)(model(cls, reference))
+                        verified_cases=self.verified_cases, force=self.options["force"] or update,
+                        fast_attachment=image)
+                orders = self.sdk().orders
+                with report_attachment_downloads() if image else nullcontext():
+                    return getattr(orders, method)(model(cls, reference))
             # Retry metadata-only / empty report branches when explicitly refreshing.
             value = self.query(key, "asset" if binary else "report",
                                operation,
-                               refresh=changed and not binary, binary=binary,
-                               expected_mrn=reference.get("mrn", ""))
+                               refresh=update, binary=binary,
+                               expected_mrn=reference.get("mrn", ""), canonical=bool(resources))
             complete = value is not None and (binary or branch_complete(value))
             row["branches"].append({"key": key, "status": "ok" if complete else "failed"})
             if not complete:

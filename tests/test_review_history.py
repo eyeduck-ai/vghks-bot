@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 from async_helpers import drain_workspace, wait_event
 from async_helpers import wait_workspace_task as wait_task
-from vghks_sdk import AuthenticationError, ParseError, VisitCase
+from vghks_sdk import AuthenticationError, ParseError, RequestError, VisitCase
 from vghks_sdk.models import (
     BinaryAsset,
     ClinicalOrder,
@@ -303,7 +303,11 @@ class ReviewHistoryTests(unittest.TestCase):
         drain_workspace(self.work, label="analysis queue finished")
         self.assertEqual(self.work.analysis.store.document("analysis_runs", refreshed)["status"], "completed")
         soap_cases = [call[3] for call in HistorySDK.calls if call[1] == "soap"]
-        self.assertEqual(soap_cases[:2], ["EMPTY", "ONE"])
+        # Retry the empty note from today, then use the verified old note.
+        self.assertEqual(soap_cases, ["EMPTY"])
+        refreshed_result = self.work.analysis.results({"cohort_id": cohort["id"], "mrn": MRN,
+                                                        "module": "cataract"})
+        self.assertEqual(refreshed_result["latest_soap"]["record"]["case_no"], "ONE")
         self.assertFalse(any(call[1] in {"order-detail", "order-report", "pdf", "image"}
                              for call in HistorySDK.calls))
         HistorySDK.calls.clear()
@@ -744,6 +748,26 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(supplement["tables"][0]["rows"], [["0.4", "HM"]])
         result = self.work.analysis.results({"cohort_id": cohort["id"], "mrn": MRN, "module": "cataract"})
         self.assertIn(visits["ONE"]["date"], {row["date"] for row in result["numeric"]})
+
+    def test_transient_report_read_retries_only_that_attachment_at_end_of_group(self):
+        self.fetch("orders")
+        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        orders = self.work.gateway.connection.orders
+        original, requests = orders.download_pacs_image, []
+        other = replace(IMAGE, uid="2")
+
+        def fetch(image):
+            requests.append(image)
+            if len(requests) == 1:
+                raise RequestError("synthetic", status_code=408, category="HTTP", retry_safe=True)
+            return original(image)
+
+        with patch.object(orders, "download_pacs_image", side_effect=fetch), \
+                patch.object(orders, "get_pacs_study", return_value=PacsStudy(STUDY, (IMAGE, other))):
+            result = self.fetch("order_report", ref)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(requests, [IMAGE, other, IMAGE])
+        self.assertTrue(self.history.read(self.request("order_report", ref))["complete"])
 
     def test_partial_report_retries_only_the_failed_image_branch(self):
         self.fetch("orders")

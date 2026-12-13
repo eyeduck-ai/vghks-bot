@@ -22,7 +22,10 @@ UNSTAGED_PUBLIC_ASSETS = (
     "cataract-biometry.css", "cataract-biometry.js", "cataract-scans.css", "cataract-scans.js",
     "entry-layout.css",
     "review-archive.js",
-    "workspace-content.css", "workspace-shell.css",
+    "retina.html", "retina.js", "retina.css", "retina-gallery.css", "retina-shell.js", "retina-shell.css",
+    "retina-export.js", "retina-paper.css", "retina-trend.js", "retina-trend.css",
+    "retina-workspace.html", "retina-workspace.js",
+    "workspace-content.css", "workspace-shell.css", "workspace-sidebar.js",
 )
 
 

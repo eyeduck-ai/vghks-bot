@@ -118,11 +118,8 @@ class BotHandler(Handler):
                   "/review-notes.js": ("review-notes.js", "text/javascript; charset=utf-8"),
                   "/task-activity.js": ("task-activity.js", "text/javascript; charset=utf-8"),
                   "/soap-view.js": ("soap-view.js", "text/javascript; charset=utf-8"),
-                  "/bot.css": ("bot.css", "text/css; charset=utf-8"),
                   "/app-design.css": ("app-design.css", "text/css; charset=utf-8"),
                   "/entry-layout.css": ("entry-layout.css", "text/css; charset=utf-8"),
-                  "/workspace-shell.css": ("workspace-shell.css", "text/css; charset=utf-8"),
-                  "/workspace-content.css": ("workspace-content.css", "text/css; charset=utf-8"),
                   "/choices.js": ("choices.js", "text/javascript; charset=utf-8"),
                   "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
                   "/choices.css": ("choices.css", "text/css; charset=utf-8"),
@@ -156,6 +153,8 @@ class BotHandler(Handler):
             if url.path == "/tools":
                 account = parse_qs(url.query, keep_blank_values=True).get("account", [""])[0]
                 if re.fullmatch(r"[a-f0-9]{32}", account):
+                    if parse_qs(url.query).get("module") == ["retina"]:
+                        body = (STATIC / "retina.html").read_bytes()
                     # Apply the embedded layout before deferred scripts or API reads.
                     body = body.replace(b"<body>", b'<body class="tool-embedded tool-starting">', 1)
             self.reply(200, body, mime=mime,
@@ -229,6 +228,14 @@ class BotHandler(Handler):
                 workspace, local = scoped
                 if self.server.database_manager and self.headers.get("X-Database-Context") != root.context_token:
                     raise ValueError("資料庫已切換，請重新載入頁面。")
+                if local == "/api/tools/focus":
+                    self.reply(200, workspace.gateway.set_focus(self.read_json()))
+                    return
+                if local.startswith("/api/analysis/retina/"):
+                    from .retina_workbench import dispatch
+
+                    dispatch(self, workspace, local, readonly=root.read_only)
+                    return
                 readonly_routes = {"/api/lists", "/api/library/search", "/api/library/record", "/api/patient-tags/search",
                     "/api/reviews/patients", "/api/reviews/patient", "/api/reviews/notes/page", "/api/reviews/notes/summary", "/api/sets/read", "/api/sets/search",
                     "/api/library/data/read", "/api/library/data/preview-delete",
@@ -239,10 +246,22 @@ class BotHandler(Handler):
                     "/api/approvals/enter", "/api/approvals/overview", "/api/approvals/results", "/api/approvals/detail", "/api/approvals/tracking",
                     "/api/earnings/overview", "/api/earnings/detail", "/api/earnings/export",
                     "/api/approvals/cases", "/api/approvals/sync-history", "/api/approvals/history",
-                    "/api/reviews/diagnostics", "/api/reviews/notes/search", "/api/activity", "/api/tools/state", "/api/surgery/overview",
+                    "/api/reviews/diagnostics", "/api/performance", "/api/performance/export",
+                    "/api/reviews/notes/search", "/api/activity", "/api/tools/state", "/api/surgery/overview",
                     "/api/sheet-sync/status", "/api/sheet-management/status"}
                 if root.read_only and local not in readonly_routes:
                     raise ValueError("目前是唯讀檢閱；請建立可編輯副本後操作。")
+                if local == "/api/performance":
+                    from .performance import overview
+                    self.read_json()
+                    self.reply(200, overview(workspace))
+                    return
+                if local == "/api/performance/export":
+                    from .performance_export import export
+
+                    bundle, filename = export(workspace, self.read_json())
+                    self.reply(200, bundle, mime="application/zip", filename=filename)
+                    return
                 if local == "/api/reviews/history/export":
                     with workspace.review.history.archive(self.read_json()) as (path, name, files, missing):
                         self.asset_reply(path, "application/zip", filename=name, download=True,

@@ -14,6 +14,7 @@ from .connection_state import should_pause
 from .scanner import Cancelled, safe_failure
 from .settings import timestamp
 from .storage import StorageError
+from .tool_policy import CACHE
 
 KINDS = {"approval_search", "approval_options", "approval_case", "approval_refresh", "approval_sync"}
 PARTS = {"detail": "get_case", "orders": "get_orders", "attachments": "get_attachments", "pacs": "get_pacs"}
@@ -41,6 +42,38 @@ class Approvals:
         self.app, self.db = app, app.review.db
         self.tracker = ApprovalTracker(self)
         self.index_versions()
+
+    def remember_patient_result(self, mrn, response, fetched_at, *, ref=None, part="", decision=None):
+        """Share a validated IVI response without enrolling cases in monitoring."""
+        value = clean(response)
+        if ref is None:
+            filters = clean(ReviewCaseFilter(mrn=mrn))
+            kind, key = "approval_query", digest(filters)
+            fields = {"filters": filters, "cases": value, "cached": False}
+            cases = value
+        else:
+            if part not in {"orders", "detail"} or value.get("reference", {}).get("apply_seq") != ref.apply_seq:
+                raise ValueError("審查明細與案件編號不符。")
+            kind, key = "approval_part", ref.apply_seq + ":" + part
+            fields = {"part": part, "payload": value, "mrn": mrn, "verify_code": decision}
+            cases = [{"mrn": value.get("mrn", mrn), "reference": value["reference"]}]
+        with self.tracker.lock, self.db.library.batch():
+            for row in cases:
+                current = self.db.get("approval_case", row["reference"]["apply_seq"], required=False)
+                if row["mrn"] != mrn or (current and current["case"]["mrn"] != mrn):
+                    raise ValueError("審查案件與病人不符。")
+            newer = self.db.get(kind, key, required=False)
+            if newer and newer.get("mrn", mrn) != mrn:
+                raise ValueError("審查明細與病人不符。")
+            if not newer or newer.get("fetched_at", "") < fetched_at:
+                self.db.save(kind, dict(fields, id=key, fetched_at=fetched_at, source="retina"))
+
+    def _part(self, case, part):
+        item = self.db.get("approval_part", case["id"] + ":" + part, required=False)
+        if item and item.get("source") == "retina" and (
+                item.get("mrn") != case["case"]["mrn"] or item.get("verify_code") != case["case"]["verify_code"]):
+            return None
+        return item
 
     def index_versions(self):
         """Index existing captures while leaving the original observations intact."""
@@ -113,9 +146,13 @@ class Approvals:
             elif kind == "approval_search":
                 key = digest(task["filters"])
                 cached = self.db.get("approval_query", key, required=False)
-                if cached and not task["force"] and fresh(cached["updated_at"], 60):
+                if cached and not task["force"] and fresh(cached["updated_at"], CACHE.approval_search_seconds):
                     result = copy.deepcopy(cached)
                     result["cached"] = True
+                    if cached.get("source") == "retina":
+                        # Only an explicit search enters these cases into the tracker.
+                        for row in cached["cases"]:
+                            self.tracker.observe(row, source=task["id"], checked_at=cached["fetched_at"])
                 else:
                     args = dict(task["filters"])
                     for field in ("start_date", "end_date"):
@@ -154,9 +191,9 @@ class Approvals:
                     if old and old["status"] == "ready":
                         continue
                     key = task["apply_seq"] + ":" + part
-                    cached = self.db.get("approval_part", key, required=False)
+                    cached = self._part(self.db.get("approval_case", task["apply_seq"]), part)
                     try:
-                        if cached and not task["force"] and (part == "orders" or fresh(cached["updated_at"], 60)):
+                        if cached and not task["force"] and (part == "orders" or fresh(cached["updated_at"], CACHE.approval_search_seconds)):
                             result = cached
                         else:
                             response = getattr(sdk.reviews, PARTS[part])(ReviewCaseRef(task["apply_seq"]))
@@ -207,7 +244,7 @@ class Approvals:
         case = self.db.get("approval_case", ref.apply_seq)
         return {**case, "tracking": self.db.get("approval_tracking", ref.apply_seq, required=False),
                 "observations": self.history(ref.apply_seq),
-                "parts": {p: self.db.get("approval_part", ref.apply_seq+":"+p, required=False) for p in PARTS}}
+                "parts": {p: self._part(case, p) for p in PARTS}}
 
     def sync(self, sdk, state, task):
         run = {"id": uuid.uuid4().hex, "task_id": task["id"], "started_at": timestamp(),
@@ -247,7 +284,7 @@ class Approvals:
                 state.check_cancel()
                 self.app.review.report(state, task, stage="取得案件 " + ref + " 的醫囑")
                 try:
-                    current = self.db.get("approval_part", ref + ":orders", required=False)
+                    current = self._part(self.db.get("approval_case", ref), "orders")
                     if current and current.get("part") == "orders" and current.get("payload", {}).get("reference", {}).get("apply_seq") == ref and current["payload"].get("kind") == "orders":
                         payload = current["payload"]
                         run["orders_reused"] += 1
@@ -363,7 +400,13 @@ class Approvals:
     def saved_orders(self):
         """Read only order parts so list filtering also works offline."""
         with self.db.library.connect() as db:
-            documents = db.execute("SELECT id,payload FROM bot_documents WHERE kind='approval_part' AND id LIKE '%:orders'").fetchall()
+            documents = db.execute("""
+                SELECT p.id,p.payload FROM bot_documents p
+                LEFT JOIN bot_documents c ON c.kind='approval_case' AND c.id=substr(p.id,1,length(p.id)-7)
+                WHERE p.kind='approval_part' AND p.id LIKE '%:orders'
+                AND (json_extract(p.payload,'$.source') IS NOT 'retina' OR
+                    (json_extract(p.payload,'$.mrn')=json_extract(c.payload,'$.case.mrn')
+                     AND json_extract(p.payload,'$.verify_code')=json_extract(c.payload,'$.case.verify_code')))""").fetchall()
         result = {}
         for key, content in documents:
             part = json.loads(content)

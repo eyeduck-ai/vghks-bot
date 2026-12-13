@@ -42,6 +42,17 @@ class ToolHandoffTests(unittest.TestCase):
         return self.work.review.handoff({"module": module, "source_module": source,
                                          "source_cohort_id": cohort, "mrns": ["TEST001"], **values})
 
+    def test_surgery_selection_transfers_only_selected_members_and_existing_evidence(self):
+        original = self.send(["TEST001", "TEST002"], module="surgery")["cohort"]
+        calls = list(BotSyntheticSDK.calls)
+        result = self.from_cohort(original["id"], source="surgery", module="retina", mrns=["TEST002"])
+        member, = result["cohort"]["members"]
+        self.assertEqual(member["mrn"], "TEST002")
+        self.assertEqual(member["handoff_sources"], original["members"][1]["handoff_sources"])
+        self.assertEqual(calls, BotSyntheticSDK.calls)
+        with self.assertRaises(ValueError):
+            self.from_cohort(original["id"], source="surgery", module="surgery")
+
     def test_accumulates_without_fetching_or_changing_task_snapshot(self):
         before = copy.deepcopy(self.work.review.db.get("task", self.task))
         calls = list(BotSyntheticSDK.calls)

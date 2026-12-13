@@ -14,6 +14,7 @@ input.clinical-zoom-input:focus-visible{outline:2px solid #177b86;outline-offset
 .patient-copy-fallback{width:min(100%,46ch)!important;min-height:25px!important;padding:2px 5px!important;font-size:12px!important}
 .review-identity-line :is(.patient-mrn-copy,.patient-copy-badge,.patient-age-badge){min-height:28px!important;padding:3px 8px!important;font-size:13px!important;font-weight:650;line-height:1.4;white-space:nowrap}
 .review-identity-line .patient-copy-fallback{min-height:28px!important;font-size:13px!important}
+.patient-workspace { --patient-restore-width: 16px; }
 .patient-workspace:is(.review-layout,.active) {
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -144,23 +145,37 @@ input.clinical-zoom-input:focus-visible{outline:2px solid #177b86;outline-offset
 .patient-rail-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 .patient-rail-toggle > .sidebar-arrow { width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-right: 5px solid currentColor; }
 
-.patient-workspace > .patient-rail-toggle[aria-expanded="false"] {
-  width: 16px !important;
-  min-width: 16px !important;
-  margin-left: 0;
-}
-
 .patient-rail-toggle[aria-expanded="false"] > .sidebar-arrow { border-right: 0; border-left: 5px solid currentColor; }
 
 @media (pointer:coarse) {
+  .patient-workspace { --patient-restore-width: 32px; }
   :root[data-density] .patient-rail-actions > button { min-height: 36px; }
-  .patient-workspace > .patient-rail-toggle,.patient-workspace > .patient-rail-toggle[aria-expanded="false"] { width: 44px !important; min-width: 44px !important; min-height: 44px !important; height: 44px; margin-left: -22px; }
-  .patient-workspace > .patient-rail-toggle[aria-expanded="false"] { margin-left: -10px; }
+  .patient-workspace > .patient-rail-toggle { width: 44px !important; min-width: 44px !important; min-height: 44px !important; height: 44px; margin-left: -22px; }
+}
+
+/* Fill the reserved column, including when long results scroll inside a tool frame. */
+@media (min-width:781px) {
+  .patient-workspace > .patient-rail-toggle[aria-expanded="false"] {
+    position: sticky;
+    top: 0;
+    align-self: stretch;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto;
+    max-height: 100dvh;
+    margin: 0;
+    background: var(--canvas,#f7f9f6);
+    box-shadow: inset -1px 0 var(--line,#dce6de);
+  }
+  .patient-workspace > .patient-rail-toggle[aria-expanded="false"]:is(:hover,:focus-visible) {
+    background: var(--selection-bg);
+    color: var(--green);
+  }
 }
 
 @media (max-width:780px) {
   .patient-rail { border-right: 0; border-bottom: 1px solid var(--line); }
-  .patient-workspace > .patient-rail-toggle,.patient-workspace > .patient-rail-toggle[aria-expanded="false"] {
+  .patient-workspace > .patient-rail-toggle {
     position: static;
     align-self: stretch;
     justify-self: stretch;

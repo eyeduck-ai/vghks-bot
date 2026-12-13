@@ -18,6 +18,12 @@ VGHKS-bot-data/
 **/VGHKS-OPD-data/
 **/VGHKS-calendar-data/
 **/VGHKS-calendar-monitor-data/
+**/Retina-data/
+**/Retina-demo/
+**/Retina-workspace/
+retina-patients.txt
+VGHKS-Retina-Downloader.exe
+Retina-*.zip
 *.sqlite
 *.sqlite-*
 *.sqlite3

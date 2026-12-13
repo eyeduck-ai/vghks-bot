@@ -5,6 +5,7 @@ import argparse
 import importlib.metadata
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import asdict
@@ -113,12 +114,39 @@ def write_windows_version(path, variant, filename):
     path.write_text(str(info), encoding="utf-8")
 
 
+def publish_retina(executable: Path, staging: Path):
+    """Publish only a complete copy, preserving a running viewer on Windows."""
+    target = executable.with_name("VGHKS-Retina.exe")
+    staged = staging / target.name
+    shutil.copyfile(executable, staged)
+    if file_sha256(staged) != file_sha256(executable):
+        raise OSError("視網膜分析執行檔複製後校驗失敗。")
+    try:
+        staged.replace(target)
+    except PermissionError:
+        # A running one-file viewer can be renamed but cannot be overwritten.
+        # Preserve that binary outside the temporary tree. Never stop its session.
+        if sys.platform != "win32" or not target.is_file() or target.is_symlink():
+            raise
+        previous = ROOT / ".build" / f"VGHKS-Retina-{staging.name}.previous"
+        target.rename(previous)
+        try:
+            staged.rename(target)
+        except OSError:
+            previous.rename(target)
+            raise
+        print(f"Previous viewer retained at {previous}")
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--retina", action="store_true", help="Also create the offline retina entry point")
     parser.add_argument("--defaults", type=Path, help="Optional private JSON defaults to embed")
     parser.add_argument("--variant", choices=("all", *BIOMETRY_EXECUTABLES), default="all",
                         help="Build standard and offline OCR executables, or select lite or full")
     args = parser.parse_args()
+    if args.retina and args.variant == "lite":
+        parser.error("視網膜獨立分析器請搭配 --variant full。")
     if sys.platform != "win32":
         parser.error("請在 Windows 上建置 Windows EXE。")
     source = args.defaults or ROOT / "vghks_bot" / "defaults.json"
@@ -154,6 +182,8 @@ def main():
             subprocess.run([*command, "--name", Path(filename).stem, *pdf_flags(variant), str(ROOT / "run.py")],
                            cwd=ROOT, env=environment, check=True)
             executable = ROOT / "dist" / filename
+            if args.retina and variant == "full":
+                publish_retina(executable, Path(directory))
             print(f"Built {executable.name}: {executable.stat().st_size / (1024 * 1024):.1f} MiB")
 
 

@@ -144,7 +144,12 @@ async function main() {
   context.currentCohort={...context.currentCohort,id:"e".repeat(32)};ui.layout();
   assert.equal(handoffCheck("TEST001").checked,false,"new cohort inherited handoff selection");
   $("#analysisView").value="surgery";ui.layout();const beforeSurgeryUpdates=updates.length;
-  assert.equal($("#analysisPatientActions").hidden,true);
+  assert.equal($("#analysisPatientActions").hidden,false);
+  handoffCheck("TEST002").checked=true;handoffCheck("TEST002").emit("change");
+  $("#analysisHandoffSelected").emit("click");
+  assert.equal(posted.at(-1).message.module,"surgery");
+  assert.deepEqual(Array.from(posted.at(-1).message.mrns),["TEST002"]);
+  assert.deepEqual(surgeryFocus,[],"checking a patient changed the surgery editor");
   await patientButton("TEST001").click();
   assert.deepEqual(surgeryFocus,["TEST001"]);assert.equal(updates.length,beforeSurgeryUpdates,"surgery navigation rebuilt unsaved candidate editors");assert.equal(calls.length,beforeRetinaCalls);
   assert.equal(patientButton("TEST001").getAttribute("aria-current"),"true");

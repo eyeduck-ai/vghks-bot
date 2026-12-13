@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>視網膜資料下載 · VGHKS</title>
+<style>
+:root {
+  --ink:#1c342b; --muted:#52665c; --edge:#d7e1d9; --outline:#879b8e;
+  --green:#225b49; --mint:#e7f0ea; --danger:#8b342d; --amber:#884812;
+  font:15px/1.5 "Segoe UI","Microsoft JhengHei UI","Microsoft JhengHei",sans-serif;
+  color:var(--ink); background:#f4f7f4; font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,p,ol {margin:0}
+h1 {font-size:1.23rem; letter-spacing:.02em}
+h2 {font-size:1.06rem}
+.muted,small,footer {color:var(--muted);font-size:.9rem}
+small {display:block}
+button,input,select {font:inherit;color:inherit;border:1px solid var(--outline);padding:7px 11px;border-radius:7px;background:white;min-height:38px}
+button {font-weight:600;cursor:pointer;display:inline-flex;gap:7px;align-items:center;justify-content:center}
+button:hover:enabled {background:var(--mint);border-color:var(--green)}
+button:disabled {cursor:default;opacity:.55}
+.primary {background:var(--green);color:white;border-color:var(--green)}
+.primary:hover:enabled {background:#174638}
+input {min-width:0;width:100%}
+input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;flex:none;accent-color:var(--green);cursor:pointer}
+:focus-visible {outline:2px solid #28735c;outline-offset:3px}
+.wrap {width:min(1080px,96%);margin:auto}
+.line {display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap}
+.apart {justify-content:space-between}
+header {background:white;border-bottom:1px solid var(--edge)}
+header>.wrap {min-height:62px;padding-block:10px}
+.brand {gap:9px}
+.brand b {color:var(--green);font-size:1.05rem;letter-spacing:.025em}
+.brand h1 {padding-left:12px;border-left:1px solid var(--edge)}
+#exit {color:var(--danger);background:transparent;border-color:#bd938b;font-size:.91rem}
+#exit:hover {background:#f9efeb}
+main {padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#steps {display:flex;list-style:none;padding:0}
+#steps li {display:flex;align-items:center;gap:8px;font-weight:600;color:var(--muted);font-size:.95rem}
+#steps li:not(:last-child){flex:1}
+#steps li:not(:last-child)::after {content:"";flex:1;background:var(--edge);height:2px;margin:0 12px 0 4px}
+#steps span {width:26px;height:26px;display:grid;place-items:center;background:white;border:1px solid var(--edge);border-radius:50%}
+#steps .passed::after {background:#8cb4a1!important}
+#steps .passed span {background:var(--mint);border-color:#98bdab}
+#steps [aria-current] {color:var(--green)}
+#steps [aria-current] span {background:var(--green);border-color:var(--green);color:white}
+.panel {border:1px solid var(--edge);background:white;border-radius:9px;overflow:hidden}
+.inset {padding:16px 20px}
+#work {border-top:3px solid var(--green);display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#status {display:flex;gap:4px;flex-direction:column;flex:1;min-width:min(100%,260px)}
+#message,#notice,#output,#folder {overflow-wrap:anywhere}
+#message {white-space:pre-line}
+#notice,.failed {color:var(--danger);background:#fdf0ec;padding:10px 13px;border-radius:6px}
+#notice {border:1px solid #debbb0}
+#login {display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+#login label {font-weight:600}
+#login input {display:block;margin-top:4px;font-weight:400}
+#accessReason {display:block;width:100%;margin-top:5px}
+#accessPanel .line {margin-top:12px}
+#accessPatient {color:var(--green)}
+progress {display:block;width:100%;accent-color:var(--green);height:8px}
+.toolbar {border-top:1px solid var(--edge);padding-top:12px;margin-top:12px}
+#filter {max-width:310px;flex:1 1 180px}
+#options {margin:10px 0 0;max-height:clamp(150px,34vh,380px);overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));border:1px solid var(--edge);border-radius:6px;align-items:stretch}
+#options label {min-height:43px;display:flex;gap:10px;align-items:center;cursor:pointer;padding:8px 12px;border-bottom:1px solid var(--edge)}
+#options label:hover,#options label:has(:checked) {background:#f0f6f1}
+#options label:focus-within {box-shadow:inset 0 0 0 2px var(--green)}
+#options span {flex:1;overflow-wrap:anywhere}
+#options label:has(:checked) span {font-weight:600;color:var(--green)}
+#options small {white-space:nowrap}
+#empty {margin-top:8px}
+#selected {font-weight:600}
+#summary {border-top:1px solid var(--edge);background:#f8faf8;padding:10px 20px;display:flex;gap:6px 24px;flex-wrap:wrap;color:var(--muted);font-size:.92rem}
+#summary b {color:var(--ink);margin-left:5px}
+#summary .missing,.missing {color:var(--amber);font-weight:700}
+#problems details {border-top:1px solid var(--edge);padding:8px 20px;background:#fffaf1}
+#problems summary {cursor:pointer;color:var(--amber);font-size:.92rem;font-weight:600}
+#problems ul {margin:5px 0;padding-left:22px;overflow-wrap:anywhere;font-size:.91rem}
+.caution {display:flex;gap:8px;color:#76410c;align-items:baseline}
+.caution strong {white-space:nowrap}
+#output {background:var(--mint);border-radius:6px;padding:11px 14px;font-weight:600;user-select:all}
+#folder {user-select:all}
+.table-head {padding:13px 20px}
+table {border-collapse:collapse;width:100%;font-size:.94rem}
+th,td {padding:9px 10px;border-top:1px solid var(--edge);text-align:right}
+th:first-child {text-align:left;padding-left:20px}
+thead th {font-size:.88rem;font-weight:600;color:var(--muted);background:#f5f8f5;white-space:nowrap}
+th:last-child,td:last-child {text-align:left;padding-left:20px;padding-right:20px;overflow-wrap:anywhere;max-width:260px}
+tbody th {letter-spacing:.015em}
+tbody th small {display:block;font-size:.76rem;color:var(--muted);font-weight:400;letter-spacing:0}
+tbody tr:hover {background:#f9fbfa}
+footer {display:grid;gap:7px}
+#demo {background:#fff3ce;color:#72420b;padding:8px 12px;font-weight:600;border-radius:6px}
+@media(max-width:860px) {
+  .inset,.table-head {padding:13px}
+  #summary {padding:10px 13px}
+  th,td {padding:8px 6px}
+  th:first-child {padding-left:12px}
+  th:last-child,td:last-child {max-width:160px;padding-inline:12px}
+}
+@media(max-width:720px) {
+  .wrap {width:calc(100% - 24px)}
+  #steps li {flex-direction:column;flex:1;text-align:center;gap:3px;font-size:.88rem}
+  #steps li::after {display:none}
+  #login {grid-template-columns:1fr 1fr}
+  #start {grid-column:1/-1}
+  table,tbody {display:block}
+  thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  tbody tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 12px;border-top:1px solid var(--edge);gap:5px}
+  tbody th,tbody td {border:none;padding:0!important;text-align:left}
+  tbody th {grid-area:1/1/2/3}
+  tbody td:last-child {grid-area:1/3/2/5;text-align:right;max-width:none}
+  td[data-title]::before {content:attr(data-title);display:block;color:var(--muted);font-weight:400;font-size:.82rem}
+}
+@media(max-width:500px) {
+  main {gap:10px;padding-top:12px}
+  .brand b,#exit svg {display:none}
+  .brand h1 {font-size:1.05rem;border:0;padding:0}
+  #exit {padding:5px 9px}
+  #steps li {font-size:.8rem}
+  #login {grid-template-columns:minmax(0,1fr)}
+  #filter,#download {max-width:none;width:100%}
+  .caution {display:block}
+}
+@media(pointer:coarse) {
+  button,input,select,#options label {min-height:44px}
+  input,select {font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){progress{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap line apart">
+    <div class="brand line">
+      <svg width="31" height="31" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="16" fill="#225c4d"/>
+        <path d="M27 15l-6 34m22-34l-6 34M15 26h36M13 39h36" stroke="white" stroke-width="5"/>
+      </svg>
+      <b>VGHKS</b><h1>視網膜資料下載</h1>
+    </div>
+    <button id="exit" disabled>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="M12 3v9M6 7a8 8 0 1 0 12 0"/></svg>
+      結束程式
+    </button>
+  </div>
+</header>
+<main class="wrap">
+  <div id="demo" hidden>離線示範　使用模擬資料，未連線院內系統。</div>
+  <ol id="steps" aria-label="作業流程">
+    <li><span>1</span>登入掃描</li>
+    <li><span>2</span>選擇附件</li>
+    <li><span>3</span>低速下載</li>
+    <li><span>4</span>匯出 ZIP</li>
+  </ol>
+  <p id="notice" role="alert" hidden></p>
+  <section class="panel inset" id="work" aria-labelledby="heading">
+    <div class="line apart">
+      <div id="status" role="status">
+        <h2 id="heading">正在連線本機下載器…</h2>
+        <p id="message" class="muted"></p>
+      </div>
+      <div class="line">
+        <button id="pause" hidden>暫停</button>
+        <button class="primary" id="resume" hidden>繼續作業</button>
+        <button id="relogin" aria-controls="login" aria-expanded="false" hidden>重新登入補抓</button>
+        <button class="primary" id="export" hidden>匯出未加密 ZIP</button>
+      </div>
+    </div>
+    <progress id="working" aria-label="作業進行中" hidden></progress>
+    <form id="login" method="post" autocomplete="off" hidden>
+      <label>院內 Portal 帳號<input id="username" maxlength="80" required spellcheck="false" autocomplete="off" autocapitalize="none"></label>
+      <label>密碼<input id="password" type="password" maxlength="512" autocomplete="off" required></label>
+      <button type="submit" class="primary" id="start">登入並掃描</button>
+      <small style="grid-column:1/-1">密碼只用於本次登入。重新開啟時請使用同一帳號，已下載的資料可接續使用。</small>
+    </form>
+    <div id="accessPanel" hidden>
+      <label for="accessReason"><strong id="accessPatient"></strong>　請按實際用途選擇院方列出的調閱原因</label>
+      <select id="accessReason" autocomplete="off"></select>
+      <div class="line apart">
+        <small>若無適用項目或不確定是否獲授權，請略過這位病人。</small>
+        <div class="line">
+          <button id="skipAccess">略過這位</button>
+          <button type="button" class="primary" id="access" disabled>送出調閱原因</button>
+        </div>
+      </div>
+    </div>
+    <div id="choose" hidden>
+      <div class="line apart">
+        <input type="search" id="filter" placeholder="搜尋檢查名稱" aria-label="搜尋檢查名稱" autocomplete="off">
+        <div class="line">
+          <button id="defaults">恢復預設</button>
+          <button id="clear">清除勾選</button>
+        </div>
+      </div>
+      <div id="options" role="group" aria-label="要下載完整影像與 PDF 的檢查"></div>
+      <p id="empty" class="muted" hidden></p>
+      <div class="toolbar line apart">
+        <div>
+          <p id="selected" role="status"></p>
+          <small>筆數為醫囑數。選取的檢查會下載整份報告、全部影像與 PDF。</small>
+        </div>
+        <button class="primary" id="download">確認下載</button>
+      </div>
+    </div>
+    <p id="output" hidden></p>
+  </section>
+  <section class="panel" id="cohort" aria-labelledby="cohortTitle" hidden>
+    <div class="line apart table-head">
+      <h2 id="cohortTitle">眼科門診全歷史</h2>
+      <span class="muted">逐筆查詢，每次間隔 2–4 秒</span>
+    </div>
+    <table aria-labelledby="cohortTitle">
+      <thead><tr><th scope="col">病歷號</th><th scope="col">就診</th><th scope="col">SOAP</th><th scope="col">數值</th><th scope="col">醫囑</th><th scope="col">影像</th><th scope="col">PDF</th><th scope="col">手術</th><th scope="col">審查</th><th scope="col">缺漏</th><th scope="col">進度</th></tr></thead>
+      <tbody id="patients"></tbody>
+    </table>
+    <div id="problems" aria-label="各病人缺漏明細"></div>
+    <div id="summary">
+      <span>院內請求<b id="requests">0</b></span>
+      <span>使用快取<b id="cached">0</b></span>
+      <span>待核對<b id="issues">0</b></span>
+    </div>
+  </section>
+  <footer>
+    <p>固定收集歷年眼科門診 SOAP、數值、醫囑清單、IVI 手術及審查資料。掃描後可加選檢查附件。</p>
+    <p class="caution"><strong>ZIP 未加密</strong>本機資料及壓縮檔含可識別的病歷，請僅在獲授權的環境保存和移轉。</p>
+    <p id="location" hidden>儲存位置　<span id="folder"></span></p>
+  </footer>
+</main>
+<script>
+"use strict";
+(() => {
+  const byId = id => document.getElementById(id);
+  let token = location.hash.slice(1);
+  if (token) history.replaceState(null, "", location.pathname);
+  const phases = {
+    idle: [0, "登入後掃描歷年醫囑"],
+    scan: [0, "正在掃描就診與醫囑清單"],
+    access: [0, "院方要求確認調閱原因"],
+    choose: [1, "選擇要下載附件的檢查"],
+    download: [2, "正在下載歷年資料"],
+    paused: [2, "作業已暫停"],
+    ready: [3, "請核對各病人的下載結果"],
+    export: [3, "正在打包 ZIP"],
+    done: [3, "ZIP 已匯出"],
+    error: [0, "作業中斷，請重新登入"]
+  };
+  const counts = ["visits","soap","numeric","orders","images","pdfs","surgeries","reviews","issues"];
+  const buttons = ["start","pause","resume","download","export","exit","relogin"];
+  let phase = "", step = 0, pending = false, timer, revision = 0;
+  let optionKey = "", patientKey = "", entries = [], access = null;
+  const disclosures = new Map();
+
+  function show(id, visible) {
+    byId(id).hidden = !visible;
+  }
+  function text(id, value) {
+    const element = byId(id);
+    if (element.textContent !== String(value)) element.textContent = value;
+  }
+  function notice(message) {
+    text("notice", message);
+    show("notice", !!message);
+  }
+  function setBusy(busy) {
+    pending = busy;
+    for (const id of buttons) byId(id).disabled = busy;
+    byId("skipAccess").disabled = busy;
+    byId("accessReason").disabled = busy;
+    updateAccess();
+  }
+  function updateAccess() {
+    byId("access").disabled = pending || !access || !byId("accessReason").value;
+  }
+  function renderAccess(next) {
+    show("accessPanel", !!next);
+    if (JSON.stringify(next) === JSON.stringify(access)) return;
+    access = next;
+    text("accessPatient", next ? "病歷號 " + next.mrn : "");
+    const select = byId("accessReason");
+    select.replaceChildren(new Option("請選擇調閱原因", ""));
+    if (next) {
+      for (const {label,code} of next.options) {
+        const caption = (label || "").trim();
+        const option = new Option(caption || "院方未提供用途說明", code);
+        option.disabled = !caption || !code;
+        select.add(option);
+      }
+    }
+    select.value = "";
+    updateAccess();
+  }
+  function renderPatients(state) {
+    const key = JSON.stringify([state.phase === "idle", state.patients]);
+    if (key === patientKey) return;
+    patientKey = key;
+    const rows = state.patients.map(patient => {
+      const tr = document.createElement("tr");
+      const mrn = document.createElement("th");
+      mrn.scope = "row";
+      mrn.textContent = patient.mrn;
+      if (patient.date_range?.length) {
+        const span = document.createElement("small");
+        span.textContent = patient.date_range.join(" ～ ");
+        mrn.append(span);
+      }
+      tr.append(mrn);
+      counts.forEach((field, index) => {
+        const td = tr.insertCell();
+        td.dataset.title = byId("cohort").querySelector("thead tr").cells[index + 1].textContent;
+        td.textContent = state.phase === "idle" ? "—" : patient[field] ?? "—";
+        if (field === "issues" && patient[field] > 0) td.className = "missing";
+      });
+      tr.insertCell().textContent = patient.status || "等待中";
+      return tr;
+    });
+    byId("patients").replaceChildren(...rows);
+    const affected = new Set();
+    for (const {mrn,problems} of state.patients) {
+      if (!problems?.length) continue;
+      affected.add(mrn);
+      // Preserve the open state and keyboard focus across progress updates.
+      if (!disclosures.has(mrn)) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "查看病歷號 " + mrn + " 的缺漏原因";
+        details.append(summary, document.createElement("ul"));
+        byId("problems").append(details);
+        disclosures.set(mrn, details);
+      }
+      const list = disclosures.get(mrn).querySelector("ul");
+      list.replaceChildren(...problems.map(reason => {
+        const li = document.createElement("li");
+        li.textContent = reason;
+        return li;
+      }));
+    }
+    for (const [mrn,details] of disclosures) {
+      if (!affected.has(mrn)) {
+        details.remove();
+        disclosures.delete(mrn);
+      }
+    }
+    show("cohort", rows.length > 0);
+  }
+  function selected() {
+    return entries.filter(item => item.input.checked);
+  }
+  function updateOptions() {
+    const query = byId("filter").value.trim().toLowerCase();
+    let visible = 0;
+    for (const item of entries) {
+      item.label.hidden = !item.name.toLowerCase().includes(query);
+      if (!item.label.hidden) visible++;
+    }
+    show("options", visible > 0);
+    show("empty", !visible);
+    text("empty", entries.length ? "沒有符合的檢查。清除搜尋可查看全部項目。" : "未找到可加選的附件，仍可下載固定資料。");
+    const chosen = selected();
+    const total = chosen.reduce((sum, item) => sum + item.count, 0);
+    text("selected", chosen.length ? "已選 " + chosen.length + " 項檢查，共 " + total + " 筆醫囑" : "僅下載固定資料");
+  }
+  function renderOptions(options) {
+    // Keep unsent selections and keyboard focus intact when the next state arrives.
+    const key = JSON.stringify(options);
+    if (key === optionKey) return;
+    optionKey = key;
+    byId("filter").value = "";
+    entries = [...options].sort((a,b) => Number(b.selected) - Number(a.selected)).map(item => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = item.name;
+      input.checked = input.defaultChecked = !!item.selected;
+      const name = document.createElement("span");
+      name.textContent = item.name;
+      const count = document.createElement("small");
+      count.textContent = item.count + " 筆";
+      label.append(input, name, count);
+      return {name:item.name, count:item.count, label, input};
+    });
+    byId("options").replaceChildren(...entries.map(item => item.label));
+    updateOptions();
+  }
+  function render(state) {
+    if (!Object.hasOwn(phases, state.phase)) throw new Error("state");
+    const changed = state.phase !== phase;
+    phase = state.phase;
+    if (phase !== "paused" && phase !== "access") step = phases[phase][0];
+    document.querySelectorAll("#steps li").forEach((li, index) => {
+      li.classList.toggle("passed", index < step || phase === "done");
+      if (index === step) li.setAttribute("aria-current","step");
+      else li.removeAttribute("aria-current");
+    });
+    const active = phase === "scan" || phase === "download";
+    show("demo", state.demo);
+    show("working", active || phase === "export");
+    show("pause", active);
+    show("resume", phase === "paused");
+    show("export", phase === "ready");
+    show("relogin", phase === "ready");
+    show("choose", phase === "choose");
+    renderAccess(phase === "access" ? state.access : null);
+    if (changed) {
+      show("login", phase === "idle" || phase === "error");
+      if (state.demo) byId("username").value = byId("password").value = "demo";
+      byId("relogin").setAttribute("aria-expanded","false");
+      if (phase !== "choose") optionKey = "";
+    }
+    text("heading", phases[phase][1]);
+    text("message", state.message || "");
+    show("message", !!state.message);
+    byId("status").classList.toggle("failed", phase === "error");
+    text("folder", state.folder || "");
+    show("location", !!state.folder);
+    text("output", state.output || "");
+    show("output", phase === "done" && !!state.output);
+    for (const field of ["requests","cached","issues"]) text(field, state[field] ?? 0);
+    byId("issues").classList.toggle("missing", state.issues > 0);
+    renderPatients(state);
+    if (phase === "choose") renderOptions(state.options);
+  }
+  function endSession(message) {
+    token = "";
+    clearTimeout(timer);
+    byId("login").reset();
+    byId("exit").disabled = true;
+    const info = document.createElement("p");
+    info.className = "panel inset";
+    info.textContent = message;
+    document.querySelector("main").replaceChildren(info);
+  }
+  async function request(action, payload = {}) {
+    if (!token || pending) return;
+    clearTimeout(timer);
+    const ticket = ++revision;
+    const command = action !== "state";
+    if (command) {
+      setBusy(true);
+      notice("");
+    }
+    try {
+      const response = await fetch("/api/" + action, {
+        method:"POST", credentials:"omit", cache:"no-store", redirect:"error",
+        headers:{"Content-Type":"application/json", "X-Token":token}, body:JSON.stringify(payload)
+      });
+      if (ticket !== revision) return;
+      if (response.status === 403 || response.status === 401) {
+        endSession("本機連線已失效。請使用下載器開啟的原始網址，或重新啟動 EXE。");
+        return;
+      }
+      if (response.ok && action === "exit") {
+        endSession("下載器已結束。可以關閉此分頁。");
+        return;
+      }
+      const body = await response.json();
+      if (ticket !== revision) return;
+      if (!response.ok || body.error) {
+        notice(body.error || "無法完成操作，請確認下載器仍在執行。");
+        return;
+      }
+      if (command || byId("notice").dataset.connection === "lost") {
+        notice("");
+        delete byId("notice").dataset.connection;
+      }
+      render(body);
+    } catch {
+      if (ticket !== revision) return;
+      byId("notice").dataset.connection = "lost";
+      notice("無法連線本機下載器，正在重試。若已結束程式，請關閉此分頁。");
+    } finally {
+      if (ticket === revision && token) {
+        setBusy(false);
+        timer = setTimeout(() => request("state"), 1000);
+      }
+    }
+  }
+  byId("login").addEventListener("submit", event => {
+    event.preventDefault();
+    const username = byId("username").value.trim();
+    if (!username) {
+      byId("username").focus();
+      return;
+    }
+    const password = byId("password").value;
+    byId("password").value = "";
+    request("start", {username,password});
+  });
+  byId("relogin").onclick = () => {
+    const opening = byId("login").hidden;
+    show("login", opening);
+    if (opening && !byId("demo").hidden) byId("username").value = byId("password").value = "demo";
+    byId("relogin").setAttribute("aria-expanded", String(opening));
+    if (opening) byId("username").focus();
+    else byId("password").value = "";
+  };
+  byId("options").onchange = byId("filter").oninput = updateOptions;
+  byId("accessReason").onchange = updateAccess;
+  byId("access").onclick = () => {
+    const code = byId("accessReason").value;
+    if (access && code) request("access", {id:access.id, code});
+  };
+  byId("skipAccess").onclick = () => {
+    if (access) request("access", {id:access.id, code:""});
+  };
+  for (const action of ["defaults","clear"]) {
+    byId(action).onclick = () => {
+      byId("filter").value = "";
+      entries.forEach(({input}) => {input.checked = action === "defaults" && input.defaultChecked;});
+      updateOptions();
+    };
+  }
+  byId("download").onclick = () => request("download", {selected:selected().map(item => item.name)});
+  for (const action of ["pause","resume","export"]) byId(action).onclick = () => request(action);
+  byId("exit").onclick = () => {
+    if (["scan","access","download","export"].includes(phase) && !confirm("作業尚未完成，確定要結束程式嗎？")) return;
+    request("exit");
+  };
+  if (token) request("state");
+  else endSession("此頁面缺少本機連線資訊。請使用下載器開啟的原始網址，或重新啟動 EXE。");
+})();
+</script>
+</body>
+</html>

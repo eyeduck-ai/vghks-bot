@@ -18,63 +18,28 @@ from vghks_sdk.parsing.prq import parse_patient_identity, require_patient_contex
 from .clinical_identity import verified_visit_cases
 from .connection_state import failure_state, readiness_error, require_ready, stored_error_info
 from .diagnostics import failure_details, operation_query_context
-from .encoding import observe_prq_decoding, text_encoding_notice
+from .encoding import ClinicalTransport, observe_prq_decoding, text_encoding_notice
 from .jobs import BusyError
 from .patient_lookup import get_demographics
+from .performance import Performance
+from .request_scheduler import AcquisitionDeferred, ToolFocus
+from .request_scheduler import NetworkGate as NetworkGate
 from .scanner import Cancelled, safe_failure
 from .settings import timestamp
+from .tool_policy import IDLE_JOBS
 
 _PRQ_TEXT_OPERATIONS = {("opd", "get_doctor_patients"): "opd", ("records", "get_soap"): "soap"}
-
-
-class AcquisitionDeferred(Exception):
-    """An unsent shared background read yielded to a foreground acquisition."""
-
-
-class NetworkGate:
-    def __init__(self, maximum=3):
-        self.maximum, self.active = maximum, 0
-        self.condition = threading.Condition()
-
-    def set_limit(self, value):
-        if type(value) is not int or not 1 <= value <= 4:
-            raise ValueError("同時連線帳號數需為 1–4。")
-        with self.condition:
-            self.maximum = value
-            self.condition.notify_all()
-
-    @contextmanager
-    def slot(self, *, deadline=None, cancel=None, defer=None):
-        with self.condition:
-            deadline = deadline if deadline is not None else monotonic() + 30
-            while self.active >= self.maximum:
-                if cancel is not None and cancel.is_set():
-                    raise Cancelled()
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise BusyError("等待院內連線名額逾時，請稍後重試；目前查詢仍在執行。")
-                if defer and defer():
-                    raise AcquisitionDeferred()
-                self.condition.wait(min(remaining, .2))
-            if cancel is not None and cancel.is_set():
-                raise Cancelled()
-            if defer and defer():
-                raise AcquisitionDeferred()
-            self.active += 1
-        try:
-            yield
-        finally:
-            with self.condition:
-                self.active -= 1
-                self.condition.notify_all()
 
 
 class AccountGateway:
     def __init__(self, factory, gate):
         self.factory, self.gate = factory, gate
+        self.performance = Performance()
+        self.pending_access = threading.Event()
         self.lock = threading.RLock()
         self.condition = threading.Condition()
         self.foreground_waiters = 0
+        self.focus = ToolFocus()
         self.local = threading.local()
         self._last_response_at = ""
         self.connection = self.manager = self.settings = None
@@ -91,6 +56,15 @@ class AccountGateway:
         self.password_status = {}
         self.auth_generation = 0
         self.wait_timeout = 30.0
+
+    def is_focused(self, kind):
+        return self.focus.matches(kind)
+
+    def set_focus(self, values):
+        self.focus.update(values)
+        with self.gate.condition:
+            self.gate.condition.notify_all()
+        return {"ok": True}
 
     @contextmanager
     def task_context(self, task_id, kind, cancel=None, *, acquisition_id=""):
@@ -254,82 +228,88 @@ class AccountGateway:
 
     @contextmanager
     def foreground(self):
+        previous = getattr(self.local, "foreground", False)
         self.local.foreground = True
         try:
-            yield
+            with self.gate.foreground():
+                yield
         finally:
-            self.local.foreground = False
+            self.local.foreground = previous
 
     @contextmanager
-    def query_priority(self, probe, defer=None):
-        """Allow a queued shared read to inherit a newly joined foreground user."""
+    def query_priority(self, probe, defer=None, *, focused=None):
+        """Inherit interactive and focused subscribers without changing the producer's audit context."""
         previous = getattr(self.local, "priority_probe", None)
         previous_defer = getattr(self.local, "defer_probe", None)
+        previous_focused = getattr(self.local, "focused_probe", None)
         self.local.priority_probe = probe
         self.local.defer_probe = defer
+        self.local.focused_probe = focused
         try:
             yield
         finally:
             self.local.priority_probe = previous
             self.local.defer_probe = previous_defer
+            self.local.focused_probe = previous_focused
 
     @contextmanager
     def serial(self):
+        """Queue before taking the session lock so unsent jobs can be overtaken."""
         probe = getattr(self.local, "priority_probe", None)
         defer = getattr(self.local, "defer_probe", None)
-        front = bool(getattr(self.local, "foreground", False) or probe and probe())
+        front = bool(getattr(self.local, "foreground", False))
+        task = getattr(self.local, "task", {})
+        direct = front or not task
         cancel = getattr(self.local, "cancel", None)
-        deadline = monotonic() + self.wait_timeout
-        acquired, registered = False, False
+        # A cancellable background workflow can spend minutes yielding to a
+        # clinician. This is not an SDK timeout or a failed hospital request.
+        deadline = None if not direct and cancel is not None and not (probe and probe()) else monotonic() + self.wait_timeout
+        registered = False
+
         def should_defer():
-            return bool(defer and not (getattr(self.local, "foreground", False) or probe and probe()) and defer())
-        def check_wait():
-            if cancel is not None and cancel.is_set():
-                raise Cancelled()
-            if monotonic() >= deadline:
-                raise BusyError("此帳號仍有查詢占用連線，等待逾時；請稍後重試或先暫停該任務。")
-            if should_defer():
-                raise AcquisitionDeferred()
+            return bool(defer and not (front or probe and probe()) and defer())
+
+        def waiting(value):
+            nonlocal registered
+            if registered != value:
+                with self.condition:
+                    registered = value
+                    self.foreground_waiters += 1 if value else -1
+                    self.condition.notify_all()
+
         try:
-            with self.condition:
-                if front:
-                    self.foreground_waiters += 1
-                    registered = True
-                    self.condition.notify_all()
-                else:
-                    while self.foreground_waiters:
-                        if probe and probe():
-                            front = True
-                            self.foreground_waiters += 1
-                            registered = True
-                            self.condition.notify_all()
-                            break
-                        check_wait()
-                        self.condition.wait(min(.2, max(0, deadline - monotonic())))
-            while not acquired:
-                check_wait()
-                if not front and probe and probe():
-                    with self.condition:
-                        front = True
-                        self.foreground_waiters += 1
-                        registered = True
-                        self.condition.notify_all()
-                acquired = self.lock.acquire(timeout=min(.2, max(0, deadline - monotonic())))
-            if registered:
-                with self.condition:
-                    self.foreground_waiters -= 1
-                    registered = False
-                    self.condition.notify_all()
-            check_wait()
-            with self.gate.slot(deadline=deadline, cancel=cancel, defer=should_defer):
-                yield
+            waiting(bool(front or probe and probe()))
+            with self.gate.slot(deadline=deadline, cancel=cancel, defer=should_defer, owner=self,
+                                foreground=direct or probe or False, background=not direct,
+                                kind=task.get("task_kind", ""), focused=getattr(self.local, "focused_probe", None),
+                                reserve_gaps=task.get("task_kind") in IDLE_JOBS):
+                if deadline is None:
+                    deadline = monotonic() + self.wait_timeout
+                # Gate ownership serializes hospital traffic. The separate
+                # session lock also coordinates local close/logout operations.
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled()
+                    if should_defer():
+                        raise AcquisitionDeferred()
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise BusyError("此帳號仍有查詢占用連線，等待逾時；請稍後重試或先暫停該任務。")
+                    if self.lock.acquire(timeout=min(.1, remaining)):
+                        break
+                    if probe and probe():
+                        waiting(True)
+                try:
+                    waiting(False)
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled()
+                    if should_defer():
+                        raise AcquisitionDeferred()
+                    yield
+                finally:
+                    self.lock.release()
         finally:
-            if registered:
-                with self.condition:
-                    self.foreground_waiters -= 1
-                    self.condition.notify_all()
-            if acquired:
-                self.lock.release()
+            waiting(False)
 
     def login(self, settings):
         with self.serial():
@@ -349,6 +329,8 @@ class AccountGateway:
         self.settings = settings
         self.manager = self.factory(settings)
         runtime = getattr(self.manager, "_runtime", None)
+        if isinstance(getattr(runtime, "transport", None), ClinicalTransport):
+            self.gate.bind(runtime.transport, self)
         if runtime is not None and self.recorder_factory:
             self.recorder = self.recorder_factory()
             self.recorder.set_context(getattr(self.local, "trace_context", {}))
@@ -409,6 +391,7 @@ class AccountGateway:
 
     def _close(self, error=None):
         self.online = False
+        self.focus = ToolFocus()
         self.auth_generation = 0
         if error is None:
             self.connection_error = None

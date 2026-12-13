@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from .bot import BotApplication
 from .database_format import FORMAT, MANIFEST, manifest
+from .retina_schema import check_retina_schema
 from .scanner import create_sdk
 from .settings import timestamp
 from .storage import StorageError, atomic_json, read_json
@@ -85,8 +87,10 @@ def inspect_database(directory):
     return {**info, **counts, "path": str(directory), "size": total}
 
 
-def check_sqlite(db):
-    if db.execute("PRAGMA user_version").fetchone()[0] != FORMAT:
+def check_sqlite(db, *, retina_file=""):
+    if retina_file:
+        check_retina_schema(db, cache=retina_file == "history.sqlite")
+    elif db.execute("PRAGMA user_version").fetchone()[0] != FORMAT:
         raise StorageError("SQLite 格式不相容，本版不讀取或升級舊格式。")
     if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
         raise StorageError("資料庫完整性檢查未通過，來源不會被修改。")
@@ -123,7 +127,7 @@ def source_lock(directory, owned=False):
             handle.close()
 
 
-def copy_database(source, destination, *, name, snapshot=False, owned=False, preserve_id=False):
+def copy_database(source, destination, *, name, snapshot=False, owned=False, preserve_id=False, performance=None):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if destination == source or destination.is_relative_to(source) or source.is_relative_to(destination):
         raise ValueError("副本目錄不能與來源相同、互相包含。")
@@ -138,13 +142,23 @@ def copy_database(source, destination, *, name, snapshot=False, owned=False, pre
             for path in list(safe_files(source)):
                 if path.name in {".lock", MANIFEST} or path.name.endswith(("-wal", "-shm", "-journal")):
                     continue
-                target = staging / path.relative_to(source)
+                relative = path.relative_to(source)
+                target = staging / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if path.suffix == ".sqlite3":
+                # Only the two known account-local IVI files may predate
+                # user_version. Their table layouts must also match exactly.
+                retina_file = path.name if re.fullmatch(
+                    r"accounts/[0-9a-f]{32}/Retina-workspace/(retina\.sqlite3|acquisition/cache/[0-9a-f]{32}/history\.sqlite)",
+                    relative.as_posix()) else ""
+                if path.suffix == ".sqlite3" or retina_file:
                     with readonly_connection(path) as src, closing(sqlite3.connect(target)) as dst:
-                        check_sqlite(src)
+                        check_sqlite(src, retina_file=retina_file)
                         src.backup(dst)
-                        check_sqlite(dst)
+                        if owned and performance and path in performance:
+                            performance[path].include_pending(dst)
+                        if retina_file == "retina.sqlite3":
+                            dst.execute(f"PRAGMA user_version={FORMAT}")
+                        check_sqlite(dst, retina_file=retina_file)
                 else:
                     shutil.copy2(path, target)
             if stamp(source) != before:
@@ -234,7 +248,8 @@ class DatabaseManager:
         if not self.current:
             return
         for work in self.current.workspaces.values():
-            if not work.idle.is_set() or work.review.foreground or work.analysis.sheet_busy:
+            if (not work.idle.is_set() or work.review.foreground or work.analysis.sheet_busy
+                    or work.retina.busy()):
                 raise ValueError("請先暫停所有帳號的任務，並等待目前查詢完成，再操作資料庫。")
 
     def entry(self, key):
@@ -258,6 +273,12 @@ class DatabaseManager:
         with self.current.lock if self.current else nullcontext():
             return self._open_entry(key, readonly=readonly)
 
+    def _performance(self, source):
+        if self.current and self.current.directory == source and not self.current.read_only:
+            return {work.store.library.path: work.gateway.performance.history
+                    for work in self.current.workspaces.values()}
+        return {}
+
     def _open_entry(self, key, *, readonly=False):
         self.ensure_idle()
         entry = self.entry(key)
@@ -273,7 +294,7 @@ class DatabaseManager:
                 temp = tempfile.TemporaryDirectory(prefix="vghks-readonly-")
                 directory = Path(temp.name) / "database"
                 copy_database(source, directory, name=info["name"], snapshot=True, preserve_id=True,
-                              owned=bool(old and old.directory == source))
+                              owned=bool(old and old.directory == source), performance=self._performance(source))
                 current = BotApplication(self.settings, directory, self.sdk_factory, read_only=True, source_directory=source)
             else:
                 if old and old.directory == source:
@@ -284,6 +305,11 @@ class DatabaseManager:
                 temp.cleanup()
             raise
         if old:
+            if readonly and old.directory == source:
+                # This path opens the active database as a snapshot. Closing
+                # the previous workspace must not write to its source.
+                for work in old.workspaces.values():
+                    work.gateway.performance.history.readonly = True
             old.close()
         if old_temp:
             old_temp.cleanup()
@@ -345,7 +371,8 @@ class DatabaseManager:
             info = inspect_database(source)
             path = Path(values["path"]).resolve() if values.get("path") else self.home / ("backups" if action == "backup" else "datasets") / uuid.uuid4().hex
             result = copy_database(source, path, name=self.name(values, info["name"] + (" · 備份" if action == "backup" else " · 副本")),
-                snapshot=action == "backup", owned=self.current.directory == source)
+                snapshot=action == "backup", owned=self.current.directory == source,
+                performance=self._performance(source))
             if action == "import":
                 self.previews.pop(values["preview_id"], None)
             return {"database": result, "entry": self.register(path)}

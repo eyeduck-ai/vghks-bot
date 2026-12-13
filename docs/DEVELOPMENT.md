@@ -1,8 +1,10 @@
-# 開發、架構、驗證與發布
+# 開發、驗證與發布
+
+[專案首頁](../README.md) · [進階工具接入](ADVANCED_TOOLS.md) · [測試](#測試與瀏覽器驗收) · [效能](#效能驗收) · [發布](#建置ci-與發布) · [版本紀錄](../CHANGELOG.md)
 
 ## 環境與目錄
 
-使用 Windows x64、Python 3.11、Git 與 Node.js 24。依賴固定於 `requirements-build.lock.txt`，SDK 0.24.4／`a0416ae129b57dfc1a0ad1981318b610ef696101`、共用核心 1.3.0／`3e4babe8bbb799d103372732bd2e45bc1405fb83`、biometry-parser 0.1.0／`aa9ac5974f0cb42c164298d43081e5d6ca01733d` 也固定於 `pyproject.toml`。安裝來源以完整 commit 核對。
+使用 Windows x64、Python 3.11、Git 與 Node.js 24。在專案根目錄執行下列指令。已安裝固定依賴時可直接使用既有的 Windows Python 環境。
 
 ```powershell
 py -3.11 -m venv .venv
@@ -10,175 +12,158 @@ py -3.11 -m venv .venv
 .venv/Scripts/python.exe run.py --data-dir ./VGHKS-bot-data
 ```
 
-| 位置 | 用途與保留原則 |
+`pyproject.toml` 和 `requirements-build.lock.txt` 固定 SDK、刀表共用核心與 biometry-parser 的完整 Git commit。以 `tools/verify_repository.py` 核對安裝來源，同版號不同 commit 仍需重新安裝。搬移工作區後若啟動腳本仍指向舊位置，改用 Python 執行 `-m pip` 等模組或重建虛擬環境。
+
+| 位置 | 用途 |
 | --- | --- |
-| `vghks_bot/` | 正式 Python 後端與 `static/` 介面，不能當暫存清除 |
-| `tests/`、`tools/` | 合成測試、契約、建置、驗證及量測工具 |
-| `docs/` | 操作、Google 設定、刀表規則及本文四份文件 |
-| `.github/` | 完整 Windows 驗證及已驗證產物發布流程 |
-| `.venv/` | 可重建的固定依賴環境，通常保留以免重裝 |
-| `.build/` | 建置、測試、合成資料及驗證暫存；清理前分辨仍需的 helper、checkout、報告與備份 |
-| `output/`、`.playwright-cli/` | 本機截圖、瀏覽器快照及日誌，不加入 Git |
-| `.local/` | 需保留的私人診斷、歷史封存與本機備份，不加入 Git |
-| `dist/` | 當前 EXE、配套驗證檔及正式 ZIP；更新須先核對相同來源與 hash |
-| `VGHKS-bot-data/` 或外部資料庫 | 真實帳密、病歷、附件及工作狀態，不是建置快取 |
+| `vghks_bot/`、`vghks_bot/static/` | 正式後端與主畫面、內嵌工具和離線檢閱介面 |
+| `tests/`、`tools/`、`.github/` | 合成案例、契約、建置、量測及 CI |
+| `.build/`、`dist/` | 暫存與驗證報告、當前可執行檔及發布產物。清理前確認仍需的 checkout 和備份 |
+| `output/`、`.playwright-cli/`、`.local/` | 本機截圖、日誌、私人診斷與封存，勿提交 |
+| `VGHKS-bot-data/` 或外部資料庫 | 含帳密、解密材料、病歷、附件及工作進度，禁止當成快取清除或納入發布 |
 
-工作區改名／搬移後，`.venv` 啟動腳本可能仍指向舊路徑。`./build.ps1` 會核對路徑及依賴，需要時重建；也可明確使用 `-RebuildEnvironment`。資料目錄及外部資料庫路徑另行保留。
-
-標準版內建 `biometry-parser` 的基礎依賴，從 PDF 文字層擷取量測。離線 OCR 版另包含 RapidOCR、ONNX Runtime 及 PP-OCRv6 small 權重，建置及封裝驗證會分別比對 `biometry-parser` 清單的 SHA-256。原始碼執行環境可用 `python run.py --install-biometry-models` 準備模型快取，預設位置為 `~/.cache/biometry_parser/models`，可用 `BIOMETRY_PARSER_MODEL_CACHE` 指向其他位置。
+標準版從 PDF 文字層擷取量測。OCR 版另含 RapidOCR、ONNX Runtime 與 PP-OCRv6 small，打包時依模型清單驗證 SHA-256。原始碼環境可執行 `python run.py --install-biometry-models` 準備模型，預設為 `~/.cache/biometry_parser/models`，可用 `BIOMETRY_PARSER_MODEL_CACHE` 改位置。
 
 ## 架構與不變條件
 
 ```text
-瀏覽器 → 127.0.0.1 本機 HTTP → DatabaseManager／BotApplication
-  → 每帳號 Workspace
-      ├─ AccountGateway → 固定版本 vghks-sdk → 院內系統
-      ├─ Review／ReviewHistory／Analysis／ScannedRecords
-      ├─ Approvals／Earnings／SurgerySchedule
-      └─ SQLite、附件、診斷；SheetService → Google Sheets
+本機瀏覽器 → BotServer → DatabaseManager → BotApplication
+  ├─ 全程式共用 NetworkGate
+  └─ 每帳號 Workspace
+       ├─ Review、Analysis、RetinaWorkbench、Approvals 等工具
+       ├─ ClinicalResources、OrderIndexes → 帳號 SQLite 與附件
+       ├─ AccountGateway → NetworkGate → SDK → 院內
+       ├─ 本機辨識、人工核對、效能統計、診斷
+       └─ SheetService → Google Sheets
 ```
 
-| 模組 | 責任 |
-| --- | --- |
-| `app.py`、`bot.py`、`bot_server.py`、`launcher.py` | 啟動、帳號及資料庫生命週期、本機 API 與可信重連 |
-| `bot_gateway.py`、`clinical_identity.py`、`encoding.py` | 同帳號序列操作、完整病人／就診核對、節流及回應解碼 |
-| `review*.py`、`analysis*.py`、`scanned_records.py` | SOAP、歷史檢查、按需報告與完整性／續跑 |
-| `cataract_biometry.py`、`biometry.py` | 白內障 PDF 背景擷取、頁數讀取與本機 OCR |
-| `databases.py`、`bot_store.py`、`library*.py`、`migrations.py` | 帳號 SQLite、快照、版本、索引與可回復更新 |
-| `sheet_service.py`、`sheet_*.py` | 連線、共用寫入鎖、差異預覽、永久 ID、核對及封存 |
-| `debug_*.py`、`diagnostics.py`、`connection_state.py` | 異常證據、錯誤分類及恢復結果 |
-| `static/` | 正式 UI；主畫面與嵌入 `/tools` 比較頁皆需保留 |
+[進階工具指南](ADVANCED_TOOLS.md)負責入口、資源選擇、任務與 UI 接入。此處列出修改底層時必須保留的行為。下列程式路徑相對於 `vghks_bot/`。
 
-- 介面主色統一由 `static/clinical-ui.css` 的 `--green` 定義。白內障介面、眼別標示和比較左欄使用從主色衍生的 `--selection-bg` 與 `--selection-border` 表示選取狀態。
-- 帳號、資料庫、病人與完整就診 selector 都屬於資料身分。快取、進行中查詢合併及延遲回應必須依完整範圍隔離；來源切換後不採用舊結果。
-- 同帳號院內操作序列化，保留任務／連線上限、SDK 登入恢復、取消檢查、429／503 退避及 `Retry-After`。跨任務共享取得不增加併發或延長有效期。
-- 成功回應在帳號序列鎖內使用嚴格遞增時間戳，避免同刻或回退的系統時鐘讓較舊回應覆蓋新快取；各任務仍保留自己的取得快照。
-- 只有正確 PRQ 來源、報告附件範圍內的指定影像／PDF GET 使用零額外等待；仍逐一下載，不修改共享帳號政策或 SDK 私有欄位。
-- 附件通過格式／身分核對後原子保存、逐份發布並更新 revision。部分解析、失敗或缺檔不算完整快取；普通重試只補未完成分支，強制更新另行取得。
-- 白內障掃描擷取在送件時核對來源索引，與預覽共用同帳號、同病人的進行中下載及附件快取。指定頁碼附帶 PDF 雜湊核對；登出、撤銷清單成員或清除附件時會取消對應工作。PDFium 在同一程序內序列執行，背景擷取占用 PDFium 時，頁數查詢由短生命週期的獨立程序處理。
-- 擷取結果與核對草稿保存在帳號資料庫，依病人、來源附件及 PDF 雜湊識別。核對寫入核驗擷取代碼及修訂版本，同一份檔案可在不同病人清單中續接。刪除相關本機資料時同步清除核對紀錄。Biometry-Clip 匯出使用批次 schema 1 並保留原始解析證據。
-- 病歷檢閱按需讀取 40 位摘要及選定病人 SOAP；虛擬列以實測高度保留錨點，畫面／本機鄰近預讀不得自動抓取全員基本資料、歷年數值或醫囑索引。
-- SQLite 保存原始內容、版本、任務引用與可重建摘要；WAL 快照讀取及批次交易維持一致。清除先預覽並重新核對引用，集合、手動 TAG、備註與診斷保留。
-- 本機 HTTP 的 Host／Origin／啟動憑證與資料庫切換租約必須保留；病人文字只當文字顯示，失敗 HTML 不執行。憑證及解密材料僅存本機，不回傳瀏覽器或公開日誌。
-- `pacs.py` 只接受已核對清單中的指定醫囑；`/reviews/pacs/open` 為須 Session／CSRF／目前資料庫 context 的明確 POST。先唯讀預檢 DownloadApp，再按需補查所選醫囑的原生參照；舊快取只補明細／文字分支，不重新下載 JPG。JPEG 參照不轉成原生參照，多筆要求明確選擇。
-- PACS 準備沿用帳號 SDK 序列鎖，本機交接使用 SDK 的獨立 Session 與跨程序鎖，平台另以全帳號鎖阻擋重複進行中的操作。不快取啟動 context、不回傳 Study／IP／URL，不自動重送、啟動或安裝 EXE；`HANDOFF_SENT` 與影像載入確認分開。
+### 身分與儲存
+
+- `bot_server.py` 保留本機 Host、Origin、Session、CSRF、工作區權限與資料庫切換租約。延遲回應、快取及進行中的讀取都要隔離帳號、資料庫、病人、完整就診識別和查詢條件。切換來源後不採用舊結果。來源文字只當文字呈現，不執行回傳 HTML。
+- `clinical_identity.py` 核對身分，`encoding.py` 處理解碼。`library.py`、`bot_store.py`、`migrations.py` 保留版本、任務引用和可重建摘要。SQLite 以 WAL 快照及批次交易保持一致。成功回應在帳號序列鎖內使用遞增時間戳，避免同秒或時鐘回退覆蓋新版。
+- `databases.py` 建立備份與唯讀副本時保持來源不變。新增表或附件要驗證舊資料、備份、還原、唯讀、登出、撤銷及清除。清除先預覽，再核對引用，保留集合、手動 TAG、備註與診斷。不可讓舊任務回寫已刪內容。
+- 病歷檢閱按需讀取 40 位摘要及當前病人 SOAP，依實測高度維持捲動位置。虛擬列及本機預讀不可順帶向院內取得全員基本資料、歷年數值或醫囑。
+
+### 帳號與院內請求
+
+| 控制層 | 實作要點 |
+| --- | --- |
+| `tool_policy.CATALOG` | 單一登錄表產生 `TOOLS`、`OWNER`、`FAMILIES`。由帳號範圍的 `/api/tools/focus` 接收頁面、暫時視窗識別與序號。前端每 15 秒續期，45 秒失效，失焦或換帳號撤回。焦點訊息不含病人資料。 |
+| `task_manager.AccountQueue` | 只允許不同家族且可安全交錯的讀取批次依焦點啟動。同一寫入目標、未登錄操作、刀表寫入與重新分類保持獨占。普通批次被插隊三次後保留順位。 |
+| `bot_gateway.AccountGateway`、`request_scheduler.NetworkGate` | 先取得共用名額再鎖帳號，同帳號 SDK 操作序列化。共用讀取繼承仍在等候的前景訂閱者，取消最後一位時降回原優先權。背景請求或共用讀取被超越五次後提升層級，即時互動仍優先。 |
+| `scanner.request_policy`、`ClinicalTransport` | 單調時鐘控制全程式發送間距，保留 SDK 隨機等待、取消、登入恢復、429／503 退避及 `Retry-After`。僅在已核對 PRQ 報告範圍內的指定影像或 PDF GET 使用快速附件規則，仍逐一下載。 |
+| 獨立調閱連線 | 依 `retina_download/portal.py` 綁定 `gateway.gate.bind(..., background=True)`，逐次傳輸取得名額。調閱確認、SDK 等待及重試退避期間釋放背景名額。各連線保留各自的 Cookie 與 PRQ 病人狀態。 |
+
+### 共用資料與增量更新
+
+- 可重用入口見[資料共用表](ADVANCED_TOOLS.md#資料共用)。`library.encounter_cache` 以實際就診日判斷 SOAP 和單次數值，當日 60 秒，完整歷史內容持續共用。`current_cache` 用於掛號與到診核對，看診當日取得的名單隔日需再確認。時效與合併等待以 `tool_policy.CACHE` 為準。
+- 同一工作階段、資料版本、病人和資源的不同連線只等候發布後再各自核對快取。前景最多等 0.2 秒，背景最多 1.5 秒。超時、指定強制更新或驗證未過時仍可能各自發送請求。
+- 登出時先暫停白內障佇列，最多等 1 秒讓目前讀取存檔。若登入階段先失效，捨棄尚未保存的回應，病人保留在待辦清單。重新登入並按繼續後，只補查未完成的資料。
+- `OrderIndexes.current` 合併單次、歷年和近期狀態。用 `steps_for` 批次讀取，`report_cache.py` 核對版本。附件核對格式、歸屬及完整性後原子保存並逐份發布。部分解析、失敗和缺檔均不算完整，`retina_reports.py` 只在取得完整清單後撤下舊圖。
+- `RetinaQueue` 每帳號一條下載序列。開啟及繼續時檢查全批，選取時只查該人，進度不當授權。未滿 60 秒避免重排。命令 `today` 從最近眼科就診補查後續執行資料，不建立歷史完成標記。首圖即時發布，其餘約 1.5 秒整併一次，這個間隔只控制本機發布。
+- `Batch.snapshot` 與 SQLite 逐列更新。`ivi_sources`、`ivi_evidence` 分別記錄來源解析和各日期依據。只改影像時沿用既有事件，展開時才載入原文。`image_revision` 核對個別影像，事審版本獨立。
+- `ReviewLookups` 只把當天無額外篩選的病歷號查詢視為完整。離線用 `local_preview`。需補查時同批共用 `ReadinessToken`，空檔執行 `retina_review_idle`，`reviews` 提升目標順位，`reviews_status` 只讀進度。經 `remember_patient_result` 回存，不啟動追蹤。遇 `should_pause` 停止後續請求。
+
+### 辨識與 PACS
+
+- `image_analysis.py` 以內容、版本和範圍識別處理結果。白內障掃描擷取另核對來源索引、PDF 雜湊、指定頁及類別。預覽與辨識共用下載。人工草稿以病人、附件、雜湊保存，寫入核驗擷取代碼與修訂版本，清除相依資料時同步清除。Biometry-Clip 批次 schema 1 保留原始解析依據。
+- PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
+- `pacs.py` 只接受已核對清單的指定醫囑。明確 POST 至 `/reviews/pacs/open` 後，先唯讀預檢 DownloadApp，沿用帳號 SDK 序列鎖查原生參照。舊資料只補明細或文字，不重抓 JPG。不可將 JPEG 參照轉作原生參照，有多份時由使用者選擇。
+- 本機交接使用獨立 Session、跨程序鎖及全帳號互斥。不可快取啟動 context、回傳 Study／IP／URL、自動重送或代為啟動安裝 EXE。`HANDOFF_SENT` 只證明交接已送出。
 
 ## 測試與瀏覽器驗收
 
+從專案根目錄選用對應命令。測試使用合成資料、一次性金鑰及暫存資料庫。
+
 ```powershell
-# 首次下載固定版本 actionlint，核對 SHA-256 並驗證有效／無效工作流程。
+# 首次準備固定版本 actionlint，驗證 SHA-256 及正反案例
 .venv/Scripts/python.exe tools/check_workflows.py --install --self-test
-
-# 來源、依賴、Ruff、JavaScript 與固定 GAS 契約。
-.venv/Scripts/python.exe tools/run_checks.py --checks-only --gas-repo .build/gas-contract
-
-# 完整合成測試與來源自測；不建置 EXE。
+# 來源、依賴、Ruff、JavaScript、固定 GAS 契約
+.venv/Scripts/python.exe tools/run_checks.py --checks-only
+# 單組、全套合成測試與來源自測
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_resource_policy.py -v
 .venv/Scripts/python.exe tools/run_checks.py --tests-only
-
-# 指定 Python 測試，或單獨執行來源自測。
-.venv/Scripts/python.exe -m unittest discover -s tests -p test_review_paging_ui.py -v
 .venv/Scripts/python.exe tools/run_checks.py --source-only
-
-# 一次性合成瀏覽器工作區；不連院內。
+# 合成瀏覽器驗收及手動測試工作區
+.venv/Scripts/python.exe -B tests/bot_retina_entry.py
 .venv/Scripts/python.exe tools/browser_bot_fixture.py --review-patients 1000 --report-gallery --demographics --local-board
-
-# 四個合成帳號：不同院區、同院區長名稱與需要密碼的帳號。
 .venv/Scripts/python.exe tools/browser_bot_fixture.py --account-switcher --sheet-management --local-board
 ```
 
-fixture 印出本機 URL；結束測試服務後清除其暫存資料庫。`--lookup-failures --lookup-delay 5` 可驗收慢病人查核，`--registrations` 可驗收掛號。工具旗標與個別模式以 `--help` 為準。
-
-非同步測試共用 `tests/async_helpers.py`，以單調時計的共同期限等待事件、任務及執行緒。測試由明確事件控制先後順序，`finally` 釋放阻擋並檢查收尾；逾時只作故障保護，會提供等待標籤、安全狀態及相關執行緒堆疊，不輸出區域變數。診斷回呼只讀不會阻塞的事件／計數，避免在逾時後再等待同一把鎖。
-
-回歸重點包括帳號／病人身分拒收、登入恢復與不可重送操作、部分失敗及續跑、缺檔補抓、force 分流、同秒 revision、WAL／交易回復與延遲回應。瀏覽器須實際驗收桌面／窄畫面、鍵盤／觸控、TAG 兩行收合與數量、SOAP 捲動錨點、模態比較及漸進附件；圖片、PDF 節點與勾選不因更新重建。
-
-所有公開測試只使用合成資料、一次性金鑰及暫存資料庫。院內權限／真實回應、Google 分享／保護範圍及實際寫入須另在授權環境及測試副本驗收；合成測試不代表取得這些權限。日曆網路操作與常駐服務由獨立 [vghks-sheet2cal](https://github.com/eyeduck-ai/vghks-sheet2cal) 驗證。
-
-### 眼科數值診斷 EXE
-
-在已安裝固定依賴的 Windows 環境執行 `.venv/Scripts/python.exe tools/build_ophthalmic_numeric_probe.py`。成品為 `dist/VGHKS-Ophthalmic-Numeric-Diagnostic.exe`。建置會用合成資料驗證三層比對、報告遮蔽及內嵌的 SDK commit。
-
-在可寫入的本機資料夾開啟 EXE，輸入單一病歷號、已知有單次數值的就診日（可留空）和院內 Portal 帳密。工具會比對 SDK 的 3650 天歷年查詢、最近最多 10 筆眼科門診的單次查詢，以及專案的白內障數值整理。`--visit-date YYYY-MM-DD` 可指定日期，`--max-cases` 可調整抽查上限至 30 筆。
-
-預設報告為執行目錄內的 `VGHKS-Ophthalmic-Numeric-*.json`。報告只保留計數、結構線索和錯誤代碼，無病歷號、日期、檢查值、原始回應及帳密。`PRQ_HISTORY_LABELS_MISSING_FROM_SDK_TABLES` 可優先核對 SDK 表格解析，`BOT_CATARACT_PROJECTION_GAP` 指向專案的數值辨識，`HISTORY_QUERY_OR_RESPONSE_GAP` 需比對院方歷年頁面與 SDK 查詢條件。沒有可比對的單次項目時，指定已知有資料的就診日再測。
-
-報告格式 v2 的 `measurement_comparison` 在記憶體內依日期、檢查項目、眼別及測量欄位比對資料。`missing_eye`、`missing_field` 或 `value_not_found` 大於零，表示已擷取的歷年結果中有對應差異。驗光與角膜曲率使用已辨識的原始測量欄位，欄位格式或單位無法核對時可查看 `context_unresolved` 及各查詢的解析狀態。歷年結果以日期核對，沒有可驗證的就診識別時，同日重複的相同資料只計一次。差異的來源仍須結合院方回應、SDK 解析及專案數值擷取判定。
-
-## 建置、CI 與發布
-
-```powershell
-./build.ps1
-# 已安裝依賴時，可直接執行相同完整流程。
-.venv/Scripts/python.exe tools/run_checks.py --build --gas-repo .build/gas-contract
-```
-
-完整流程：actionlint → 來源／版本／安裝 commit → pip／Ruff／JS → 82 項共用 GAS 契約 → 完整測試 → 來源自測 → PyInstaller → EXE 自測 → 內嵌靜態檔／空白憑證／授權核對 → ZIP／SHA-256。`tools/build_exe.py` 單獨打包不等於完整通過。靜態檔來自 Git 索引，以及建置程式明列且經過內容檢查的四份白內障掃描與擷取資源；發布文件來自 Git 索引。
-
-完整流程會產出標準版 `VGHKS-bot.exe` 和離線 OCR 版 `VGHKS-bot-ocr.exe`。自測分別驗證標準版可讀取文字層，以及離線 OCR 版在空白模型快取下可讀取影像型 PDF。打包與發布均會比對自測報告的 EXE 檔名和 SHA-256，再核對各版 ZIP 及共用 `SHA256SUMS.txt`。只需建置單一版本時，可用 `python tools/build_exe.py --variant lite` 或 `--variant full`。
-
-actionlint 固定為 1.7.12，下載壓縮檔及解出的工具均核對固定 SHA-256，快取位於 `.build/`。`build.ps1` 與 CI 來源驗證工作在安裝依賴前完成預先檢查；一般 `run_checks.py --checks-only` 使用已驗證快取離線檢查。`--self-test` 實際驗證正確 YAML、錯誤 YAML 及錯誤表達式必須得到預期結果；診斷寫入 `.build/ci/actionlint.json`，CI 即使失敗也保留。
-
-| 觸發 | 門檻與產物 |
-| --- | --- |
-| PR 到 `main` | 四組完整 Windows 測試、來源自測、語法與固定 GAS 契約 |
-| `main` push | 同樣驗證通過後建置、EXE 自測、封裝核對與 Artifact |
-| 手動 `windows.yml` | 完整來源及測試驗證 |
-| `v*` 標籤 | 下載同 commit 已成功的 `main` 產物，核對後發布，不重建 |
-
-版本依自上一個正式標籤以來影響最大的改動決定。向後相容的修正升修訂版（例如 `6.21.0` → `6.21.1`），向後相容的新功能升次版（`6.21.0` → `6.22.0`），不相容的工作流程、公開介面或資料格式變更升主版（`6.21.0` → `7.0.0`）。提交與 PR 可用 `fix`、`feat` 或 `BREAKING CHANGE` 記錄發布意圖。文件、測試或內部重構可隨下一版合併發行。
-
-GitHub Actions 執行既有建置檢查，核對程式版本、README、CHANGELOG 及正式發布的標籤。維護者在準備發布時根據使用者與資料相容性決定版本，再推送標籤啟動發布。
-
-四組依 `tools/test-timings-baseline.json` 的實測類別耗時均衡分配，同類別保留相同 setup／teardown；彙總器獨立重算計畫，完整探索名單須相同，每項恰好完成一次。缺漏、重複、分組指紋不符或任一失敗都停止建置。大量 fixture 可用 `Library.batch()`，但須在被測操作、背景執行或等待開始前提交，保留真實 SQLite／原子保存驗證。
-
-`BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、固定 GAS／核心、版本、完整測試名單／分組指紋及檔案 hash。下載只接受指定成功執行的同 commit 產物，先在 staging 核對 EXE、ZIP、ZIP 內 EXE、來源／EXE 自測與封裝報告，再備份舊配套檔更新 `dist/`；最後獨立核對 `dist/BUILD_INFO.json` 及實際 EXE SHA-256，不用其他版本代替。
-
-發布時同步更新 `pyproject.toml`、`vghks_bot/__init__.py`、README 與 CHANGELOG，完成該 commit 的 `main` 驗證後再推送版本標籤。確認 Release workflow 及 EXE／ZIP／校驗檔齊全。Artifact 保留 14 天，Release 為長期入口；產物過期須使用同 commit 的完整重跑結果。版本不覆蓋，修正使用新版本。目前沒有 Windows 程式碼簽章。
-
-更新本機 EXE 前先結束舊程式，保留完整資料目錄。下載後可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 獨立核對；只需驗證下載時不必執行成品。
-
-### Windows 安全性判定
-
-兩版均用 PyInstaller 單檔模式且停用 UPX。各版內嵌依賴不同，SHA-256 也不同。Windows 檔案內容的「詳細資料」可查看產品、版本與原始檔名，離線 OCR 版另外標示 OCR。這些是檔案識別資訊，正式發布者可再以受信任的 Authenticode 憑證識別。單檔在執行時會將依賴解到暫存目錄。若事件指向解包行為，後續可在同一台受管理電腦上比較 PyInstaller 的單目錄包。 [PyInstaller 封裝運作方式](https://pyinstaller.org/en/v6.14.2/operating-mode.html)
-
-若 EXE 下載或執行時遭隔離或移除，從「Windows 安全性 → 病毒與威脅防護 → 保護歷程」記下偵測名稱、檔案路徑與時間，核對官方發布的 SHA-256。確認應交由 Microsoft 複查時，以軟體開發者身分提交被判定的公開發行檔，附上雜湊和偵測名稱。 [Microsoft 保護歷程](https://support.microsoft.com/zh-tw/windows/security/windows-security/protection-history-in-the-windows-security-app) [Microsoft 檔案分析提交](https://www.microsoft.com/en-us/wdsi/filesubmission)
-
-導入正式簽章時，對每版成品使用同一受信任的發布者身分做 SHA-256 Authenticode 簽章與時間戳記，驗證簽章後才執行成品自測、封裝核對與產生發布雜湊。SmartScreen 的信譽依檔案雜湊及發布者評估。 [Microsoft SignTool 簽章流程](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file) [SmartScreen 信譽](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
-
-## DEBUG 與問題定位
-
-由「爬蟲紀錄 → DEBUG → 下載完整 DEBUG ZIP」匯出當前帳號／任務／病人的已存證據，不另發院內請求。正常成功只保存彙總，詳細回應／時序在有上限記憶體暫存，異常、部分解析、重試或 SDK 恢復才保存；重試成功不刪除原失敗證據。
-
-| ZIP 內容 | 判讀重點 |
-| --- | --- |
-| `debug.json` | 階段、範圍、錯誤碼／原因鏈、受影響項目及恢復結果 |
-| `sdk-context.json` | 程式／SDK／Python 版本、平台、操作／請求關聯及編碼 |
-| `operation-*.jsonl` | 依 sequence 對照 HTTP 狀態、耗時、重試等待與重新登入 |
-| `response-*.html`／`.bin` | 失敗來源與 SHA-256；PDF／JPEG 保留二進位，不錯當 HTML 解碼 |
-| 匯出完整性欄位 | `missing_files`、`incomplete_evidence`、截斷、遺漏及保存失敗 |
-
-文字 `.html` 是採用編碼解碼後的 UTF-8；`.bin` 無遮罩時可保留原 bytes，遮罩時會改為 UTF-8 並標示，不能當成完整原始回應。來源可能含醫療資料，與資料庫一樣留在私人環境；時序不保存 URL 查詢值、原始請求或憑證值，原始 HTML 不執行。
-
-`TEXT_DECODE_INCOMPLETE` 保留 HTTP／meta charset、SDK 選擇的編碼及替代字元證據。只記固定替代字元標記的 hex 或非法序列長度遮罩。這些證據描述整份回應。成功查詢的 SDK 互動摘要另可記錄已解析姓名或 SOAP 的私用區碼位及換算的 Windows CP950 對應，供核對院方字表。兩類摘要均省略原文、鄰近位元組與位置。搭配相同 SDK 版本的純解析函式可離線定位。
-
-每份回應上限 4 MiB，操作暫存最近八份／8 MiB、證據 16 MiB；每次 ZIP 最多 1,000 筆診斷／128 MiB 未壓縮證據。達上限、缺檔或舊版未保存時明確標示，不拿其他成功回應冒充證據。
+- 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
+- `bot_retina_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。`browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
+- 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
+- 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
 
 ## 效能驗收
 
-- `tools/benchmark_review.py --sizes 40 1000 5000 20000`：合成資料庫的清單、遠處定位、單人 SOAP、備註及精簡狀態；禁止 socket。
-- `tools/benchmark_efficiency.py`：SQL／全文解析量與索引成本；`tools/benchmark_debug.py`：成功紀錄的耗時及寫入量。
-- 報告寫入忽略的 `.build/`。冷次與暖態、請求數與掃描輪數、runner 排隊與執行時間分開比較；不以不穩定的耗時門檻取代行為斷言。
-- 保留的歷史合成結果：2026-10-15 相同 500 筆醫囑純解析中位數 416.37 → 220.53ms；2026-10-05 成功紀錄收集器 581.1 → 14.17ms。它們不含院內網路及完整業務流程，也不是目前版本重新量測的保證。
+[匯出步驟與範圍](USER_GUIDE.md#效能紀錄)說明如何取得效能 ZIP。分析時先比對樣本數、工作量、時段與版本。使用 `hour`、`version`、`variant`、`tool`、`detail` 分組，重疊區間避免重複計算。
+
+| 要判讀的問題 | 算法與限制 |
+| --- | --- |
+| 共用是否有效 | `counts.csv` 的成功取得量為 `cache + shared + network`，重用率取前兩者之和除以總量，分母為零時留空。直接讀本機索引未必經過共用服務。`cross_tool` 與 `forced` 是其中的觀察值，不再加總。來源 `origin` 只追溯本次執行最近 4,096 個資源。 |
+| 等待是否值得 | `joined_wait` 表示等到其他讀取結束，`join_bypass` 表示另行繼續。等到發布仍要重新驗證。對照實際命中、`acquisition_error`（含取消）、`repairs` 及 `inference_hits`，不可直接相減推算失敗率。 |
+| 流量與排隊 | `http` 含重新導向與重試，`attachment_http` 為其中的快速附件。`http_429` 與其餘 4xx 分計。`request_elapsed` 可能含後續重新導向且未完整讀完串流。主程式按 SDK 操作、IVI 獨立連線按傳輸取得名額。等待按入列類型記錄，`detail` 代表取得名額時的優先層級。另看 `queue_timeout` 與 `deferred`。 |
+| 慢在何處 | 分開比對帳號與 IVI 資料庫讀寫、傳輸、排程及辨識。`first_ivi`、`first_va`、`first_oct` 量到本機可讀，未含畫面繪製。沒有結果即沒有該項樣本。 |
+| 跨小時延遲 | `timings.csv` 單位為毫秒。平均用 `sum(total_ms) / sum(n)`。先合併相同 `le_*` 區間，從小到大累加到第 95 百分位，取箱上界並以實際最大值限制。`overflow` 為超過 300,000 ms。不可平均每小時的百分位。 |
+
+新增指標使用 `workspace.gateway.performance.count` 或 `observe`，耗時傳入秒。名稱登錄於 `performance_history.COUNTERS` 或 `TIMINGS`。只准固定分類與數量，禁止識別碼、內容、路徑或 URL。`/api/performance` 顯示本次統計，`/api/performance/export` 用 `performance_export.py` 從每小時彙總重建 ZIP。匯出設定為當下快照。
+
+`History` 在記憶體累積，帳號排程、登出或關閉時保存增量。`copy_database` 只對暫存副本呼叫 `include_pending`。測試跨次啟動、重複匯出、帳號隔離、唯讀及欄位排除，參照 `test_performance_export`、`test_databases` 和 `test_retina_databases`。
+
+本機量測用 `python tools/benchmark_retina.py --sizes 20 80 160` 測累加 SOAP 與六張微型附件，驗證重送不新增版本。另有 `tools/benchmark_review.py --sizes 40 1000 5000 20000`、`tools/benchmark_efficiency.py`、`tools/benchmark_debug.py`。報告放在 `.build/`。分開看初次與重看、排隊與執行，合成結果無法代替院內實測。
+
+## DEBUG 與問題定位
+
+完整 DEBUG ZIP 僅在授權環境檢查。正常成功只留摘要，異常、部分解析、重試或 SDK 恢復才保存詳細證據。重試成功仍保留原失敗。操作見[問題處理](USER_GUIDE.md#問題處理與-debug)。
+
+| 檔案 | 用途 |
+| --- | --- |
+| `debug.json`、`sdk-context.json` | 錯誤鏈、受影響項目、恢復結果、版本、編碼與請求關聯 |
+| `operation-*.jsonl` | 按 sequence 追查 HTTP、重試、等待及重新登入 |
+| `response-*.html`、`.bin` | HTML 為解碼後的 UTF-8，不執行。二進位可能保存原 bytes，遮罩後轉為 UTF-8 並標示。失敗內容仍可能包含醫療資料。 |
+
+核對 `missing_files`、`incomplete_evidence`、截斷及校驗狀態。每份回應上限 4 MiB，操作暫存最近八份或 8 MiB，證據 16 MiB。單次 ZIP 最多 1,000 筆診斷、128 MiB 未壓縮證據。
+
+`TEXT_DECODE_INCOMPLETE` 可核對 HTTP／meta charset、SDK 編碼及替代字元證據。成功時的造字摘要另記私用區碼位與 Windows CP950 對應。兩者均不含原文、鄰近位元組與位置。用相同 SDK 版本的純解析函式定位。
+
+### 眼科數值診斷 EXE
+
+執行 `python tools/build_ophthalmic_numeric_probe.py` 產出 `dist/VGHKS-Ophthalmic-Numeric-Diagnostic.exe`。在授權電腦輸入單一病歷號和 Portal 帳密，以 `--visit-date YYYY-MM-DD` 指定已知有資料的就診日。比對 SDK 3650 天歷年、最近 10 次眼科門診及白內障數值整理，`--max-cases` 最多 30 筆。
+
+`VGHKS-Ophthalmic-Numeric-*.json` 只留計數、結構與錯誤碼。優先核對 `PRQ_HISTORY_LABELS_MISSING_FROM_SDK_TABLES`（SDK 解析）、`BOT_CATARACT_PROJECTION_GAP`（專案整理）或 `HISTORY_QUERY_OR_RESPONSE_GAP`（查詢條件）。v2 的 `measurement_comparison` 以日期、檢查、眼別和欄位比對。查看 `missing_eye`、`missing_field`、`value_not_found` 及 `context_unresolved`，無就診識別的同日重複資料只計一次。
+
+## 建置、CI 與發布
+
+- 完整建置使用 `./build.ps1`。已有固定依賴與 actionlint 時可用 `python tools/run_checks.py --build`。依序執行工作流程、來源版本、依賴、Ruff、JS、GAS、合成測試、來源自測、PyInstaller、EXE 自測、封裝、ZIP 與 SHA-256 核對。
+- 僅打包用 `python tools/build_exe.py --variant lite` 或 `--variant full`。標準版驗證文字層，OCR 版另以空白模型快取測影像 PDF。加 `--variant all --retina` 可產生獨立檢閱入口。它和[研究下載器](RETINA_ANALYSIS.md#私有建置)均不在正式 ZIP 內。
+- `tools/verify_repository.py` 的靜態資源來自 Git 索引及 `UNSTAGED_PUBLIC_ASSETS` 明列的公開檔。`tools/package_release.py` 只包入根目錄 README、CHANGELOG 及 Git 索引中的 `docs/*.md`。核對新增檔案、連結、第三方授權、空白憑證、自測檔名與雜湊。
+- actionlint 1.7.12 會核對壓縮檔及工具 SHA-256，快取於 `.build/`，報告在 `.build/ci/actionlint.json`。CI 四組測試依 `tools/test-timings-baseline.json` 分配，保留同類別的 setup／teardown。彙總時重算分組，要求完整探索清單中每項恰好成功一次。
+
+| 觸發 | 結果 |
+| --- | --- |
+| PR 到 `main`、手動 `windows.yml` | 完整 Windows 驗證、來源自測及固定契約 |
+| `main` push | 驗證後建置、自測、封裝與上傳 Artifact |
+| `v*` 標籤 | 核對同 commit 已成功的 `main` 產物再發布，不重新建置 |
+
+自上次正式標籤起，依最大影響選版本。相容修正升修訂版，相容功能升次版，不相容流程、介面或資料格式升主版。同步更新 `pyproject.toml`、`vghks_bot/__init__.py`、README、CHANGELOG。發布版不可覆蓋。Artifact 保留 14 天，過期時完整重跑同 commit。
+
+`BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
+
+### Windows 安全性判定
+
+目前兩版皆為未簽章的 PyInstaller 單檔，停用 UPX，執行時會解包至暫存目錄。若遭隔離，從 Windows 安全性保護歷程查偵測名稱、路徑和時間，核對官方發布雜湊。需複查時僅提交核對過的公開發行檔至 [Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission)。導入正式簽章時，先做 [Authenticode 簽章與時間戳記](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)，驗證後再自測、封裝和計算雜湊。
 
 ## 清理與依賴更新
 
-清理前先結束合成服務及建置／下載工作，按實際用途選取可重建目標。需要保留的診斷、驗收截圖、驗證 helper、原始 checkout 及版本備份移至明確的本機封存位置；不能把真實資料目錄當快取。
+先停止合成服務及建置，保留診斷、helper、原始 checkout、截圖及備份。以下指令只預覽。
 
 ```powershell
-# 只預覽；確認清單後再依需要選擇目標。
 ./tools/clean.ps1 -KeepValidationReports -OldReleases -BrowserArtifacts -WhatIf
 ```
 
-腳本會核對絕對路徑並拒絕連結／junction。`-KeepValidationReports` 只保留 `.build/ci/`，不保留其他 `.build` helper 或 checkout；`-OldReleases` 只保留最新兩版正式命名 ZIP；`-BrowserArtifacts` 涵蓋 `.playwright-cli/` 及 `output/playwright/`。`.venv/`、`.local/`、EXE 與資料目錄不是這些選項的清除目標。不要在仍需使用 helper／驗收檔案時直接移除整個 `.build/`。
+腳本拒絕連結及 junction。`-KeepValidationReports` 只保留 `.build/ci/`，`-OldReleases` 保留最新兩版正式 ZIP，`-BrowserArtifacts` 涵蓋 `.playwright-cli/` 和 `output/playwright/`。不要清除真實資料或仍需使用的 `.build` 內容。
 
-更新 SDK／核心時，核對上游變更，再同步修改專案、鎖定檔與 GAS 契約固定 revision，重新安裝並驗證實際 Git 來源，執行完整測試／EXE 自測／封裝。SDK 同版本但 commit 不符也必須重新安裝；CI 不自動追蹤上游 main。來源只提交程式、合成測試、公開預設及這四份重點文件，實際憑證、病歷、HAR、診斷及建置包保持本機。
+升級 SDK 或核心時同步修改專案、鎖定檔與適用的 GAS revision，重新安裝並核對實際來源，跑完整測試、自測與封裝。不得提交憑證、病歷、HAR、效能匯出、診斷及建置包。

@@ -69,6 +69,52 @@ window.WorkspacePoll=(()=>{
 let reviewHeaderTask="",reviewSetupExpanded=false,reviewHasResults=false;
 let cataractScroll=null;
 
+// One short-lived lease per browser window, shared by the shell and its tool frames.
+window.WorkspaceFocus=(()=>{
+ const pages=new Set($$("[data-page]").map(button=>button.dataset.page));
+ const tools=new Set($$("[data-tool]").map(button=>button.dataset.tool));
+ let client="",sequence=0,owner="",active="",timer,away=false;
+ function current(){
+  if(pages.has(page))return page;
+  if(page==="review")return "review";
+  if(page!=="tool"&&page!=="module")return "";
+  const kind=window.ToolWorkspace?.currentKind();
+  if(!tools.has(kind))return "";
+  return kind==="surgery"?"sheetSync":kind;
+ }
+ function send(tool){
+  client ||= crypto.randomUUID();
+  // A missed update must never block navigation. Leases expire on the server.
+  void api("/tools/focus",{tool,client,sequence:++sequence},{keepalive:!tool}).catch(()=>{});
+ }
+ function leave(){
+  clearTimeout(timer);
+  if(active&&owner===account)send("");
+  active=owner="";
+ }
+ function sync(renew=false){
+  if(away||stopped||restoringAccountView||!account||!work?.online||root?.read_only||document.hidden||!document.hasFocus())return leave();
+  const tool=current();
+  if(!tool)return leave();
+  if(!renew&&owner===account&&active===tool)return;
+  owner=account;active=tool;send(tool);
+  clearTimeout(timer);timer=setTimeout(()=>sync(true),15000);
+ }
+ // A click into a child frame also blurs the shell. Wait for focus to settle.
+ function watch(target){
+  target.addEventListener("focus",()=>sync());
+  target.addEventListener("blur",()=>setTimeout(()=>sync(),0));
+ }
+ watch(window);
+ for(const frame of $$("#moduleFrame,#cataractFrame"))frame.addEventListener("load",()=>{
+  if(frame.contentDocument)watch(frame.contentWindow);
+ });
+ document.addEventListener("visibilitychange",()=>sync());
+ window.addEventListener("pagehide",()=>{away=true;leave();});
+ window.addEventListener("pageshow",()=>{away=false;sync();});
+ return {sync,leave};
+})();
+
 function say(message,error=false){const n=$(error?"#notice":"#toast");n.textContent=message;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,error?9000:3500);}
 function applyReadonly(){window.SheetManagement?.readonly();window.DatabaseUI?.readonly();window.ReviewHandoff?.renderSelection();}
 async function act(callback,source=document.activeElement){$("#notice").hidden=true;const revision=epoch,control=source?.tagName==="BUTTON"?source:null;if(control?.dataset.busy)return;const wasDisabled=control?.disabled;if(control){control.dataset.busy="true";control.setAttribute("aria-busy","true");control.disabled=true;}try{return await callback();}catch(e){if(e.name!=="AbortError")say(e.message||"操作未完成",true);}finally{if(control){delete control.dataset.busy;control.removeAttribute("aria-busy");if(control.isConnected&&revision===epoch)control.disabled=!!wasDisabled;}}}
@@ -76,7 +122,7 @@ async function request(path, body, scoped=true, options={}){
   const key=account, revision=epoch;
   if(scoped&&!key)throw new Error("請先選擇帳號。");
   const url=scoped?"/api/accounts/"+key+path:"/api"+path;
-  const response=await fetch(url,{method:body===undefined?"GET":"POST",credentials:"omit",cache:"no-store",redirect:"error",signal:options.signal,headers:{...window.LocalSession.headers(),...(body===undefined?{}:{"Content-Type":"application/json","X-CSRF-Token":root?.csrf||"","X-Database-Context":root?.context||""})},body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await fetch(url,{method:body===undefined?"GET":"POST",credentials:"omit",cache:"no-store",redirect:"error",signal:options.signal,keepalive:!!options.keepalive,headers:{...window.LocalSession.headers(),...(body===undefined?{}:{"Content-Type":"application/json","X-CSRF-Token":root?.csrf||"","X-Database-Context":root?.context||""})},body:body===undefined?undefined:JSON.stringify(body)});
   const data=options.raw&&response.ok?response:await response.json();
   if(scoped&&(key!==account||revision!==epoch))throw new DOMException("帳號已切換","AbortError");
   if(!response.ok)throw new Error(data.error||"操作未完成。");
@@ -124,6 +170,7 @@ function loginFields(key="",reveal=true){
  renderAccounts();
 }
 function showEntry(key="",reveal=true){
+ window.WorkspaceFocus?.leave();
  window.AccountSwitcher?.close(false);
  window.Approvals?.reset();
  window.Earnings?.reset();
@@ -173,7 +220,7 @@ async function enter(key){
    if(account!==key||revision!==epoch||error.name==="AbortError")return;
    showPage("patients");say("已切換帳號，上次功能無法開啟，已返回病人清單："+(error.message||"請稍後重試"),true);
   }
- }finally{restoringAccountView=false;rememberAccountView();}
+ }finally{restoringAccountView=false;rememberAccountView();window.WorkspaceFocus?.sync();}
 }
 async function prepareAccountLeave(){
  if(!account)return;
@@ -228,6 +275,7 @@ function selectSavedLogin(key){
  $("#loginPassword").focus();
 }
 async function loadAccount(key){
+ window.WorkspaceFocus?.leave();
  window.JobProgress?.context(key,!!root?.read_only);window.LibraryDataUI?.reset();
  cataractScroll=null;
  collapsedDays.clear();manualLookup.reset();manualErrors.clear();
@@ -266,6 +314,7 @@ function showPage(name){
  updateReviewLayout();
  window.FileCompare?.visibility(name);
  window.WorkspacePoll?.visibility();
+ window.WorkspaceFocus?.sync();
  window.ReviewPaging?.visibility();
  rememberAccountView();
 }
@@ -405,7 +454,7 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  if(module==="cataract"&&frame.hasAttribute("src")&&(frame.dataset.account!==account||frame.dataset.cohort!==cohort))
    await flushCataractReviews("切換病人清單");
  window.ToolWorkspace?.activate(module);if(await window.ToolWorkspace?.adoptModule(cohort)===false)return;
- $("#moduleTitle").textContent={retina:"視網膜分析",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
+ $("#moduleTitle").textContent={retina:"IVI 分析",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
  if(module!=="cataract")captureCataractScroll();
  $("#modulePage").classList.toggle("cataract-active",module==="cataract");
  $("#cataractFrame").hidden=module!=="cataract";$("#moduleFrame").hidden=module==="cataract";
@@ -449,6 +498,7 @@ async function refresh({light=false}={}){
   work.tasks=[...tasks.values()].sort((a,b)=>(b.updated_at||"").localeCompare(a.updated_at||""));
  }
  Object.assign(work,{revisions:value.revisions,online:value.online,offline_mode:value.offline_mode,recovery_count:value.recovery_count,connection_error_code:value.connection_error_code,connection_issue:value.connection_issue,password_status:value.password_status,approval_counts:value.approval_counts,approval_monitor_enabled:value.approval_monitor_enabled});
+ window.WorkspaceFocus?.sync();
  window.Approvals?.badge(value.approval_counts,value.approval_monitor_enabled);
  $("#taskCount").textContent=value.active_count||"";
  const activity=JSON.stringify([value.revisions.task,value.revisions.review_note,value.revisions.sdk_event,value.runs]);
@@ -970,33 +1020,7 @@ function tagRuleRow(tag={id:crypto.randomUUID().replaceAll("-",""),name:"",keywo
 function openRules(){window.ToolWorkspace?.beginSettings();$("#ruleTags").replaceChildren(...work.categories.map(tagRuleRow));$("#tagSettingsSummary").textContent=work.categories.map(t=>t.name).join("、");dialog("rulesDialog");}
 
 
-function initializeSidebar(){
- const shell=$("#shell"),panel=$("#featureSidebar"),restore=$("#sidebarRestore"),collapse=$("#sidebarCollapse"),expand=$("#sidebarExpand");
- const preference="vghks.sidebar-collapsed",narrow=window.matchMedia("(max-width:780px)");
- const readingScope=()=>JSON.stringify([account,epoch,page,currentReview,reviewPatient]);
- let returnScroll=null;
- function apply(collapsed,focus=false){
-  panel.hidden=collapsed;collapse.hidden=collapsed;restore.hidden=!collapsed;shell.classList.toggle("sidebar-collapsed",collapsed);
-  collapse.setAttribute("aria-expanded",String(!collapsed));expand.setAttribute("aria-expanded",String(!collapsed));
-  if(collapsed)window.AccountSwitcher?.close(false);
-  if(focus)(collapsed?expand:collapse).focus({preventScroll:collapsed&&narrow.matches});
- }
- function change(collapsed){
-  if(!collapsed&&narrow.matches)returnScroll={left:window.scrollX,top:window.scrollY,scope:readingScope()};
-  apply(collapsed,true);
-  if(collapsed){
-   if(returnScroll&&narrow.matches&&returnScroll.scope===readingScope())window.scrollTo({left:returnScroll.left,top:returnScroll.top,behavior:"instant"});
-   returnScroll=null;
-  }
-  try{window.localStorage.setItem(preference,collapsed?"1":"0");}catch(_){/* This tab still supports the control when storage is unavailable. */}
- }
- let collapsed=false;
- try{collapsed=window.localStorage.getItem(preference)==="1";}catch(_){/* Start expanded when browser storage is unavailable. */}
- apply(collapsed);
- collapse.addEventListener("click",()=>change(true));expand.addEventListener("click",()=>change(false));
- panel.addEventListener("click",event=>{if(event.target.closest("[data-page],[data-tool]"))returnScroll=null;});
-}
-initializeSidebar();
+window.WorkspaceSidebar($,()=>JSON.stringify([account,epoch,page,currentReview,reviewPatient]));
 
 $("#loginAccount").addEventListener("change",()=>loginFields($("#loginAccount").value));
 window.AccountSwitcher.init({
@@ -1068,6 +1092,63 @@ $("#saveCollection").addEventListener("click",()=>act(async()=>{await saveCurren
 $("#useTools").addEventListener("click",()=>act(async()=>{const selectedAccount=account,revision=epoch,group=await saveCurrentSet();await refresh();if(selectedAccount!==account||revision!==epoch)return;requireManualChecked();openTools(group);}));
 $("#selectedTags").addEventListener("click",()=>openPatientTags(selectedMRNs()));
 for(const id of ["toolKind","soapMode","forceReview"])$("#"+id).addEventListener("change",toolOptions);
+function performanceExport(history,token){
+ const panel=node("section","","performance-export"), controls=node("div","","toolbar");
+ const period=node("select"), status=node("p","","caption"), help=node("p","","caption");
+ period.id="performancePeriod";period.setAttribute("aria-label","效能紀錄匯出期間");
+ for(const [days,label] of [[30,"近 30 天"],[7,"近 7 天"],[1,"今天"]])period.add(new Option(label,String(days)));
+ const download=btn("匯出效能 ZIP",async()=>{
+  const days=Number(period.value);
+  const current=()=>token===epoch&&panel.isConnected&&$("#dataDialog").open;
+  if(!current())return;
+  status.textContent="正在整理效能紀錄…";
+  try{
+   const response=await api("/performance/export",{days},{raw:true});
+   if(!current()){await response.body?.cancel().catch(()=>{});return;}
+   if(response.headers.get("Content-Type")?.split(";")[0]!=="application/zip")throw new Error("未取得效能 ZIP，請重試。");
+   const blob=await response.blob();
+   if(!current())return;
+   const safeName=response.headers.get("Content-Disposition")?.match(/VGHKS-performance-\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.zip/)?.[0];
+   window.ClinicalUI.saveBlob(blob,safeName||"VGHKS-performance.zip");
+   status.textContent="已送出下載。";
+  }catch(error){if(current())status.textContent=error.message||"匯出未完成，請重試。";}
+ },"primary");
+ download.id="performanceExport";setIcon(download,"download","匯出效能 ZIP",false);
+ const range=history?.hours?history.first.slice(0,10)+" 至 "+history.last.slice(0,10)+" · "+history.hours+" 個小時有紀錄":"尚無歷史紀錄";
+ const notice=history?.readonly?"唯讀模式只匯出已保存的紀錄。":history?.unsaved?"部分統計尚未寫入，匯出會包含記憶體內的紀錄。":"自動保留近 30 天，重新開啟程式後可接續累積。";
+ help.textContent=history?.unavailable?"效能歷史暫時無法讀取，請重新開啟效能分析。":notice+" ZIP 只含目前帳號的每小時彙總與設定摘要，不含帳號、病歷或網址。";
+ status.setAttribute("role","status");
+ download.disabled=period.disabled=!history?.hours;
+ controls.append(node("strong",range),period,download);
+ panel.append(controls,help,status);
+ return panel;
+}
+async function showPerformance(){
+ const token=epoch, report=await api("/performance",{});
+ if(token!==epoch)return;
+ const c=report.counts, n=k=>c[k]||0, total=n("network")+n("cache")+n("shared");
+ const pct=v=>total?(100*v/total).toFixed(1)+"%":"—";
+ const content=$("#dataContent");
+ $("#dataTitle").textContent="效能分析";
+ const labels={interactive_wait:"互動查詢等候",background_wait:"背景請求等候",snapshot:"主程式資料庫讀取",transaction:"主程式資料庫交易（含等待）",
+  retina_read:"IVI 病歷讀取",retina_write:"IVI 病歷儲存",first_oct:"首張 OCT 可讀取",first_va:"首次 VA 可讀取",first_ivi:"首次 IVI 可讀取",
+  request_elapsed:"院內 HTTP 傳輸",retina_ocr:"眼別與厚度辨識",retina_features:"地端特徵辨識",biometry:"白內障生物測量"};
+ const times=Object.entries(labels).filter(([key])=>report.timings[key]).map(([key,label])=>{
+   const t=report.timings[key];return [label,t.n,t.avg+" ms",t.p95+" ms"];
+ });
+ content.replaceChildren(performanceExport(report.history,token),node("h3","本次執行"),
+  node("p","自 "+time(report.since)+" 起。院內連線含重新導向與重試，共用資料統計以成功取得的資源為單位。","caption"),
+  table(["取得方式","次數","比率"],[["院內 HTTP 請求",n("http"),"—"],["其中影像與附件",n("attachment_http"),"—"],
+   ["共用資料直接命中",n("cache"),pct(n("cache"))],["共用進行中請求",n("shared"),pct(n("shared"))],
+   ["重新取得資源",n("network"),pct(n("network"))],["其中跨工具重用（估計）",n("cross_tool"),"—"],
+   ["沿用影像辨識結果",n("inference_hits"),"—"],["背景補查成功",n("repairs"),"—"]]),
+  node("h3","處理時間"),node("p","每項取最近 256 筆。IVI 從開始處理該病人算到本機資料可讀取。","caption"),
+  times.length?table(["項目","樣本","平均","第 95 百分位"],times):empty("尚無時間紀錄"),
+  node("h3","本機容量"),table(["項目","大小"],[["records","主程式資料庫"],["assets","醫囑及掃描附件"],["retina","IVI 資料庫（含影像）"],["acquisition","IVI 下載索引"]]
+   .map(([key,label])=>[label,(report.bytes[key]/1048576).toFixed(2)+" MiB"])));
+ dialog("dataDialog");
+}
+$("#showPerformance")?.addEventListener("click",()=>act(showPerformance));
 $("#refreshTasks").addEventListener("click",()=>act(refresh));
 $("#reviewSearchForm").addEventListener("submit",e=>{e.preventDefault();act(()=>loadReview({resetPage:true}));});$("#reviewTag").addEventListener("change",()=>act(()=>loadReview({resetPage:true})));
 $("#libraryForm").addEventListener("submit",e=>{e.preventDefault();libraryPage=0;librarySelected.clear();act(loadLibrary);});

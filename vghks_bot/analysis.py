@@ -4,11 +4,17 @@ from __future__ import annotations
 import copy
 import json
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import replace
 from datetime import date
 
-from .analysis_fetch import PatientCollector, RunSessions, order_identity, validate_patient
+from .analysis_fetch import (
+    AnalysisRepair,
+    PatientCollector,
+    RunSessions,
+    order_identity,
+    validate_patient,
+)
 from .analysis_numeric import MODULES, term_match
 from .analysis_store import AnalysisStore, digest, identifier
 from .cataract_biometry import CataractBiometry
@@ -22,7 +28,7 @@ from .ophthalmic_orders import (
     order_in_eye_context,
 )
 from .patient_handoff import public_document
-from .report_cache import result_complete
+from .report_cache import current_reports, result_complete
 from .scanner import Cancelled, ScanState, safe_failure
 from .settings import parse_mrns, timestamp, today
 from .sheet_journal import OPD_KEY, confirm, reclaim
@@ -358,9 +364,11 @@ class Analysis:
         state.update(status="running", stage="analysis", message="正在整理分析資料…")
         sessions = RunSessions(self.app.sdk_factory, state)
         try:
-            for member in run["members"]:
+            remaining = deque((member, None) for member in run["members"])
+            while remaining:
                 state.check_cancel()
-                collector = PatientCollector(
+                member, retry = remaining.popleft()
+                collector = retry or PatientCollector(
                     self.store, state, member, source["settings"][member["account_id"]],
                     self.app.sdk_factory,
                     {**run["options"], "lazy_cataract_orders":
@@ -369,6 +377,10 @@ class Analysis:
                     sessions, getattr(self.app, "review", None))
                 try:
                     collector.run()
+                except AnalysisRepair:
+                    remaining.append((member, collector))
+                    state.update(message="部分讀取暫時失敗，將於本批末尾補查。")
+                    continue
                 except (Cancelled, StorageError):
                     raise
                 except Exception as exc:
@@ -515,12 +527,13 @@ class Analysis:
                 continue
             groups.setdefault(order_identity(order), []).append(order)
         rows = []
+        keys = [prefix + key for key in groups for prefix in ("history-order:", "collected-order:")]
+        saved_steps = self.store.steps_for(mrn, keys)
         for order in history._public_orders(groups):
             if order["date"] and ((start and order["date"] < start)
                                   or (end and order["date"] > end)):
                 continue
-            saved_history = self.store.step(mrn, "history-order:" + order["id"])
-            saved_collected = self.store.step(mrn, "collected-order:" + order["id"])
+            saved_history, saved_collected = current_reports(saved_steps, order["id"], groups[order["id"]])
             def complete(step):
                 return bool(step and result_complete(step["payload"], self.store, asset_available=available))
 
@@ -540,7 +553,7 @@ class Analysis:
                                     "available": available(asset["digest"])})
             rows.append({**order, "exams": [term for term in MODULES["cataract"]["orders"]
                                            if term_match(order["name"], term)],
-                         "status": payload.get("status", "indexed"),
+                         "execution_status": order["status"], "status": payload.get("status", "indexed"),
                          "report_loaded": bool(saved),
                          "report_complete": assets_ready,
                          "asset_count": len(attachments), "attachments": attachments,

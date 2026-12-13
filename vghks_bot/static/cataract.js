@@ -98,7 +98,7 @@ window.CataractUI = (() => {
   } catch (_) { /* The tool can also run outside the same-origin workbench. */ }
   const activeView = () => !!embeddedAccount && $("#analysisView").value === "cataract";
   const patientView = () => !!embeddedAccount && ["retina", "cataract", "surgery"].includes($("#analysisView").value);
-  const handoffView = () => parent !== window && !!embeddedAccount && ["retina", "cataract"].includes($("#analysisView").value);
+  const handoffView = () => parent !== window && patientView();
   function syncHandoffScope() {
     const scope = JSON.stringify([embeddedAccount, currentCohort?.id, $("#analysisView").value]);
     if (handoffScope !== scope) {

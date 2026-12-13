@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +21,22 @@ from vghks_bot.biometry import (
     pdf_page_count,
 )
 from vghks_bot.selftest_biometry import rasterized_copy, synthetic_biometry_pdf
+
+
+@contextmanager
+def model_cache(path):
+    # Restoring all of os.environ drops unrelated empty variables from the
+    # Windows process environment, breaking later Git subprocess tests.
+    key = "BIOMETRY_PARSER_MODEL_CACHE"
+    previous = os.environ.get(key)
+    os.environ[key] = path
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = previous
 
 
 class BiometryParserTests(unittest.TestCase):
@@ -74,7 +91,7 @@ class BiometryParserTests(unittest.TestCase):
 
     def test_scanned_page_reports_missing_local_model(self):
         scanned = rasterized_copy(synthetic_biometry_pdf("23.62"))
-        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {"BIOMETRY_PARSER_MODEL_CACHE": cache}):
+        with tempfile.TemporaryDirectory() as cache, model_cache(cache):
             parsed = extract_biometry(scanned, [1])
         self.assertEqual(parsed["metadata"]["processing_status"], "unavailable")
         self.assertIn("model_unavailable", {issue["code"] for issue in parsed["issues"]})
@@ -86,7 +103,7 @@ class BiometryParserTests(unittest.TestCase):
             (package / biometry.BIOMETRY_VARIANT_FILE).write_bytes(b"full\n")
             with (patch.object(biometry, "__file__", str(package / "biometry.py")),
                   patch("vghks_bot.biometry.sys.frozen", True, create=True),
-                  patch.dict(os.environ, {"BIOMETRY_PARSER_MODEL_CACHE": "unrelated-external-cache"}),
+                  model_cache("unrelated-external-cache"),
                   patch("biometry_parser.BiometryParser", wraps=BiometryParser) as parser,
                   patch("biometry_parser.model_store.resolve_model") as verify,
                   patch("biometry_parser.model_store.download_model") as download):
@@ -156,7 +173,7 @@ class BiometryParserTests(unittest.TestCase):
             combined.import_pages(scanned)
             combined.import_pages(text)
             combined.save(mixed)
-        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {"BIOMETRY_PARSER_MODEL_CACHE": cache}):
+        with tempfile.TemporaryDirectory() as cache, model_cache(cache):
             parsed = extract_biometry(mixed.getvalue(), [1, 2])
         self.assertEqual(parsed["metadata"]["processing_status"], "partial")
         self.assertEqual(parsed["metadata"]["selected_pages"], [1, 2])

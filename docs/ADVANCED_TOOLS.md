@@ -1,0 +1,105 @@
+# 進階工具開發指南
+
+[專案首頁](../README.md) · [架構與不變條件](DEVELOPMENT.md#架構與不變條件) · [IVI 整合經驗](#ivi-整合經驗) · [驗收](#驗收)
+
+新增工具先寫下四件事。使用者從哪裡選人？哪些資料已存在？最先看到什麼就能開始工作？離開畫面後哪些工作應該繼續？用下列流程核對入口、讀取與轉送。程式路徑相對於 `vghks_bot/`。
+
+```text
+門診選人、保存集合或其他工具轉送
+  → ToolWorkspace → /sets/cohort → openModule → /tools
+  → 驗證成員 → 先顯示本機結果 → 補查缺漏 → 分段更新
+  → 勾選病人 → 加入待處理或加入並開啟
+```
+
+## 接入主程式
+
+先選最小實作範圍。既有資料就能產出新摘要時，讀本機快照即可。比較既有數值與醫囑可用 `Analysis`。需要逐人排隊、逐張發布或保留人工核對時，參考白內障的 `cataract_queue.py` 或 IVI 的 `retina_queue.py`、`retina_workbench.py`，沿用主外框和資料服務。
+
+以下以虛構的 `examCompare` 為例。選單、清單、路由、工作排程與轉送使用一致的模組識別字。
+
+| 位置 | 接入與檢查 |
+| --- | --- |
+| `static/bot.html` | 註冊 `data-tool`。可從門診直接送入時一併加入 `data-use-tool`。 |
+| `static/tool-workspace.js`、`review.py` | 登記名稱，沿用 `open`、`ensureSavedGroup`、`start`、`adoptModule`。更新 `Review.save_tool_state` 的允許清單，支援重開原集合。 |
+| `static/bot.js`、`static/tool-bridge.js` | 在 `openModule` 設定標題並傳遞帳號、清單、模組與指定病人。通用頁使用 `#moduleFrame`，同步更新 bridge 的名稱及允許清單，避免回退到預設模組。 |
+| 通用分析 | 依 `analysis_numeric.MODULES` 設定 `name`、`numeric`、`orders`。串起 `Analysis.options`、`PatientCollector.run`、`Analysis._results`、`static/analysis.js` 的 `analysisModule` 與 `#analysisView`。病人列可參考 `static/cataract.js` 的 `patientView`。 |
+| 專用分析 | 以 `/tools?module=retina` 為例，在 `bot_server.py` 掛載專用頁。為頁面登錄靜態檔及帳號範圍 API，確認 `server.py` 與 EXE 封裝都能取得資源。 |
+| 跨工具轉送 | 前端更新 `static/review-handoff.js` 的目標與 `receiveAnalysis`。後端核對 `HANDOFF_TOOLS`、`Review.handoff`、`cohort`、`remove_handoff`。同時驗證送入和送出。 |
+
+**只登錄模組仍可能沒有資料。** 目前 `PatientCollector.run` 在有醫囑關鍵字時才進入 `examinations`。純數值工具需明確接入數值讀取，驗證沒有額外醫囑請求。眼科限定、優先取得 SOAP 和部分單人流程有白內障專用判斷。若其他工具也需要，將條件抽成模組設定，避免假借白內障名稱。
+
+## 資料共用
+
+每個帳號有自己的 `Workspace`。後端先核對目前資料庫、帳號、清單成員、調閱權限和完整就診識別。瀏覽器傳入的病歷號、舊進度或下載參照都不能單獨授權讀取。共用資源的識別包含影響結果的參數與範圍，勿加入只影響呈現的工具名稱。
+
+| 所需資料 | 優先使用 | 更新邊界 |
+| --- | --- | --- |
+| 就診、SOAP、單次數值 | `workspace.resources.visits`、`soap`、`case_numeric` | 用完整 `VisitCase`，同日可有多次門診。索引過期不代表每次就診都過期。歷史完整內容持續沿用，今日時效見 `tool_policy.CACHE`。 |
+| 歷年數值 | `resources.numeric_history` | 全科、單科及限定日期各有範圍。不可拿單科或缺頁回應覆蓋全科完整結果。 |
+| 醫囑 | `OrderIndexes.current`、`required_steps`、`acquire` | 分開記錄查詢涵蓋範圍與單筆最新有效狀態。近期更新可修正舊醫囑，無法證明歷史資料已齊。 |
+| 報告、附件 | `resources.prepare_cases`、`resources.branch`、`scanned_records.reuse_pdf` | 核對病人、報告參照、完整性與檔案雜湊。只補過期文字或缺少的附件。完整新版到齊後再撤下舊圖。 |
+| 事審 | `retina_approval_cache.py`、`retina_reviews.ReviewLookups` | 先查同帳號資料。有篩選的結果可供檢閱，不能證明完整。缺漏在空檔補查，主動開啟時提高優先權。 |
+| 影像辨識 | `ImageAnalysis`、`Processor.identity` | 依內容雜湊、處理器版本、頁面與適用範圍重算。分開保存原始資料、候選與人工值，失敗或未執行保留未知。 |
+
+以下範例在已驗證的帳號工作與批次中讀單次數值。`case` 來自已核對的就診索引，`readiness` 為同批次的 `analysis_fetch.ReadinessToken`。
+
+```python
+def read_measurement(workspace, cohort_id, mrn, case, readiness):
+    member = workspace.analysis.cohort_member({"cohort_id": cohort_id, "mrn": mrn})
+    if member.get("account_id") != workspace.account_id:
+        raise ValueError("病人未指定給目前帳號。")
+    return workspace.resources.case_numeric(mrn, case, readiness=readiness)
+```
+
+服務層保留 `Acquisition.source`、`assessment`、`saved_at` 判斷來源、新舊及完整性。頁面只接收所需結果。缺少共用資源時，在 `clinical_resources.py` 依 `case_numeric` 的方式實作 `load`、`fetch`、`save`，讓 `acquire` 管理合併、取消及失效。重查索引時不要對所有歷史內容傳入 `force=True`。
+
+## 排程與續跑
+
+1. **登記真正派送的任務。** 在 `tool_policy.CATALOG` 註冊工具、工作類型與可安全交錯的讀取。共用寫入目標的批次屬同一 `family`。通用 `Analysis.start` 經 `task_manager.task_kind` 仍派為 `analysis`，目前歸白內障。需要獨立焦點時，讓派送器依模組產生對應種類，並測混合模組和續跑。只改選單無法改變排程。
+2. **交給共用服務。** `AccountQueue` 管批次啟動，`AccountGateway` 與 `NetworkGate` 管院內請求。實際工作執行緒帶入 `gateway.task_context` 和取消事件。只有使用者正在等的單次互動使用 `gateway.foreground()`。外框經 `/tools/focus` 提交焦點。即時操作、聚焦工具、其他背景、空檔補查依序處理。
+3. **只在安全邊界換人。** 入列或繼續時重驗成員及時效，先讀本機再補缺。選人時調高該人優先權，讓已送出的請求完成，切換後重新確認病人。輪詢只讀進度。大清單可用 `Batch.snapshot` 游標取變動列，游標失效才重取清單。
+4. **保留可恢復的結果。** 暫時失敗由 `resource_gaps.retryable` 判斷。短批次可在批尾補查一次，跨次缺漏參考 `GapLedger` 的範圍與次數上限。遇 `should_pause`、調閱或登入問題依原流程處理。續跑要重建有效參照，不能保存密碼、調閱理由或直連網址當授權。
+5. **處理生命週期。** 離開畫面可停止輪詢，已排程工作可續跑。暫停保存進度，取消單一訂閱不牽連其他讀者。登出、移除病人或清除資料時停止相應工作，失效結果不得回寫。新增儲存結構時驗證版本、備份、還原和清除。獨立連線及附件規則見[開發指南](DEVELOPMENT.md#架構與不變條件)。
+
+## 介面與轉送
+
+| 操作 | 沿用方式 |
+| --- | --- |
+| 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。主色與選取狀態沿用 `--green`、`--selection-bg`、`--selection-border`。 |
+| 換人及勾選 | `.patient-workspace` 配窄版 `.patient-rail` 與主區。列內分開 `.patient-rail-check` 和 `.patient-rail-item`，以 `aria-current` 標示目前病人。搜尋、換人、收合不清掉勾選。收合後整條窄欄可展開。 |
+| 轉送 | 參照 `static/retina-shell.js` 的 `bot:analysis-handoff`。外框核對同源、目前 frame、帳號、工具及清單，再送 `/tools/handoff`。伺服器重建成員、去重、保留來源，拒絕跨帳號、已移除、回送自己及唯讀寫入。提供「加入待處理」與「加入並開啟」。 |
+| 快速判讀 | `ClinicalUI` 提供姓名、病歷號、年齡和比例元件。低頻選項收進設定，警示用數字或可存取圖示。參考 `progress.js` 區分等待、部分完成、無資料及失敗。只更新變動列，延遲回應須比對目前帳號、病人、條件與請求序號。 |
+| 開啟來源 | 沿用 `report-gallery.js`、`file-compare.js`、`soap-view.js`。單欄圖片不可裁切，放大後仍能切換同份報告。關閉詳細來源後回原列，保留捲動、篩選、勾選和未儲存草稿。外部文字用 `textContent`。 |
+
+## IVI 整合經驗
+
+這組驗收故事保留從獨立原型到主程式的關鍵決策。新工具可換掉檢查種類與領域規則，重用操作節奏。
+
+| 情境 | 當時的取捨與可重用原則 |
+| --- | --- |
+| 週一開 OCT，週四才執行，週五查病歷 | 「更新今日影像」會漏掉跨日資料。以最近就診銜接後續執行，影像依執行日排列。回到另一工具也要看見新狀態。完整舊 SOAP 和單次視力不重抓。 |
+| 已選整批，醫師先叫到第八人 | 送入後自動處理，手動更新留給臨時重查。點第八人先看本機及近期結果，第一張 OCT 可用就發布。其餘影像與事審在背景續抓。分開量首筆可讀與整批完成。 |
+| 畫面塞滿範圍與提示 | 明確區分「已抓到、目前顯示、最後輸出」。預設抓近 18 個月並回溯歷史注射文字，畫面可看全部已存資料，收合日期保留可再開的細列。篩選與勾選本身不觸發院內請求。 |
+| 比較同日治療前後 | 在真實外框驗收。兩眼 OCT 並排，次要檢查收合或橫捲。同眼視力、影像及注射對齊。注射放在影像下方表示閱讀順序，缺少時刻時不推造時間。 |
+| SOAP 累加或計價與實打不同 | 依事件日和眼別去重，較新的明確病歷優先，保留警示和舊依據。同日分眼編修，可查看詳細 SOAP 後返回。計價、申請與實際施打分開判定。其他工具需自行定義來源優先序，詳見 [IVI 核對](RETINA_ANALYSIS.md#核對全部-ivi-紀錄)。 |
+| 看診與研討使用同一份資料 | 看診由新到舊，研討由舊到新。輸出只由勾選結果建立時間軸與趨勢圖，可從標記開啟所選原圖。雙眼共圖只輸出一次。缺 OCR 時隱藏厚度功能，保留已核對資料。 |
+
+## 驗收
+
+用合成資料先驗證下列相關情境。測試路徑相對於 `tests/`，執行指令見[測試與瀏覽器驗收](DEVELOPMENT.md#測試與瀏覽器驗收)。
+
+| 情境 | 預期結果 | 參照 |
+| --- | --- | --- |
+| 病歷檢閱與進階工具雙向轉送，間隔超過 60 秒 | 已驗證的完整歷史 SOAP 與單次數值各新增 **0 次**院內讀取。允許身分及近期索引查詢。 | `test_retina_shared.py`、`test_order_index_reuse.py` |
+| 同資源多讀者、跨日補執行、照片更版 | 相同範圍可重用，不同帳號互不混用。缺一張只補該張，下載中斷仍保留可讀照片。 | `test_resource_policy.py`、`test_retina_projection.py` |
+| 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
+| 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
+| 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
+| 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
+
+設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。
+
+- 使用入口、清單來源、轉送目標及離線需求
+- 首筆可用結果、整批完成條件、讓路與停止邊界
+- 資料識別、更新條件、衝突處理與人工核對
+- 預設畫面、返回狀態、輸出範圍及驗收時的預期請求數

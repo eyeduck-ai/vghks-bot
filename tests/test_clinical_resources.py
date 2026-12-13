@@ -4,15 +4,23 @@ import threading
 import time
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import requests
-from vghks_sdk import ParseError, RequestError, VisitCase
+from vghks_sdk import ParseError, RequestError, SoapRecord, VisitCase
 from vghks_sdk.core.config import RequestPolicy
-from vghks_sdk.models import BinaryAsset, OrderReport, OrderReportRef, PacsImageRef
+from vghks_sdk.models import (
+    BinaryAsset,
+    NumericHistoryReport,
+    OrderReport,
+    OrderReportRef,
+    PacsImageRef,
+    PdfAttachmentRef,
+)
 
-from vghks_bot.analysis_fetch import PatientCollector, clean, model
+from vghks_bot.analysis_fetch import PatientCollector, clean, model, validate_visits
 from vghks_bot.analysis_store import digest
 from vghks_bot.bot import BotApplication
 from vghks_bot.encoding import ClinicalTransport
@@ -20,7 +28,7 @@ from vghks_bot.jobs import BusyError
 from vghks_bot.review import case_key
 from vghks_bot.scanner import Cancelled, ScanState
 from vghks_bot.selftest_bot import BotSyntheticSDK
-from vghks_bot.settings import Settings, today
+from vghks_bot.settings import Settings, timestamp, today
 
 
 class ClinicalResourceTests(unittest.TestCase):
@@ -39,11 +47,11 @@ class ClinicalResourceTests(unittest.TestCase):
         self.app.close()
         self.temp.cleanup()
 
-    def launch(self, name, operation, *, cancel=None, foreground=False):
+    def launch(self, name, operation, *, cancel=None, foreground=False, kind="synthetic"):
         cancel = cancel or threading.Event()
         def run():
             try:
-                with self.work.gateway.task_context(name, "synthetic", cancel):
+                with self.work.gateway.task_context(name, kind, cancel):
                     if foreground:
                         with self.work.gateway.foreground():
                             self.results[name] = operation()
@@ -104,6 +112,246 @@ class ClinicalResourceTests(unittest.TestCase):
         self.assertEqual(self.results["review"][0][0].patient_mrn, "TEST001")
         self.assertIsNotNone(self.work.review.db.get("visits", "TEST001"))
         self.assertIsNotNone(self.work.analysis.store.step("TEST001", "visits"))
+
+    def test_review_and_analysis_share_one_in_flight_numeric_history(self):
+        mrn = "TEST001"
+        history = self.work.review.history
+        task = {"mrn": mrn, "resource": "numeric"}
+        entered, release = threading.Event(), threading.Event()
+        records = self.work.gateway.connection.records
+        original = records.get_numeric_history
+
+        def delayed(*args):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return original(*args)
+
+        with patch.object(records, "get_numeric_history", side_effect=delayed) as query:
+            self.launch("review", lambda: history.execute(task))
+            self.assertTrue(entered.wait(2))
+            self.launch("analysis", lambda: self.work.resources.numeric_history(mrn), foreground=True)
+            self.wait_subscribers(2)
+            release.set()
+            for thread in self.threads:
+                thread.join(3)
+            self.assertEqual(self.errors, {})
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(self.results["analysis"].source, "shared")
+            self.assertEqual(self.results["review"]["status"], "ready")
+            self.assertTrue(history.execute(task)["cached"])
+            self.assertEqual(self.work.resources.numeric_history(mrn).source, "cache")
+            self.assertEqual(query.call_count, 1)
+            self.assertFalse(history.execute({**task, "force": True})["cached"])
+            self.assertEqual(query.call_count, 2)
+
+    def test_cataract_index_refresh_reuses_review_encounter_and_numeric_fallback(self):
+        mrn, records = "TEST001", self.work.gateway.connection.records
+        case = self.work.review.cases(mrn)[0][1]
+        self.work.resources.soap(mrn, case)
+        self.work.resources.case_numeric(mrn, case)
+        state = ScanState(today(), today(), kind="analysis", account_id=self.work.account_id)
+        state.data["counts"].update(analysis_cached=0, analysis_fetched=0)
+        collector = PatientCollector(self.work.analysis.store, state, {"mrn": mrn},
+            replace(self.work.settings, username="TEST", password="synthetic"), self.work.sdk_factory,
+            {"modules": ["cataract"], "mrn": mrn, "refresh": True, "force": False}, review=self.work.review)
+        self.addCleanup(collector.stack.close)
+        with (patch.object(records, "get_visit_cases", return_value=[case]),
+              patch.object(records, "get_numeric_history", return_value=NumericHistoryReport(mrn, ())) as bulk,
+              patch.object(records, "get_numeric_report", side_effect=AssertionError("duplicate numeric")) as single,
+              patch.object(records, "get_soap", side_effect=AssertionError("duplicate SOAP")) as soap):
+            collector.examinations([], prioritize_soap=True)
+        self.assertEqual(collector.issues, [])
+        bulk.assert_called_once()
+        single.assert_not_called()
+        soap.assert_not_called()
+
+    def test_history_dialog_shows_saved_data_but_only_expires_todays_encounter(self):
+        mrn, history = "TEST001", self.work.review.history
+        cases = self.work.review.cases(mrn)[0]
+        for case in (cases[1], cases[-1]):
+            self.work.resources.soap(mrn, case)
+            self.work.resources.case_numeric(mrn, case)
+            later = (datetime.fromisoformat(timestamp()) + timedelta(seconds=65)).isoformat()
+            with patch("vghks_bot.library.timestamp", return_value=later):
+                for resource in ("case_numeric", "visit_soap"):
+                    scope = (None, mrn, resource, case_key(case))
+                    with patch.object(history, "scope", return_value=scope):
+                        value = history.read({})
+                    self.assertIsNotNone(value["data"])
+                    self.assertEqual(value["complete"], case.visit_date < today())
+                result = history.execute({"mrn": mrn, "resource": "case_numeric", "reference": case_key(case)})
+                self.assertEqual(result["cached"], case.visit_date < today())
+
+    def test_dedicated_reads_and_publishes_without_leasing_the_main_sdk(self):
+        r = self.work.resources
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        cases = sdk.visits("TEST001")
+        scope = r.dedicated("TEST001", sdk, threading.Event())
+        original = threading.current_thread()
+        threads = []
+        def get_soap(case):
+            threads.append(threading.current_thread())
+            return sdk.soap(case)
+        with (patch.object(self.work, "sdk_factory", side_effect=AssertionError("main SDK opened")),
+              patch.object(sdk.records, "get_soap", side_effect=get_soap)):
+            soap = r.soap("TEST001", cases[1], dedicated=scope)
+            numeric = r.case_numeric("TEST001", cases[1], dedicated=scope)
+            self.assertEqual((soap.source, numeric.source), ("network", "network"))
+            self.assertEqual(threads, [original])
+            self.assertIsNone(r.worker)
+            self.assertEqual(r.soap("TEST001", cases[1]).source, "cache")
+            self.assertEqual(r.case_numeric("TEST001", cases[1]).source, "cache")
+        r.soap("TEST001", cases[2])
+        r.case_numeric("TEST001", cases[2])
+        with (patch.object(sdk.records, "get_soap", side_effect=AssertionError("SOAP redownload")),
+              patch.object(sdk.records, "get_numeric_report", side_effect=AssertionError("numeric redownload"))):
+            self.assertEqual(r.soap("TEST001", cases[2], dedicated=scope).source, "cache")
+            self.assertEqual(r.case_numeric("TEST001", cases[2], dedicated=scope).source, "cache")
+
+    def test_dedicated_partial_and_attachment_only_notes_do_not_replace_usable_records(self):
+        r, library = self.work.resources, self.work.store.library
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        empty, case = sdk.visits("TEST001")[:2]
+        scope = r.dedicated("TEST001", sdk, threading.Event())
+        original = r.soap("TEST001", case).value["record"]
+        pdf = PdfAttachmentRef("TEST001", "//HFS01_1A0/OPG/TEST001/REQ/scan.pdf")
+        with patch.object(sdk.records, "get_soap", return_value=SoapRecord(case, (), scanned_pdf_refs=(pdf,))):
+            note = r.soap("TEST001", case, dedicated=scope, force=True).value
+            self.assertTrue(note["empty"])
+            self.assertEqual(note["record"]["soap_structure"]["scanned_pdf_refs"], [clean(pdf)])
+        with patch.object(sdk.records, "get_soap", return_value=SoapRecord(case, ("partial",), parsing_issues=("BAD",))):
+            partial = r.soap("TEST001", case, dedicated=scope, force=True)
+            self.assertFalse(partial.assessment["complete"])
+            self.assertEqual(partial.value["record"]["soap"], "partial")
+        self.assertEqual(r.soap("TEST001", case).value["record"], original)
+        record = r.soap("TEST001", empty, dedicated=scope).value["record"]
+        self.assertEqual(record["soap"], "")
+        self.assertIsNone(library.get_record(case_key(empty)))
+        for legacy in (None, {**original["soap_structure"], "parsing_issues": ["PARTIAL"]}):
+            library.save_record({**original, "soap_structure": legacy, "updated_at": ""}, self.work.username, "test")
+            self.assertEqual(r.soap("TEST001", case, dedicated=scope).source, "network")
+            self.assertEqual(r.soap("TEST001", case, dedicated=scope).source, "cache")
+        numeric = sdk.numeric(case)
+        partial = replace(numeric, tables=(replace(numeric.tables[0], parsing_issues=("PARTIAL",)),))
+        with patch.object(sdk.records, "get_numeric_report", return_value=partial):
+            result = r.case_numeric("TEST001", case, dedicated=scope)
+            self.assertFalse(result.assessment["complete"])
+        self.assertIsNone(self.work.analysis.store.step("TEST001", "numeric-case:" + digest(case.identity)))
+        self.assertIsNone(self.work.review.db.get("numeric", case_key(case), required=False))
+
+    def test_dedicated_cancellation_clear_and_relogin_fence_cache_reads_and_promotions(self):
+        r = self.work.resources
+        for reason in ("cancel", "clear", "login"):
+            with self.subTest(reason=reason):
+                cancel = threading.Event()
+                scope = r.dedicated("TEST001", object(), cancel)
+                def fetch(reason=reason, cancel=cancel):
+                    if reason == "cancel":
+                        cancel.set()
+                    elif reason == "clear":
+                        with r.invalidation(["TEST001"], ["orders"]):
+                            pass
+                    else:
+                        r.reset()
+                    return "invalid"
+                def reject(*args):
+                    self.fail("stale acquisition touched the account cache")
+                with self.assertRaises(Cancelled):
+                    scope.acquire(("index",), "orders", load=lambda: None, fetch=fetch, save=reject)
+                with self.assertRaises(Cancelled):
+                    scope.acquire(("index",), "orders", load=reject, fetch=reject, save=reject)
+
+    def test_dedicated_prompt_does_not_block_newer_foreground_refresh_or_replace_it(self):
+        r = self.work.resources
+        scope = r.dedicated("TEST001", object(), threading.Event())
+        entered, release, cache = threading.Event(), threading.Event(), {}
+        def wait_for_user():
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return "older"
+        self.launch("ivi", lambda: scope.acquire(("unit",), "visits",
+            load=lambda: (cache["value"], "saved") if cache else None,
+            fetch=wait_for_user, save=lambda *_: self.fail("replaced newer result")))
+        self.assertTrue(entered.wait(2))
+        try:
+            self.assertEqual(self.unit(fetch=lambda: "new", cache=cache, force=True).value, "new")
+        finally:
+            release.set()
+        self.threads[0].join(3)
+        self.assertEqual(self.errors, {})
+        self.assertEqual(self.results["ivi"].value, "new")
+
+    def test_dedicated_visit_proof_is_bound_to_patient_session_and_current_index(self):
+        r = self.work.resources
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        scope = r.dedicated("TEST001", sdk, threading.Event())
+        case = sdk.visits("TEST001")[1]
+        ref = OrderReportRef("ALIAS", "ONE", "O", "1")
+        sdk.orders.get_order_report = lambda arg: OrderReport(arg, {}, report_text="text",
+                                                               report_data_status="TEXT_AVAILABLE")
+        def branch(proof, context=scope):
+            return r.branch("TEST001", OrderReportRef, "get_order_report", clean(ref),
+                            verified_cases=proof, dedicated=context)
+        with patch("vghks_bot.analysis_fetch.validate_visits", wraps=validate_visits) as validate:
+            proof = scope.prepare_cases([replace(case, mrn="ALIAS", lookup_mrn="TEST001")])
+            self.assertEqual(branch(proof).source, "network")
+            self.assertEqual(branch(proof).source, "cache")
+            self.assertEqual(validate.call_count, 1)
+        with self.assertRaises(ValueError):
+            branch(proof, r.dedicated("TEST001", sdk, threading.Event()))
+        with self.assertRaises(ValueError):
+            r.soap("OTHER", replace(case, mrn="OTHER"), dedicated=scope)
+        latest = scope.prepare_cases([case])
+        for invalid in (proof, latest):
+            with self.assertRaises(ValueError):
+                branch(invalid)
+
+    def test_dedicated_rejects_an_asset_descriptor_that_points_to_another_patient(self):
+        r, store = self.work.resources, self.work.analysis.store
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        scope = r.dedicated("TEST001", sdk, threading.Event())
+        ref = clean(PacsImageRef("TEST001", "REQ", uid="IMG"))
+        key = "download_pacs_image:" + digest(ref)
+        wrong = BinaryAsset(b"\xff\xd8\xffwrong\xff\xd9", "image/jpeg")
+        right = BinaryAsset(b"\xff\xd8\xffright\xff\xd9", "image/jpeg")
+        invalid = store.save_asset("OTHER", key, wrong, self.work.username)
+        store.save_step("TEST001", key, "asset", invalid, self.work.username)
+        sdk.orders.download_pacs_image = lambda _: right
+        def read():
+            return r.branch("TEST001", PacsImageRef, "download_pacs_image", ref, dedicated=scope)
+        self.assertEqual(read().value["digest"], right.sha256)
+        self.assertEqual(read().source, "cache")
+        path, _ = store.asset(right.sha256)
+        path.write_bytes(b"truncated")
+        restored = read()
+        self.assertEqual(restored.source, "network")
+        self.assertEqual(path.read_bytes(), right.content)
+
+    def test_slow_main_download_cannot_displace_a_newer_dedicated_asset(self):
+        r = self.work.resources
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        scope = r.dedicated("TEST001", sdk, threading.Event())
+        ref = clean(PacsImageRef("TEST001", "REQ", uid="IMG"))
+        entered, release = threading.Event(), threading.Event()
+        def slow(_ref):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return BinaryAsset(b"\xff\xd8\xffold\xff\xd9", "image/jpeg")
+        self.work.gateway.connection.orders.download_pacs_image = slow
+        sdk.orders.download_pacs_image = lambda _: BinaryAsset(b"\xff\xd8\xffnew\xff\xd9", "image/jpeg")
+        def branch(dedicated=None):
+            return r.branch("TEST001", PacsImageRef, "download_pacs_image", ref, dedicated=dedicated)
+        self.launch("main", branch)
+        self.assertTrue(entered.wait(2))
+        try:
+            expected = branch(scope)
+        finally:
+            release.set()
+        self.threads[0].join(3)
+        self.assertEqual(self.errors, {})
+        self.assertIsInstance(expected.value, dict)
+        self.assertEqual(self.results["main"].value, expected.value)
+        self.assertEqual(branch().value, expected.value)
 
     def test_soap_owner_cancel_keeps_other_consumer_and_both_sources_without_new_version(self):
         case = self.work.review.cases("TEST001")[0][1]
@@ -548,6 +796,129 @@ class ClinicalResourceTests(unittest.TestCase):
                 self.work.gateway.lock.release()
             else:
                 self.work.gateway.lock.release()
+
+    def test_focus_change_reorders_unsent_worker_reads_and_reuses_the_shared_result(self):
+        gateway, resources = self.work.gateway, self.work.resources
+        gate = gateway.gate
+        gate.set_limit(1)
+        gateway.set_focus({"client": "window_A", "sequence": 1, "tool": "cataract"})
+        order, waiting = [], threading.Event()
+        original_wait = gate.condition.wait
+        original_query = gateway.connection.records.get_visit_cases
+        def wait(timeout=None):
+            waiting.set()
+            return original_wait(timeout)
+        def query(mrn):
+            order.append(mrn)
+            return original_query(mrn)
+        with patch.object(gate.condition, "wait", side_effect=wait), \
+                patch.object(gateway.connection.records, "get_visit_cases", side_effect=query):
+            with gate.slot():
+                self.launch("older", lambda: resources.visits("TEST001"), kind="analysis")
+                self.assertTrue(waiting.wait(2))
+                self.launch("producer", lambda: resources.visits("TEST002"), kind="analysis")
+                with resources.condition:
+                    self.assertTrue(resources.condition.wait_for(lambda: len(resources.pending) == 1, 2))
+                self.launch("consumer", lambda: resources.visits("TEST002"), kind="review")
+                self.wait_subscribers(2)
+                gateway.set_focus({"client": "window_A", "sequence": 2, "tool": "review"})
+            for thread in self.threads:
+                thread.join(3)
+            self.assertEqual(self.errors, {})
+            self.assertEqual(self.results["consumer"].source, "shared")
+            self.assertEqual(self.results["consumer"].producer_task_id, "producer")
+            self.assertEqual(resources.visits("TEST002").source, "cache")
+        self.assertEqual(order, ["TEST002", "TEST001"])
+
+    def test_focused_subscriber_promotes_an_existing_network_ticket_not_another_request(self):
+        gateway, resources = self.work.gateway, self.work.resources
+        gate = gateway.gate
+        gate.set_limit(1)
+        order, queued, waiting = [], threading.Event(), threading.Event()
+        original_wait = gate.condition.wait
+        original_query = gateway.connection.records.get_visit_cases
+        def wait(timeout=None):
+            if any(ticket.kind == "analysis" for ticket in gate._queue):
+                waiting.set()
+            return original_wait(timeout)
+        def query(mrn):
+            order.append(mrn)
+            return original_query(mrn)
+        def independent():
+            with gate.slot(owner=gateway, kind="retina", background=True, yielding=queued):
+                order.append("independent")
+        with patch.object(gate.condition, "wait", side_effect=wait), \
+                patch.object(gateway.connection.records, "get_visit_cases", side_effect=query):
+            with gate.slot():
+                self.launch("independent", independent)
+                self.assertTrue(queued.wait(2))
+                self.launch("producer", lambda: resources.visits("TEST001"), kind="analysis")
+                self.assertTrue(waiting.wait(2))
+                self.launch("consumer", lambda: resources.visits("TEST001"), kind="review")
+                self.wait_subscribers(2)
+                gateway.set_focus({"client": "window_A", "sequence": 1, "tool": "review"})
+            for thread in self.threads:
+                thread.join(3)
+        self.assertEqual(self.errors, {})
+        self.assertEqual(order, ["TEST001", "independent"])
+        self.assertEqual(self.results["consumer"].source, "shared")
+
+    def test_cancelled_producer_stops_lending_its_tool_priority_to_pending_work(self):
+        resources = self.work.resources
+        entered, release, cancel = threading.Event(), threading.Event(), threading.Event()
+        order = []
+        def block():
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return "active"
+        def read(key):
+            return self.unit(key=key, fetch=lambda: order.append(key) or key)
+        self.work.gateway.set_focus({"client": "window_A", "sequence": 1, "tool": "review"})
+        self.launch("active", lambda: self.unit(key="active", fetch=block))
+        try:
+            self.assertTrue(entered.wait(2))
+            self.launch("older", lambda: read("older"), kind="analysis")
+            with resources.condition:
+                self.assertTrue(resources.condition.wait_for(lambda: len(resources.pending) == 1, 2))
+            producer = self.launch("producer", lambda: read("shared"), kind="review", cancel=cancel)
+            with resources.condition:
+                self.assertTrue(resources.condition.wait_for(lambda: len(resources.pending) == 2, 2))
+            self.launch("consumer", lambda: read("shared"), kind="analysis")
+            self.wait_subscribers(2)
+            cancel.set()
+            producer.join(2)
+            self.assertIsInstance(self.errors.pop("producer", None), Cancelled)
+        finally:
+            release.set()
+        for thread in self.threads:
+            thread.join(3)
+        self.assertEqual(self.errors, {})
+        self.assertEqual(order, ["older", "shared"])
+        self.assertEqual(self.results["consumer"].source, "shared")
+
+    def test_cancelled_interactive_subscriber_releases_the_background_network_reservation(self):
+        gateway, resources = self.work.gateway, self.work.resources
+        gate = gateway.gate
+        gate.set_limit(1)
+        gateway.wait_timeout = 3
+        waiting, cancel = threading.Event(), threading.Event()
+        original_wait = gate.condition.wait
+        def wait(timeout=None):
+            waiting.set()
+            return original_wait(timeout)
+        def read():
+            return resources.visits("TEST001")
+        with patch.object(gate.condition, "wait", side_effect=wait), gate.slot():
+            producer = self.launch("producer", read, kind="analysis")
+            self.assertTrue(waiting.wait(2))
+            consumer = self.launch("consumer", read, kind="review", foreground=True, cancel=cancel)
+            self.wait_subscribers(2)
+            cancel.set()
+            consumer.join(1)
+            self.assertIsInstance(self.errors.pop("consumer", None), Cancelled)
+        producer.join(3)
+        self.assertEqual(self.errors, {})
+        self.assertEqual(self.results["producer"].source, "network")
 
     def test_network_slot_admission_rechecks_pending_foreground_before_sending(self):
         gate = self.work.gateway.gate

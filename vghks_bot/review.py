@@ -5,7 +5,7 @@ import copy
 import hashlib
 import threading
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date
 
 from vghks_sdk import ParseError, SoapRecord, VisitCase
@@ -21,9 +21,10 @@ from .bounded_search import search as regex_search
 from .connection_state import should_pause
 from .demographics import merge_demographics, without_profile_contacts
 from .earnings import KINDS as EARNINGS_KINDS
-from .library import current_cache, registration_id
+from .library import encounter_cache, registration_id
 from .patient_handoff import public_document
 from .progress import progress
+from .resource_gaps import retryable
 from .review_incremental import inherit, ordered_members, source_task
 from .scanner import Cancelled, ScanState, safe_failure
 from .settings import parse_mrns, parse_range, timestamp, today
@@ -31,10 +32,11 @@ from .soap_data import snapshot as soap_snapshot
 from .storage import StorageError
 from .surgery_schedule import KIND as SURGERY_KIND
 from .tags import classification
+from .tool_policy import CACHE
 
 FOREGROUND_KINDS = {"numeric", "registrations", "profile", "resolve", "history", "earnings_options"} | (APPROVAL_KINDS - {"approval_refresh", "approval_sync"})
 REGISTRATION_SCHEMA = 1  # Includes the explicit no_show icon, including null for unknown.
-HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "視網膜分析", "surgery": "刀表更新"}
+HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "IVI 分析", "surgery": "刀表更新"}
 
 
 def case_key(case):
@@ -223,7 +225,7 @@ class Review:
         if bool(review_task_id) == bool(source_cohort_id) or not isinstance(review_task_id or source_cohort_id, str):
             raise ValueError("請選擇有效的病人來源。")
         source_module = values.get("source_module") if source_cohort_id else "review"
-        if source_module == module or (source_cohort_id and source_module not in ("retina", "cataract")):
+        if source_module == module or (source_cohort_id and source_module not in ("retina", "cataract", "surgery")):
             raise ValueError("請選擇與來源不同的工具。")
         record_ids = values.get("record_ids")
         if record_ids is not None and (source_cohort_id or not isinstance(record_ids, list) or len(record_ids) > 20000
@@ -396,8 +398,9 @@ class Review:
         from .task_manager import request_key
 
         with self.app.root.lock:
-            kind = self.db.get("task", values["resume"])["kind"] if values.get("resume") else values.get("kind", "review")
-            foreground = foreground or kind in FOREGROUND_KINDS
+            request = self.db.get("task", values["resume"]) if values.get("resume") else values
+            kind = request.get("kind", "review")
+            foreground = foreground or kind in FOREGROUND_KINDS or (kind == "review" and "refresh_mrn" in request)
             key = request_key(values) if foreground else ""
             if key and (existing := self.app.task_manager.existing(key)):
                 return {"task_id": existing}
@@ -631,23 +634,33 @@ class Review:
         state.update(status="running")
         self.report(state, task, stage="正在取得資料")
         if task["kind"] == "review":
-            for member in ordered_members(task):
+            pending = deque((member, None) for member in ordered_members(task))
+            while pending:
                 state.check_cancel()
+                member, repair = pending.popleft()
                 if task.get("retry_only") and member["mrn"] not in task["retry_only"]:
                     continue
                 old = self.db.item(task["id"], member["mrn"])
                 if old and old["status"] not in {"error", "partial", "forbidden"}:
                     continue
-                self.report(state, task, stage="檢閱病人 " + member["mrn"])
+                self.report(state, task, stage=("補查病歷 " if repair else "檢閱病人 ") + member["mrn"])
+                gaps = set() if repair is None else None
                 try:
                     selected = ({**task, "force": True, "refresh": True}
                                 if task.get("refresh_mrn") == member["mrn"] else task)
-                    result = self.patient(selected, member, state)
+                    result = self.patient(selected, member, state, repair=repair, gaps=gaps)
+                    if repair and self.app.store.library.performance:
+                        resolved = {a["record_id"] for a in result["attempts"] if a["status"] in {"ready", "empty"}}
+                        if "index_cases" in result:
+                            resolved.add("visits")
+                        self.app.store.library.performance.count("repairs", len(repair & resolved), tool="review")
                 except (Cancelled, StorageError):
                     raise
                 except Exception as exc:
                     if not self.app.gateway.online or should_pause(exc):
                         raise
+                    if gaps is not None and retryable(exc):
+                        gaps.add("visits")
                     message, code = safe_failure(exc)
                     status = failure_status(exc)
                     result = {**member, "status": status, "message": "此帳號沒有讀取權限" if status == "forbidden" else message, "code": code, "records": []}
@@ -656,6 +669,8 @@ class Review:
                 result.update(checked_at=result.get("index_checked_at") or timestamp(),
                               source_task_id=task["id"], reused=False)
                 self.db.item(task["id"], member["mrn"], result)
+                if gaps:
+                    pending.append((member, gaps))
                 self.report(state, task, stage="病歷已處理")
         elif task["kind"] in APPROVAL_KINDS:
             self.app.approvals.execute(state, task)
@@ -835,7 +850,7 @@ class Review:
             result = resources.visits(mrn, force=force)
             return [model(VisitCase, case) for case in result.value], result.saved_at
         cached = self.db.get("visits", mrn, required=False)
-        if cached and not force and fresh(cached["updated_at"], 300):
+        if cached and not force and fresh(cached["updated_at"], CACHE.profile_seconds):
             return [model(VisitCase, c) for c in cached["cases"]], cached["updated_at"]
         with self.app.sdk_factory(self.app.settings) as sdk:
             cases = sdk.records.get_visit_cases(mrn)
@@ -844,7 +859,7 @@ class Review:
         saved = self.db.save("visits", {"id": mrn, "cases": clean(cases)})
         return cases, saved["updated_at"]
 
-    def patient(self, task, member, state):
+    def patient(self, task, member, state, *, repair=None, gaps=None):
         member = without_profile_contacts(self.member_demographics(member))
         mrn = member["mrn"]
         result = {**member, "records": [], "attempts": [], "status": "ready", "message": ""}
@@ -860,8 +875,13 @@ class Review:
             cases, checked = self.cases(mrn, task["force"] or task["refresh"] or mrn in task.get("recheck_mrns", []))
         result["index_cases"] = clean(cases)
         result["index_checked_at"] = checked
-        self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
+        if not repair:
+            self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
         adopted = {r["id"]: r for r in checkpoint.get("records", [])}
+        # A second pass is scoped to failed, retryable reads only. Preserve
+        # denials, empty notes, permanent failures and the previous fallback.
+        settled = {a["record_id"]: a for a in checkpoint.get("attempts", [])
+                   if repair and a.get("record_id") and a["record_id"] not in repair}
         keyword = task.get("department_keyword")
         keywords = task.get("department_keywords")
         needles = keywords if keywords is not None else [keyword] if keyword is not None else []
@@ -908,10 +928,14 @@ class Review:
                         result["records"].append(adopted[key])
                         result["attempts"].append({**attempt, "status": "ready"})
                         found_day = True
-                        self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
+                        if not repair:
+                            self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
+                        continue
+                    if key in settled:
+                        result["attempts"].append(settled[key])
                         continue
                     record = None if task["force"] or getattr(self.app, "resources", None) else self.app.store.library.get_record(key)
-                    cache_hit = bool(record and current_cache(day.isoformat(), record["updated_at"]))
+                    cache_hit = bool(record and encounter_cache(day.isoformat(), record["updated_at"]))
                     if not cache_hit:
                         if resources := getattr(self.app, "resources", None):
                             acquired = resources.soap(mrn, case, member, force=task["force"])
@@ -949,7 +973,8 @@ class Review:
                     result["attempts"].append({**attempt, "status": "ready"})
                     found_day = True
                     # Checkpoint after each SOAP, including all same-day entries.
-                    self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
+                    if not repair:
+                        self.db.item(task["id"], mrn, {**result, "status": "partial", "processing": True})
                 except (Cancelled, StorageError):
                     raise
                 except Exception as exc:
@@ -958,6 +983,8 @@ class Review:
                             phase="soap_validation", visit=attempt)
                     if not self.app.gateway.online or should_pause(exc):
                         raise
+                    if gaps is not None and retryable(exc):
+                        gaps.add(key)
                     message, code = safe_failure(exc)
                     status = failure_status(exc)
                     result["attempts"].append({**attempt, "status": status, "message": "此帳號沒有讀取權限" if status == "forbidden" else message, "code": code})
@@ -981,10 +1008,10 @@ class Review:
             record = self.app.library_record(key)
             if self.db.deleted_since(key, task["created_at"]):
                 return {"status": "deleted", "record_id": key}
-            valid = bool(cached and current_cache(record["date"], cached["updated_at"]))
+            valid = bool(cached and encounter_cache(record["date"], cached["updated_at"]))
         else:
             valid = bool(cached and cached.get("registration_schema") == REGISTRATION_SCHEMA
-                         and fresh(cached["updated_at"], 60))
+                         and fresh(cached["updated_at"], CACHE.today_seconds))
         if kind == "numeric" and (resources := getattr(self.app, "resources", None)):
             case = record_case(record, mrn)
             acquired = resources.case_numeric(mrn, case, force=task["force"])

@@ -1,6 +1,6 @@
 "use strict";
 window.ReviewHandoff=(()=>{
- const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"視網膜分析",surgery:"刀表更新"};
+ const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"IVI 分析",surgery:"刀表更新"};
  let context=null,busy=false,selectionScope="";
  const selectedPatients=new Map();
  function scope(){
@@ -43,7 +43,9 @@ window.ReviewHandoff=(()=>{
    new Option([record.date,record.section,record.case_no].filter(Boolean).join(" · "),record.id)));
   soap.value="";soap.disabled=!source.individual;
   $("#handoffSoapField").hidden=!source.individual;
-  $("#handoffStatus").textContent="加入後保留目前清單，已保存的來源資料一併轉送。";
+  $("#handoffStatus").textContent=source.module==="surgery"
+   ?"轉送病人與已保存的來源資料。若刀表仍在編輯，請選「加入待處理」留在此頁。"
+   :"加入後保留目前清單，已保存的來源資料一併轉送。";
   dialog("handoffDialog");
  }
  function show(patients,individual){
@@ -63,7 +65,7 @@ window.ReviewHandoff=(()=>{
  function receiveAnalysis(event){
   const {data,origin,source:frameWindow}=event;
   if(!root||root.read_only||busy||origin!==location.origin||!account||data?.account!==account||
-   !["retina","cataract"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
+   !["retina","cataract","surgery"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
    !Array.isArray(data.mrns)||!data.mrns.length||data.mrns.length>20000||
    data.mrns.some(mrn=>typeof mrn!=="string"||!mrn.trim()))return;
   const source={account,module:data.module,cohort_id:data.cohort,frameWindow,mrns:[...new Set(data.mrns.map(mrn=>mrn.trim()))]};

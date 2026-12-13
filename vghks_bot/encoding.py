@@ -181,13 +181,15 @@ class ClinicalTransport(SafeSessionTransport):
             diagnostics=self.diagnostics, raw_capture=self.raw_capture, connections=self.connections)
         self.closed = False
 
-    def request(self, method, url, **kwargs):
+    def is_report_attachment(self, method, url):
         target = urlsplit(url)
-        attachment = (_report_attachment_scope.get() and method.upper() == "GET"
-                      and (target.scheme.lower(), target.netloc.lower()) == self.attachment_origin
-                      and target.path in self.attachment_paths)
+        return (_report_attachment_scope.get() and method.upper() == "GET"
+                and (target.scheme.lower(), target.netloc.lower()) == self.attachment_origin
+                and target.path in self.attachment_paths)
+
+    def request(self, method, url, **kwargs):
         with self.request_dispatch_lock:
-            if attachment:
+            if self.is_report_attachment(method, url):
                 child = self.attachment_transport
                 # The gateway installs capture sinks after constructing the SDK.
                 child.diagnostics, child.raw_capture = self.diagnostics, self.raw_capture

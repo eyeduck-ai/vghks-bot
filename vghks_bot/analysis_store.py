@@ -203,6 +203,20 @@ class AnalysisStore:
             return {**dict(row), "payload": json.loads(row["payload"]), "assessment": json.loads(row["assessment"])}
         return None
 
+    def steps_for(self, mrn, keys):
+        """Read only the requested keys, preserving the cohort status snapshot."""
+        keys = list(dict.fromkeys(keys))
+        if not keys:
+            return {}
+        cache = getattr(self._status_cache, "value", None)
+        if cache is not None:
+            return {key: cache["steps"][mrn, key] for key in keys if (mrn, key) in cache["steps"]}
+        with self.library.connect() as db:
+            rows = db.execute("SELECT * FROM analysis_steps WHERE mrn=? AND key IN (SELECT value FROM json_each(?))",
+                              (mrn, encoded(keys))).fetchall()
+        return {row["key"]: {**dict(row), "payload": json.loads(row["payload"]),
+                             "assessment": json.loads(row["assessment"])} for row in rows}
+
     def steps(self, mrn, kind=None):
         with self.library.connect() as db:
             rows = db.execute("SELECT * FROM analysis_steps WHERE mrn=?" + (" AND kind=?" if kind else ""),
@@ -278,7 +292,13 @@ class AnalysisStore:
 
     def save_cataract_pdf_capture(self, mrn, source, slot, capture_id, category, document):
         draft = {"confirmed": False, "edits": []}
-        with self.library.connect() as db:
+        with self.library.batch() as db:
+            if signature := document.get("processor_key"):
+                previous = self.cataract_pdf_review(mrn, source, document["id"], document["digest"])
+                if previous and json.loads(previous["document"]).get("processor_key") == signature:
+                    # New edit session, same immutable measurements. Invalidate
+                    # stale browser windows without losing the latest draft.
+                    draft = json.loads(previous["draft"])
             db.execute("""INSERT INTO cataract_pdf_review VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(mrn,source,document_id,digest) DO UPDATE SET
                 slot=excluded.slot,capture_id=excluded.capture_id,category=excluded.category,
@@ -339,7 +359,7 @@ class AnalysisStore:
                                 step["saved_at"], step["account"]))
         return value["rows"]
 
-    def save_asset(self, mrn, key, asset, account):
+    def save_asset(self, mrn, key, asset, account, *, repair=False):
         content = asset.content
         if not content:
             raise ValueError("附件內容為空。")
@@ -356,7 +376,7 @@ class AnalysisStore:
             raise ValueError("附件不是可辨識的 PDF 或影像。")
         sha = hashlib.sha256(content).hexdigest()
         path = self.assets / sha
-        if not path.exists():
+        if repair or not path.exists():
             temporary = self.assets / (sha + "." + uuid.uuid4().hex + ".tmp")
             try:
                 with temporary.open("xb") as file:

@@ -6,23 +6,21 @@ import os
 import re
 import tempfile
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from shutil import copyfileobj
 from zipfile import ZIP_STORED, ZipFile
 
-from vghks_sdk import AuthenticationError, SoapRecord, VisitCase, assess_data
-from vghks_sdk.core.errors import error_info
+from vghks_sdk import AuthenticationError, SoapRecord, VisitCase
+from vghks_sdk.core.errors import SDKError, error_info
 from vghks_sdk.models import (
-    NumericHistoryFilter,
     OrderDetailRef,
-    OrderHistoryFilter,
     OrderReportRef,
     PacsImageRef,
     PacsStudyRef,
     PdfAttachmentRef,
-    to_jsonable,
 )
 
 from .analysis_fetch import (
@@ -42,10 +40,19 @@ from .downloads import filename
 from .encoding import report_attachment_downloads
 from .ophthalmic_orders import is_eye_visit, latest_eye_outpatient
 from .order_display import display_group
+from .order_indexes import OrderIndexes
 from .progress import progress
-from .report_cache import branch_complete, result_complete
+from .report_cache import (
+    branch_complete,
+    current_reports,
+    obsolete_through,
+    order_revision,
+    result_complete,
+    stale_metadata,
+)
+from .resource_gaps import retryable
 from .scanner import Cancelled, safe_failure
-from .sdk_orders import assess_order_index, order_index_complete
+from .sdk_orders import order_index_complete
 from .settings import today
 from .soap_data import display_chronic_prescriptions
 from .soap_data import snapshot as soap_snapshot
@@ -139,9 +146,9 @@ class ReviewHistory:
 
     def _visits(self, mrn):
         saved = self.review.db.get("visits", mrn, required=False)
-        if saved:
-            return saved["cases"], saved["updated_at"]
         step = self.store.step(mrn, "visits")
+        if saved and (not step or saved["updated_at"] > step["saved_at"]):
+            return saved["cases"], saved["updated_at"]
         return (step["payload"], step["saved_at"]) if step else (None, "")
 
     def case(self, mrn, reference):
@@ -155,24 +162,11 @@ class ReviewHistory:
         raise ValueError("就診不在已核對的病人索引。")
 
     def _order_sources(self, mrn, *, visits=None, categories=("*", "OR"), case_keys=None):
-        sources = []
-        for category in categories:
-            step = self.store.step(mrn, "orders-history:" + category)
-            if step:
-                sources.extend(step["payload"])
         if visits is None:
             visits, _ = self._visits(mrn)
-        for raw in visits or []:
-            case = model(VisitCase, raw)
-            if case.patient_mrn != mrn or case.case_type != "O":
-                continue
-            key = digest(case.identity)
-            if case_keys is not None and key not in case_keys:
-                continue
-            step = self.store.step(mrn, "orders-case:" + key)
-            if step:
-                sources.extend(step["payload"])
-        return sources
+        indexes = OrderIndexes(self.app, mrn, [model(VisitCase, raw) for raw in visits or []])
+        sources, _ = indexes.current(categories=categories, case_keys=case_keys)
+        return [order for rows in sources.values() for order in rows]
 
     def _allowed_mrns(self, mrn, *, visits=None):
         if visits is None:
@@ -194,53 +188,12 @@ class ReviewHistory:
             groups.setdefault(self._order_key(order), []).append(order)
         return groups
 
-    def _save_order_index(self, mrn, key, orders, *, issues=(), case=None):
-        assessment = to_jsonable(assess_order_index(orders))
-        assessment["issues"].extend(issues)
-        allowed = self._allowed_mrns(mrn)
-        payload = []
-        for order in clean(orders):
-            try:
-                if not isinstance(order, dict) or order.get("mrn") not in allowed:
-                    raise ValueError("unverified patient")
-                validate_patient(order, order["mrn"])
-                if case:
-                    validate_case_orders([order], case)
-            except (TypeError, ValueError):
-                code = ("ORDER_REF_CASE_MISMATCH" if case and isinstance(order, dict)
-                        and order.get("mrn") == case.mrn else "ORDER_REF_MRN_MISMATCH")
-                assessment["issues"].append({"code": code, "category": "PARSE"})
-            else:
-                payload.append(order)
-        if assessment["issues"]:
-            assessment["complete"] = False
-            previous = self.store.step(mrn, key)
-            # An incomplete refresh must not erase previously confirmed rows.
-            retained = {}
-            for order in previous["payload"] if previous else []:
-                try:
-                    if not isinstance(order, dict) or order.get("mrn") not in allowed:
-                        raise ValueError("unverified patient")
-                    validate_patient(order, order["mrn"])
-                    if case:
-                        validate_case_orders([order], case)
-                except (TypeError, ValueError):
-                    continue
-                retained[self._order_key(order)] = order
-            retained.update({self._order_key(order): order for order in payload})
-            payload = list(retained.values())
-        assessment["item_count"] = len(payload)
-        assessment["availability"] = "AVAILABLE" if payload else "EMPTY"
-        self.store.save_step(mrn, key, "order_index", payload, self.app.username, assessment=assessment)
-        return assessment["issues"]
-
-    def _older_order_cases(self, mrn):
-        visits, _ = self._visits(mrn)
-        cutoff = today() - timedelta(days=4000)
-        cases = (model(VisitCase, raw) for raw in visits or [])
-        return list({case.identity: case for case in cases
-                     if case.patient_mrn == mrn and case.case_type == "O"
-                     and case.visit_date and case.visit_date < cutoff}.values())
+    def _order_scope(self, mrn):
+        visits, saved = self._visits(mrn)
+        step = self.store.step(mrn, "visits")
+        if step and step["payload"] == visits:
+            saved = step["assessment"].get("same_since") or step["saved_at"]
+        return OrderIndexes(self.app, mrn, [model(VisitCase, raw) for raw in visits or []], visits_saved=saved)
 
     def _index_steps(self, mrn, resource, reference=""):
         if resource == "visits":
@@ -255,12 +208,8 @@ class ReviewHistory:
             values = [self.store.step(mrn, "numeric-case:" + digest(case.identity)),
                       self.review.db.get("numeric", case_key(case), required=False)]
             return [value for value in values if value] or [None]
-        if resource == "orders":
-            return ([self.store.step(mrn, "orders-history:" + category) for category in ("*", "OR")]
-                    + [self.store.step(mrn, "orders-case:" + digest(case.identity))
-                       for case in self._older_order_cases(mrn)])
-        if resource == "case_orders":
-            return [self.store.step(mrn, "orders-case:" + digest(self.case(mrn, reference).identity))]
+        if resource in ORDER_LIST_RESOURCES:
+            return self._order_scope(mrn).required_steps(self.case(mrn, reference) if resource == "case_orders" else None)
         return []
 
     @staticmethod
@@ -287,15 +236,15 @@ class ReviewHistory:
             raise ValueError("醫囑不在已核對的病人索引。")
         return groups[reference]
 
-    def _order_list(self, mrn, resource, reference):
-        if resource == "case_orders":
-            step = self._index_steps(mrn, resource, reference)[0]
-            return (self._groups(mrn, step["payload"]), step["saved_at"]) if step else (None, "")
-        steps = self._index_steps(mrn, resource)
-        if not any(steps):
+    def _order_list(self, mrn, resource, reference, *, steps=None):
+        if steps is None:
+            steps = self._index_steps(mrn, resource, reference)
+        case = self.case(mrn, reference) if resource == "case_orders" else None
+        sources, latest = self._order_scope(mrn).current(single=case)
+        if not any(steps) and not sources:
             return None, ""
-        groups = self._groups(mrn, self._order_sources(mrn))
-        return groups, max(step["saved_at"] for step in steps if step)
+        groups = self._groups(mrn, (order for rows in sources.values() for order in rows))
+        return groups, max([latest, *(step["saved_at"] for step in steps if step)])
 
     def saved_eye_numeric_cases(self, mrn, steps):
         visits, _ = self._visits(mrn)
@@ -338,7 +287,7 @@ class ReviewHistory:
         return self._visits(mrn)[0]
 
     def _numeric_complete(self, mrn, step):
-        if not order_index_complete(step):
+        if not ClinicalResources.usable_numeric_history(mrn, step):
             return False
         if eye_numeric_history_days(step["payload"]):
             return True
@@ -346,7 +295,7 @@ class ReviewHistory:
         if visits is None:
             return False
         latest = latest_eye_outpatient(visits, mrn)
-        return latest is None or ClinicalResources.cached_numeric(self.app, mrn, latest, allow_stale=True) is not None
+        return latest is None or ClinicalResources.cached_numeric(self.app, mrn, latest) is not None
 
     def order_selection(self, values, *, limit):
         if values.get("resource") not in ORDER_LIST_RESOURCES:
@@ -362,7 +311,7 @@ class ReviewHistory:
                     validate_case_orders(variants, case)
         return mrn, orders
 
-    def _stored(self, mrn, resource, reference, *, cataract=False):
+    def _stored(self, mrn, resource, reference, *, cataract=False, index_steps=None):
         if resource == "scans":
             step = self.store.step(mrn, "scans-history")
             return self.app.scans.history_data(mrn), step["saved_at"] if step else ""
@@ -374,7 +323,7 @@ class ReviewHistory:
         if resource == "numeric":
             return self._numeric_history(mrn)
         if resource in ORDER_LIST_RESOURCES:
-            groups, saved = self._order_list(mrn, resource, reference)
+            groups, saved = self._order_list(mrn, resource, reference, steps=index_steps)
             return (self._public_orders(groups), saved) if groups is not None else (None, "")
         if resource == "visits":
             cases, saved = self._visits(mrn)
@@ -402,27 +351,34 @@ class ReviewHistory:
                 return None, ""
             return step["payload"], step["saved_at"]
         if resource == "order_report":
-            step = self.store.step(mrn, "history-order:" + reference)
-            old = self.store.step(mrn, "collected-order:" + reference)
-            def complete(saved):
-                return bool(saved and result_complete(saved["payload"], self.store))
-
-            if step and (step["payload"].get("data_revision") or complete(step) or not complete(old)):
-                return step["payload"], step["saved_at"]
-            if old:
-                value = old["payload"]
-                return {"id": reference, "order": self._public_orders({reference: self.order(mrn, reference, cataract=cataract)})[0],
-                        "details": [], "texts": [{"text": row.get("text", ""), "fields": row.get("fields", {}),
-                                                  "status": row.get("status", ""), "text_extraction_notes": row.get("text_extraction_notes", [])}
-                                                 for row in value.get("texts", [])],
-                        "assets": [{key: asset[key] for key in ("digest", "mime", "size") if key in asset}
-                                   for asset in value.get("assets", [])],
-                        "issues": ([] if complete(old) else [{"branch": "report", "code": "BOT_REPORT_INCOMPLETE", "message": "已存報告未完整，仍需補查。"}]),
-                        "status": value.get("status", "ready"),
-                        "report_cache_revision": value.get("report_cache_revision", 0)}, old["saved_at"]
-            return None, ""
+            saved = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference])
+            if not saved:
+                return None, ""
+            variants = self.order(mrn, reference, cataract=cataract)
+            return self._saved_report(saved, reference, variants)
         record = self.app.store.library.get_record(reference)
         return (record, record["updated_at"]) if record and record["mrn"] == mrn else (None, "")
+
+    def _saved_report(self, saved, reference, variants, *, revision=None):
+        step, old = current_reports(saved, reference, variants, revision=revision)
+
+        def complete(saved):
+            return bool(saved and result_complete(saved["payload"], self.store))
+
+        if step and (step["payload"].get("data_revision") or complete(step) or not complete(old)):
+            return step["payload"], step["saved_at"]
+        if old:
+            value = old["payload"]
+            return {"id": reference, "order": self._public_orders({reference: variants})[0],
+                    "details": [], "texts": [{"text": row.get("text", ""), "fields": row.get("fields", {}),
+                                              "status": row.get("status", ""), "text_extraction_notes": row.get("text_extraction_notes", [])}
+                                             for row in value.get("texts", [])],
+                    "assets": [{key: asset[key] for key in ("digest", "mime", "size") if key in asset}
+                               for asset in value.get("assets", [])],
+                    "issues": ([] if complete(old) else [{"branch": "report", "code": "BOT_REPORT_INCOMPLETE", "message": "已存報告未完整，仍需補查。"}]),
+                    "status": value.get("status", "ready"),
+                    "report_cache_revision": value.get("report_cache_revision", 0)}, old["saved_at"]
+        return None, ""
 
     def read(self, values):
         with self.app.store.library.read_snapshot():
@@ -430,16 +386,23 @@ class ReviewHistory:
 
     def _read(self, values):
         _, mrn, resource, reference = self.scope(values)
-        data, updated = self._stored(mrn, resource, reference, cataract=bool(values.get("cohort_id")))
+        index_steps = self._index_steps(mrn, resource, reference)
+        data, updated = self._stored(mrn, resource, reference, cataract=bool(values.get("cohort_id")),
+                                     index_steps=index_steps)
         if resource == "visit_soap" and data is not None:
             display_chronic_prescriptions(data)
-        index_steps = self._index_steps(mrn, resource, reference)
         issues = [issue for step in index_steps if step for issue in step.get("assessment", {}).get("issues", [])]
         complete = (self._numeric_complete(mrn, index_steps[0]) if resource == "numeric" else
                     all(order_index_complete(step) for step in index_steps) if index_steps else
                     data["history_loaded"] if resource == "scans" else
                     bool(data is not None and result_complete(data, self.store)) if resource == "order_report" else
                     data is not None)
+        # Keep a previous result visible offline, but only suppress an online
+        # lookup if the shared encounter checks also pass.
+        if data is not None and resource in {"case_numeric", "visit_soap"} and getattr(self.app, "resources", None):
+            case = self.case(mrn, reference)
+            complete = (ClinicalResources.cached_numeric(self.app, mrn, case) is not None
+                        if resource == "case_numeric" else ClinicalResources.cached_soap_record(data, mrn, case))
         return {"data": data, "updated_at": updated, "resource": resource,
                 "complete": complete, "issues": issues,
                 "coverage": {"numeric_start": (today() - timedelta(days=3650)).isoformat(),
@@ -525,15 +488,10 @@ class ReviewHistory:
         result = {"resource": "numeric", "reference": "", "cached": True, "status": "ready"}
         if not force and self._numeric_complete(mrn, history):
             return result
-        if force or not order_index_complete(history):
-            with self.app.sdk_factory(self.app.settings) as sdk:
-                report = sdk.records.get_numeric_history(mrn, NumericHistoryFilter())
-            if report.mrn != mrn:
-                raise ValueError("歷年數值報告病人不符。")
-            history = {"payload": clean(report), "assessment": clean(assess_data(report))}
-            self.store.save_step(mrn, "numeric-history", "numeric", history["payload"], self.app.username,
-                                 assessment=history["assessment"])
-            result["cached"] = False
+        if force or not ClinicalResources.usable_numeric_history(mrn, history):
+            acquired = self.app.resources.numeric_history(mrn, force=force)
+            history = {"payload": acquired.value, "assessment": acquired.assessment}
+            result["cached"] = acquired.source != "network"
         if not order_index_complete(history):
             result["status"] = "partial"
         if eye_numeric_history_days(history["payload"]):
@@ -552,7 +510,7 @@ class ReviewHistory:
             latest = latest_eye_outpatient(visits, mrn)
             if latest is None:
                 return result
-            if not force and ClinicalResources.cached_numeric(self.app, mrn, latest, allow_stale=True):
+            if not force and ClinicalResources.cached_numeric(self.app, mrn, latest):
                 return result
             if state:
                 state.check_cancel()
@@ -594,7 +552,7 @@ class ReviewHistory:
             return {**self.app.scans.fetch_case(mrn, reference), "resource": resource, "reference": reference}
         if resource == "scan_asset":
             return {**self.app.scans.download(mrn, reference), "resource": resource, "reference": reference}
-        if not task.get("force"):
+        if not task.get("force") and resource not in {"case_numeric", "visit_soap", *ORDER_LIST_RESOURCES}:
             data, _ = self._stored(mrn, resource, reference, cataract=bool(task.get("cohort_id")))
             steps = self._index_steps(mrn, resource, reference)
             complete = not steps or all(order_index_complete(step) for step in steps)
@@ -606,61 +564,54 @@ class ReviewHistory:
             cases, _ = self.review.cases(mrn, force=True)
             self.store.save_step(mrn, "visits", "visits", clean(cases), self.app.username)
         elif resource == "orders":
-            if not self._visits(mrn)[0]:
+            if self._visits(mrn)[0] is None:
                 self.review.cases(mrn)
-            visits, _ = self._visits(mrn)
-            verified_cases = [model(VisitCase, raw) for raw in visits or []]
+            indexes = self._order_scope(mrn)
             failures = []
-            with self.app.sdk_factory(self.app.settings) as sdk:
-                for category in ("*", "OR"):
-                    if state:
-                        state.check_cancel()
-                    key = "orders-history:" + category
-                    if order_index_complete(self.store.step(mrn, key)) and not task.get("force"):
-                        continue
-                    try:
-                        orders = sdk.orders.get_order_history(mrn, OrderHistoryFilter(category=category),
-                                                             verified_cases=verified_cases)
-                    except (Cancelled, StorageError):
+            cached = True
+            queries = list(indexes.history_queries())
+            steps = [None] * len(queries) if task.get("force") else indexes.required_steps(queries=queries)
+            pending = deque((query, False) for query, step in zip(queries, steps, strict=True)
+                            if not order_index_complete(step))
+            while pending:
+                if state:
+                    state.check_cancel()
+                (category, case), repair = pending.popleft()
+                try:
+                    acquired = indexes.acquire(category=category, case=case, force=task.get("force", False),
+                                               retain_on_error=True)
+                except SDKError as exc:
+                    if not retryable(exc):
                         raise
-                    except Exception as exc:
-                        if should_pause(exc):
-                            raise
-                        issues = self._save_order_index(mrn, key, [], issues=[to_jsonable(error_info(exc))])
+                    cached = False
+                    if not repair:
+                        pending.append(((category, case), True))
                     else:
-                        issues = self._save_order_index(mrn, key, orders)
-                    failures.extend(issues)
-                    # Publish each saved category, so the browser can display it
-                    # while the remaining category is still being fetched.
-                    if state:
-                        self.review.report(state, task, stage="已保存歷年醫囑 · " + ("全部類別" if category == "*" else "OR"))
-                for case in self._older_order_cases(mrn):
-                    if state:
-                        state.check_cancel()
-                    key = "orders-case:" + digest(case.identity)
-                    if order_index_complete(self.store.step(mrn, key)) and not task.get("force"):
-                        continue
-                    try:
-                        orders = sdk.orders.get_case_orders(case)
-                    except (Cancelled, StorageError):
-                        raise
-                    except Exception as exc:
-                        if should_pause(exc):
-                            raise
-                        issues = self._save_order_index(mrn, key, [], issues=[to_jsonable(error_info(exc))], case=case)
-                    else:
-                        issues = self._save_order_index(mrn, key, orders, case=case)
-                    failures.extend(issues)
-                    if state:
-                        self.review.report(state, task, stage="已補查更早門診醫囑")
-            return {"status": "partial" if failures else "ready", "cached": False,
+                        failures.append(clean(error_info(exc)))
+                    continue
+                failures.extend(acquired.assessment.get("issues", []))
+                if repair and not acquired.assessment.get("issues") and self.store.library.performance:
+                    self.store.library.performance.count("repairs", tool="review")
+                if acquired.source != "network":
+                    continue
+                cached = False
+                if state:
+                    stage = "已補查更早門診醫囑" if case else "已保存歷年醫囑 · " + ("全部類別" if category == "*" else "OR")
+                    self.review.report(state, task, stage=stage)
+            return {"status": "partial" if failures else "ready", "cached": cached,
                     "resource": resource, "reference": reference, "issues": failures}
         elif resource in CASE_RESOURCES:
             case = self.case(mrn, reference)
             resources = getattr(self.app, "resources", None)
+            if resource == "case_orders":
+                acquired = self._order_scope(mrn).acquire(case=case, force=task.get("force", False))
+                issues = acquired.assessment.get("issues", [])
+                return {"status": "partial" if issues else "ready", "cached": acquired.source != "network",
+                        "resource": resource, "reference": reference, "issues": issues}
             if resources and resource == "case_numeric":
-                resources.case_numeric(mrn, case, force=task.get("force", False))
-                return {"status": "ready", "cached": False, "resource": resource, "reference": reference}
+                acquired = resources.case_numeric(mrn, case, force=task.get("force", False))
+                return {"status": "ready", "cached": acquired.source != "network",
+                        "resource": resource, "reference": reference}
             if resources and resource == "visit_soap":
                 if self.review.db.deleted_since(reference, "") and not task.get("force"):
                     raise ValueError("這份病歷已刪除；如需重新取得，請明確按更新資料。")
@@ -674,11 +625,6 @@ class ReviewHistory:
                     if report.case.identity != case.identity or report.case.patient_mrn != mrn:
                         raise ValueError("單次數值報告就診不符。")
                     self.store.save_step(mrn, "numeric-case:" + digest(case.identity), "numeric", clean(report), self.app.username)
-                elif resource == "case_orders":
-                    orders = sdk.orders.get_case_orders(case)
-                    issues = self._save_order_index(mrn, "orders-case:" + digest(case.identity), orders, case=case)
-                    return {"status": "partial" if issues else "ready", "cached": False,
-                            "resource": resource, "reference": reference, "issues": issues}
                 else:
                     if self.review.db.deleted_since(reference, "") and not task.get("force"):
                         raise ValueError("這份病歷已刪除；如需重新取得，請明確按更新資料。")
@@ -710,6 +656,10 @@ class ReviewHistory:
         with self.app.store.library.batch():
             saved = self.store.step(mrn, key)
             previous = saved["payload"] if saved else {}
+            if start and previous.get("order_revision") and previous["order_revision"] != value.get("order_revision"):
+                # Stale text and images should not reappear in a checkpoint
+                # of an order whose status or references have changed.
+                previous = {"data_revision": previous.get("data_revision", 0)}
             owns = start or previous.get("processing_run") in {None, value["processing_run"]}
             snapshot = copy.deepcopy(value if owns else previous)
             retain = not owns or snapshot.get("processing") or snapshot.get("status") == "partial"
@@ -794,14 +744,24 @@ class ReviewHistory:
         else:
             visits = None
             variants = self.order(mrn, reference)
+        if visits is None:
+            visits = self._visits(mrn)[0] or []
         allowed = self._allowed_mrns(mrn, visits=visits)
-        previous, _ = self._stored(mrn, "order_report", reference)
+        resources = getattr(self.app, "resources", None)
+        proof = resources.prepare_cases(mrn, visits) if resources else None
+        steps = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference])
+        revision = order_revision(variants)
+        boundary = obsolete_through(steps, variants, revision)
+        previous, _ = self._saved_report(steps, reference, variants, revision=revision)
         previous = previous or {}
         old_ordinals = {item["ref_key"]: item["ordinal"] for item in previous.get("attachment_items", [])}
         result = {"id": reference, "order": self._public_orders({reference: variants})[0],
+                  "order_revision": revision,
                   "details": [], "texts": [], "assets": [], "attachment_items": [], "issues": [],
                   "status": "partial", "processing": True, "processing_run": uuid.uuid4().hex,
                   "report_cache_revision": 2}
+        if boundary:
+            result["obsolete_through"] = boundary
         resolved_branches = {"details": set(), "texts": set()}
         details = [order.get("detail_ref") for order in variants]
         reports = [order.get("report_ref") for order in variants]
@@ -845,9 +805,11 @@ class ReviewHistory:
             if source not in allowed:
                 raise ValueError("醫囑參照病歷號未經就診清單核對。")
             validate_patient(ref, source)
-            key = "history-asset:" + method + ":" + digest(ref)
-            saved = self.store.step(mrn, key)
-            if saved and not task.get("force"):
+            branch = method + ":" + digest(ref)
+            key = "history-asset:" + branch
+            update = task.get("force", False) or (not binary and stale_metadata(self.store, mrn, branch, boundary))
+            saved = None if resources else self.store.step(mrn, key)
+            if saved and not update:
                 if not binary and branch_complete(saved["payload"], saved.get("assessment")):
                     return saved["payload"]
                 if binary:
@@ -859,10 +821,9 @@ class ReviewHistory:
             if binary:
                 item["status"] = "downloading"
                 publish("attachments")
-            if resources := getattr(self.app, "resources", None):
-                proof = visits if visits is not None else self._visits(mrn)[0] or []
+            if resources:
                 return resources.branch(mrn, cls, method, ref, verified_cases=proof,
-                    force=task.get("force", False), fast_attachment=binary).value
+                    force=update, fast_attachment=binary).value
             if binary:
                 with report_attachment_downloads(), self.app.sdk_factory(self.app.settings) as sdk:
                     value = getattr(sdk.orders, method)(model(cls, ref))
@@ -880,8 +841,10 @@ class ReviewHistory:
             return payload
 
         def collect(cls, method, refs, accept, *, binary=False):
-            for ref in unique_refs(refs):
+            pending = deque((ref, False) for ref in unique_refs(refs))
+            while pending:
                 check_cancel()
+                ref, repair = pending.popleft()
                 item = None
                 identity = digest([method, ref])
                 if binary:
@@ -895,15 +858,22 @@ class ReviewHistory:
                             result["assets"].append(asset)
                         else:
                             accept(value, identity)
+                        if repair and self.store.library.performance:
+                            self.store.library.performance.count("repairs", tool="review")
                 except (Cancelled, AuthenticationError, StorageError):
                     raise
                 except Exception as exc:
                     if should_pause(exc):
                         raise
-                    message, code = safe_failure(exc)
-                    result["issues"].append({"branch": method, "code": code, "message": message})
-                    if item is not None:
-                        item.update(status="failed", message=message)
+                    if not repair and retryable(exc):
+                        pending.append((ref, True))
+                        if item is not None:
+                            item["status"] = "pending"
+                    else:
+                        message, code = safe_failure(exc)
+                        result["issues"].append({"branch": method, "code": code, "message": message})
+                        if item is not None:
+                            item.update(status="failed", message=message)
                 publish("attachments" if binary else "discovery")
 
         def accept_detail(detail, identity):
@@ -956,5 +926,7 @@ class ReviewHistory:
             result["status"] = "missing"
         else:
             result["status"] = "ready"
+        if not result["issues"]:
+            result.pop("obsolete_through", None)
         publish("completed")
         return result

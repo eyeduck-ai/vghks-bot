@@ -8,8 +8,10 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime
 
+from .performance import measure
 from .settings import timestamp, today
 from .storage import StorageError
+from .tool_policy import CACHE
 
 
 def encoded(value):
@@ -25,11 +27,28 @@ def registration_id(row):
 
 def current_cache(day, saved_at):
     if day < today().isoformat():
-        # A list/SOAP fetched during that clinic day may still be incomplete.
+        # A registration list or attendance check may change until closing.
         # Refresh it once after the day ends, then reuse it indefinitely.
         return isinstance(saved_at, str) and saved_at[:10] > day
     try:
-        return 0 <= (datetime.fromisoformat(timestamp()) - datetime.fromisoformat(saved_at)).total_seconds() < 60
+        return 0 <= (datetime.fromisoformat(timestamp()) - datetime.fromisoformat(saved_at)).total_seconds() < CACHE.today_seconds
+    except (ValueError, TypeError):
+        return False
+
+
+def encounter_cache(day, saved_at):
+    """Lifetime of a verified SOAP or single-encounter numeric report.
+
+    The visit date, never its position in a patient's visit list, determines
+    freshness. Registration checks and open-ended report indexes have their
+    own lifetimes. Callers must also validate the patient, selector and data.
+    """
+    now = today().isoformat()
+    if day == now:
+        return current_cache(day, saved_at)
+    try:
+        saved_day = datetime.fromisoformat(saved_at).date().isoformat()
+        return day < now and day <= saved_day <= now
     except (ValueError, TypeError):
         return False
 
@@ -37,6 +56,7 @@ def current_cache(day, saved_at):
 class Library:
     def __init__(self, path):
         self.path = path
+        self.performance = None
         self.lock = threading.RLock()
         self._batch = threading.local()
         self._search_settings = None
@@ -81,7 +101,7 @@ class Library:
         if shared is not None:
             yield shared
             return
-        with self.lock:
+        with measure(self.performance, "transaction"), self.lock:
             db = None
             try:
                 db = sqlite3.connect(self.path, timeout=15)
@@ -110,7 +130,8 @@ class Library:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             self._batch.db = db
-            yield db
+            with measure(self.performance, "snapshot"):
+                yield db
         except sqlite3.Error as exc:
             raise StorageError("本機資料庫無法讀取，先前資料已保留。") from exc
         finally:

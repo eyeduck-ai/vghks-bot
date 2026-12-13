@@ -1,0 +1,494 @@
+"""Exercise the standalone report with synthetic assets and an offline Edge tab."""
+import argparse
+import base64
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
+
+
+def _mount(page):
+    page.goto("http://retina.test/")
+    page.add_style_tag(path=STATIC / "retina-shell.css")
+    page.add_script_tag(path=STATIC / "retina-export.js")
+    page.evaluate("""async () => {
+        // The first masked PNG must span several base64 chunks.
+        const canvas = document.createElement("canvas");
+        canvas.width = 1500;
+        canvas.height = 1000;
+        const ctx = canvas.getContext("2d");
+        const noise = ctx.createImageData(canvas.width, canvas.height);
+        for (let i=0; i<noise.data.length; i+=65536)
+            crypto.getRandomValues(noise.data.subarray(i,i+65536));
+        for (let i=3; i<noise.data.length; i+=4) noise.data[i] = 255;
+        ctx.putImageData(noise,0,0);
+        ctx.fillStyle = "white";
+        ctx.fillRect(1100,130,20,20);
+        const png = await new Promise(resolve=>canvas.toBlob(resolve));
+        const url = URL.createObjectURL(new Blob([png,"PRIVATE_METADATA"],{type:"image/png"}));
+        const image = {id:"image",eye:"OD",mime:"image/png",url,metrics:[]};
+        const pdf = {...image,id:"pdf",eye:"OU",mime:"application/pdf",
+                     url:location.origin+"/asset?access=PRIVATE_TOKEN"};
+        const report = {name:"PRIVATE_OTHER",images:[image,pdf,pdf],text:"PRIVATE_TEXT"};
+        const va = {id:"va",eye:"OD",va:"0.4",vacc:"0.6"};
+        const extra = {id:"extra",eye:"",va:"CF",vacc:"PRIVATE_TEXT"};
+        const date = "2024-03-12";
+        const event = {id:"injection",date,eye:"OU",drug:"E2",note:"PRIVATE_NOTE",warning:"PRIVATE_WARNING"};
+        const prior = {id:"prior",date:"2024-02-13",eye:"OD",drug:"V"};
+        const skipped = {...prior,id:"skip",excluded:true,eye:"OU"};
+        const view = {mrn:"PRIVATE_MRN",soap:{text:"PRIVATE_SOAP"},events:[event,prior,skipped],
+                      dates:[{date,acuity:[va,extra],reports:[report]}]};
+        // Fail if a synchronous data URL or an entire report string is created.
+        HTMLCanvasElement.prototype.toDataURL = ()=>{throw Error("unbounded data URL");};
+        const create = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = blob=>{window.report = blob;return create(blob);};
+        const outer = Object.getOwnPropertyDescriptor(Element.prototype,"outerHTML");
+        Object.defineProperty(Element.prototype,"outerHTML",{get(){
+            if(this.querySelector('img[src^="data:"]')) throw Error("embedded image in DOM");
+            return outer.get.call(this);
+        }});
+        window.start = (images,acuity=["va","extra"],events=["injection"])=>{
+            const pick = {images,acuity,events};
+            window.report = null;
+            window.done = RetinaExport.prepare(view,pick);
+        };
+    }""")
+
+
+def _mask(page, left):
+    canvas = page.locator(".r-proof canvas")
+    box = canvas.bounding_box()
+    x, y = box["x"] + box["width"] * left, box["y"] + box["height"] * .1
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + box["width"] * .08, y + box["height"] * .08)
+    page.mouse.up()
+
+
+def _relative(page, download, images):
+    """Open a copy from disk, without a server, the parent application or any network resources."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "case.html"
+        download.save_as(path)
+        html = path.read_text(encoding="utf8")
+        assert "PRIVATE_" not in html and "2024-03-12" not in html and "2024-02-13" not in html
+        view = page.context.browser.new_page(offline=True, service_workers="block")
+        failures = []
+        view.on("pageerror", lambda exc: failures.append(str(exc)))
+        view.on("request", lambda req: failures.append(req.resource_type) if req.url != path.as_uri() else None)
+        view.set_default_timeout(5000)
+        try:
+            view.goto(path.as_uri())
+            weeks = ["0 週"] if images else ["0 週", "4 週"]
+            expect(view.locator("h2 span")).to_have_text(weeks)
+            view.get_by_role("tab", name="趨勢圖").click()
+            expect(view.locator(".tr-caption")).to_contain_text("0 週")
+            expect(view.locator(".tr-navigation option")).to_have_text(weeks)
+            expect(view.locator(".tr-navigation select")).to_have_value("0 週")
+            expect(view.locator(".tr-ivi")).to_have_count(len(weeks))
+            if not images:
+                expect(view.locator("div.tr-ivi-detail")).to_have_text("Vabysmo OD")
+            view.locator(".tr-ivi").last.click()
+            expect(view.locator(".tr-navigation select")).to_have_value(weeks[-1])
+            expect(view.locator("div.tr-ivi-detail")).to_have_text("Eylea 2 mg OU ⚠")
+            expect(view.locator("button.tr-ivi-detail")).to_have_count(0)
+            expect(view.locator('.tr-point[data-metric="CST"]')).to_have_count(0)
+            if images:
+                expect(view.locator('.tr-point[data-metric="VA"]')).to_have_count(1)
+                view.locator(".tr-exam").click()
+                viewer = view.locator(".paper-viewer[open]")
+                expect(viewer.locator("strong")).to_contain_text("0 週")
+                expect(viewer.locator("img")).to_be_visible()
+                view.keyboard.press("ArrowRight")
+                expect(viewer.locator("strong")).to_contain_text("第 1 頁")
+                viewer.get_by_role("button", name="下一張").click()
+                expect(viewer.locator("strong")).to_contain_text("第 2 頁")
+                viewer.get_by_role("button", name="關閉").click()
+                expect(view.locator("#timeline img")).to_have_count(3)
+            else:
+                expect(view.locator(".tr-exam,.tr-point,.tr-scale")).to_have_count(0)
+                expect(view.locator(".tr-units")).to_be_hidden()
+            view.get_by_role("tab", name="影像時間軸").click()
+            expect(view.locator("#timeline")).to_be_visible()
+            assert not failures, failures
+        finally:
+            view.close()
+
+
+def _verify(page, pdf_requests):
+    dialog = page.get_by_role("dialog", name="匯出研討報告")
+    download_button = dialog.get_by_role("button", name="下載單檔網頁")
+    edit = dialog.get_by_role("button", name="遮蔽影像")
+    back = page.get_by_role("button", name="上一張")
+    forward = page.get_by_role("button", name="下一張")
+    select = dialog.get_by_role("combobox", name="選擇遮蔽影像")
+
+    page.evaluate("start(['image','pdf'])")
+    dialog.get_by_role("button", name="關閉").click()
+    assert page.evaluate("async () => {await done; return report === null;}")
+
+    page.evaluate("start(['image','pdf'])")
+    expect(dialog.get_by_role("checkbox")).to_have_count(1)
+    expect(dialog.get_by_role("checkbox", name="另外列出實際日期")).not_to_be_checked()
+    expect(dialog.locator("canvas")).to_be_hidden()
+    expect(download_button).to_be_enabled()
+    with page.expect_download() as direct:
+        download_button.click()
+    assert direct.value.suggested_filename == "IVI-course.html"
+    assert pdf_requests == ["all"], pdf_requests
+    _relative(page, direct.value, True)
+    page.evaluate("""async () => {
+        await done;
+        const html=await report.text();
+        const doc=new DOMParser().parseFromString(html,"text/html");
+        if(doc.images.length!==3 || html.includes("PRIVATE_") || html.includes("2024-03-12"))
+            throw Error("direct download lost an image or included private text");
+        if(atob(doc.images[0].src.split(",")[1]).includes("PRIVATE_METADATA"))
+            throw Error("direct download retained original metadata");
+    }""")
+
+    # Masks may be added to any image or PDF page, with no per-image confirmation.
+    page.evaluate("start(['image','pdf'])")
+    edit.click()
+    expect(select).to_be_enabled()
+    _mask(page, .1)
+    forward.click()
+    expect(select).to_be_enabled()
+    back.click()
+    expect(select).to_be_enabled()
+    _mask(page, .5)
+    _mask(page, .7)
+    dialog.get_by_role("button", name="復原遮蔽").click()
+    select.select_option(index=2)
+    expect(select).to_be_enabled()
+    _mask(page, .1)
+    dialog.get_by_text("收合遮蔽工具", exact=True).click()
+    expect(dialog.get_by_text("已遮蔽 2 張", exact=True)).to_be_visible()
+    with page.expect_download() as download:
+        download_button.click()
+    assert download.value.suggested_filename == "IVI-course.html"
+    assert pdf_requests.count("all") == 2, pdf_requests
+    page.evaluate("() => window.done")
+    page.evaluate("""async () => {
+        const html = await report.text();
+        if (html.includes("PRIVATE_") || html.includes("2024-03-12") || html.includes("blob:"))
+            throw Error("unselected details, metadata or URL");
+        const doc = new DOMParser().parseFromString(html,"text/html");
+        const images = [...doc.images];
+        if (doc.querySelectorAll('.images [data-eye="OU"] img').length !== 2)
+            throw Error("missing or duplicated shared PDF pages");
+        const policy=doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content;
+        if (doc.querySelector('script[src],iframe,object,embed,[href],link,form,[onclick],[onload]') ||
+            !policy.includes("default-src 'none'") || doc.scripts.length!==1 ||
+            !doc.scripts[0].nonce || !policy.includes("script-src 'nonce-"+doc.scripts[0].nonce+"'"))
+            throw Error("active or external content");
+        if (images.length !== 3 || !images.every(img=>img.src.startsWith("data:image/png;base64,")))
+            throw Error("missing or external image");
+        const bytes = atob(images[0].src.split(",")[1]);
+        if (bytes.includes("PRIVATE_METADATA") || bytes.length <= 3*1024*1024)
+            throw Error("invalid re-encoding or short test image");
+        const img = new Image();
+        img.src = images[0].src;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img,0,0);
+        for (const x of [210,810]) {
+            const rgba = ctx.getImageData(x,140,1,1).data.join();
+            if (rgba !== "17,17,17,255") throw Error("missing redaction");
+        }
+        if (ctx.getImageData(1110,140,1,1).data.join() !== "255,255,255,255")
+            throw Error("failed to undo last mask");
+        for (const n of [1,2]) {
+            img.src=images[n].src;
+            await img.decode();
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(img,0,0);
+            const pixel=ctx.getImageData(7,7,1,1).data.join();
+            if ((pixel==="17,17,17,255") !== (n===2)) throw Error("wrong PDF page masked");
+        }
+    }""")
+    # A missing final frame must not silently export a truncated report.
+    page.route("**/*&page=all", lambda route: route.fulfill(
+        content_type="application/vnd.vghks.pdf-pages", body=b"\x00\x00\x00\x02\x00"), times=1)
+    page.evaluate("start(['pdf'])")
+    download_button.click()
+    expect(dialog.get_by_role("status")).to_contain_text("無法讀取完整 PDF")
+    assert page.evaluate("report===null")
+    dialog.get_by_role("button", name="關閉").click()
+    page.evaluate("start([],[],['injection','prior'])")
+    with page.expect_download() as events:
+        download_button.click()
+    _relative(page, events.value, False)
+    page.evaluate("start([])")
+    expect(edit).to_have_count(0)
+    with page.expect_download():
+        download_button.click()
+    html = page.evaluate("async () => {await done;return report.text();}")
+    assert "Eylea 2 mg" in html and "0.4" in html and "0.6" in html
+    assert "OD #2" in html and "距首針 4 週" in html and "距前針 4 週" in html and "OS #1" in html
+    assert "2024-02-13" not in html and "Vabysmo" not in html
+    assert "<img" not in html and "PRIVATE_" not in html and "2024-03-12" not in html
+    page.set_content(html)
+    expect(page.locator('.acuity [data-eye=""]')).to_contain_text("CF")
+    expect(page.locator(".injection")).to_have_css("background-color", "rgb(255, 237, 170)")
+
+
+def _trend(page, preview):
+    timeline = page.get_by_role("tab", name="影像時間軸")
+    chart = page.get_by_role("tab", name="趨勢圖")
+    expect(timeline).to_have_attribute("aria-selected", "true")
+    chart.click()
+    expect(page.locator("#timeline")).to_be_hidden()
+    expect(page.locator(".tr-ivi")).to_have_count(6)
+    expect(page.locator(".tr-exam")).to_have_count(3)
+    expect(page.locator('.tr-point[data-metric="VA"]')).to_have_count(6)
+    expect(page.locator('.tr-point[data-metric="CST"]')).to_have_count(6)
+    expect(page.locator(".tr-axis .tr-reference")).to_have_text("300")
+    expect(page.locator(".paper-eyes button[aria-pressed=true]")).to_have_css("background-color", "rgb(32, 88, 67)")
+    expect(page.locator(".tr-caption")).to_contain_text("2024-01-01")
+    expected = ["2024-01-01", "2024-01-29", "2024-03-11"]
+    expect(page.locator(".tr-navigation option")).to_have_text(expected)
+    expect(page.locator(".tr-navigation select")).to_have_value(expected[0])
+    expect(page.locator(".tr-detail")).to_contain_text("Eylea 2 mg OD")
+    markers = page.locator(".tr-exam").evaluate_all(
+        "items=>items.map(node=>[node.dataset.date,node.getBoundingClientRect().left])")
+    assert [day for day, _ in markers] == expected
+    assert markers[0][1] < markers[1][1] < markers[2][1]
+    expect(page.locator(".tr-detail button.tr-ivi-detail")).to_have_count(0)
+    if preview:
+        build = STATIC.parents[1] / ".build"
+        build.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=build / "rt-export-trend.png", full_page=True)
+    first = page.locator(".tr-exam").first
+    first.click()
+    dialog = page.locator(".paper-viewer[open]")
+    expect(dialog.locator("strong")).to_have_text("2024-01-01　OD OCT")
+    expect(dialog.locator("span")).to_have_text("1 / 4")
+    page.keyboard.press("ArrowLeft")
+    expect(dialog.locator("strong")).to_contain_text("OS OCT")
+    expect(dialog.locator("span")).to_have_text("4 / 4")
+    page.keyboard.press("Escape")
+    expect(page.locator("#timeline img")).to_have_count(8)
+    page.locator(".paper-eyes [data-eye=OS]").click()
+    expect(page.locator(".tr-ivi")).to_have_count(3)
+    expect(page.locator('.tr-point[data-eye="OD"]')).to_have_count(0)
+    page.locator('.tr-point[data-metric="CST"]').first.click()
+    expect(dialog.locator("strong")).to_contain_text("OS OCT")
+    expect(dialog.locator("span")).to_have_text("1 / 2")
+    dialog.get_by_role("button", name="關閉").click()
+    page.get_by_role("button", name="logMAR").click()
+    expect(page.locator('.tr-point[data-metric="VA"]').first).to_have_attribute("data-value", "0.30")
+    for width in (360, 640, 1024):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
+    page.set_viewport_size({"width": 1200, "height": 855})
+    timeline.click()
+    expect(page.locator("#timeline img")).to_have_count(8)
+
+
+def _course(page, preview):
+    """Exercise the real export workflow with deterministic illustrations, never patient files."""
+    page.set_viewport_size({"width": 1200, "height": 855})
+    page.goto("http://retina.test/")
+    page.add_style_tag(path=STATIC / "retina-shell.css")
+    page.add_script_tag(path=STATIC / "retina-export.js")
+    count = page.evaluate("""async () => {
+        let seed = 42;
+        const noise = ()=> (seed=seed*16807%2147483647)/2147483647;
+        async function scan(eye,day,extra) {
+            const canvas=document.createElement("canvas");
+            const w=canvas.width=860,h=canvas.height=340;
+            const ctx=canvas.getContext("2d");
+            const pixels=ctx.createImageData(w,h).data;
+            // Procedural bands and grain for exercising aspect ratios and scale.
+            const g=x=>Math.exp(-x*x);
+            const depth=(eye==="OD"?49:30)-day*11;
+            const phase=eye==="OD"?0:1.2;
+            for (let x=0;x<w;x++) {
+                const dx=x-w*(extra ? .45 : .52);
+                const base=214+24*Math.sin(x/224+phase)+8*Math.cos(x/139+phase);
+                const surface=base-95+37*g(dx/72)-depth*g((dx+48)/147);
+                const shade=.74+.26*noise()-.39*g((dx+202)/10)-.41*g((dx-130)/13);
+                const layers=[surface,surface+8,surface+32,base-34,base-15,base-7,base];
+                for (let y=0;y<h;y++) {
+                    const n=noise();
+                    const delta=Math.min(...layers.map(b=>Math.abs(y-b)));
+                    let v=5+9*n*n;
+                    if (y>surface && y<base) v+=33+24*Math.cos((y-surface)/7)+n*51;
+                    if (y>base) v+=(74+50*Math.cos(x/19+y/14))*g((y-base)/85);
+                    v+=135*g(delta/2.5)+95*g((y-base)/6);
+                    if (day!==2) v*=1-.93*g((dx+54)/60)*g((y-surface-42)/(depth*.74));
+                    v*=shade*(.26+1.8*n*n);
+                    const i=(y*w+x)*4;
+                    pixels[i]=v*.98; pixels[i+1]=v; pixels[i+2]=v*1.02; pixels[i+3]=255;
+                }
+            }
+            ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels),w,h),0,0);
+            ctx.font="18px sans-serif";
+            ctx.fillStyle="#abb9ba";
+            ctx.fillText("DEMO   /   "+eye+"   ·   模擬影像",24,32);
+            return URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
+        }
+        const view={mrn:"PRIVATE_MRN", dates:[],events:[]};
+        const pick={images:[],acuity:[],events:[],origin:"2024-01-01"};
+        for (const [day,date] of ["2024-01-01","2024-01-29","2024-03-11"].entries()) {
+            const row={date,acuity:[],reports:[]};
+            const report={name:"Microsonography",images:[],text:"PRIVATE_TEXT"};
+            row.reports.push(report);
+            view.dates.push(row);
+            for(const eye of ["OD","OS"]) {
+                const id="PRIVATE_"+day+eye;
+                const right=eye==="OD";
+                const value=(right?[361,299,275]:[326,291,281])[day];
+                const va=String((right?[.3,.5,.7]:[.5,.6,.8])[day]);
+                row.acuity.push({id,eye,va,vacc:String((right?[.4,.6,.8]:[.6,.7,.9])[day])});
+                pick.acuity.push(id);
+                const metrics=[{name:"CST",eye,value,verified:day!==1}];
+                const image={id,eye,url:await scan(eye,day,false),mime:"image/png",metrics};
+                report.images.push(image);
+                pick.images.push(id);
+                if(day===0) {
+                    report.images.push({...image,id:id+"b",url:await scan(eye,day,true),metrics:[]});
+                    pick.images.push(id+"b");
+                }
+                view.events.push({id,date,eye,drug:right?(day?"E8":"E2"):"V"});
+                pick.events.push(id);
+            }
+        }
+        // Data the user did not pick must never appear in the chart or the document source.
+        const other="2024-04-01";
+        view.events.push({id:"skip",date:other,eye:"OD",drug:"L"});
+        view.dates.push({date:other,acuity:[{id:"skip",eye:"OD",va:"1.75"}],reports:[]});
+        view.dates[0].reports[0].images.push({id:"skip",eye:"OS",url:"https://retina.test/PRIVATE_ASSET"});
+        // The clinical viewer and its selection can be newest-first. Both report tabs start at the oldest visit.
+        const summaryLines=view.dates.slice(0,3).map(row=>row.date+"　影像 "+row.reports[0].images.length);
+        view.dates.reverse();
+        view.events.reverse();
+        for (const ids of [pick.images,pick.acuity,pick.events]) ids.reverse();
+        window.done = RetinaExport.prepare(view,pick,{
+            summary:"影像 8　視力 6　IVI 6　含已隱藏項目 2 筆",
+            summaryLines
+        });
+        return pick.images.length;
+    }""")
+    expect(page.locator(".r-proof")).to_be_visible()
+    expect(page.locator(".r-proof summary")).to_contain_text("含已隱藏項目")
+    page.locator(".r-proof summary").click()
+    expect(page.locator(".r-proof details div")).to_have_count(3)
+    page.get_by_text("另外列出實際日期", exact=True).click()
+    with page.expect_download() as download:
+        page.locator(".r-proof .r-strong").click()
+    assert download.value.suggested_filename == "IVI-course.html"
+    page.evaluate("() => window.done")
+    # Navigate the download independently. Nothing from the exporting workspace is available.
+    path = download.value.path()
+    page.route("http://retina.test/download", lambda route: route.fulfill(path=path, content_type="text/html"))
+    page.goto("http://retina.test/download")
+    expect(page.locator("h1")).to_have_text("IVI 病程")
+    expect(page.locator("h2 span")).to_have_text(["0 週", "4 週", "10 週"])
+    expect(page.locator("h2 small")).to_have_text(["2024-01-01", "2024-01-29", "2024-03-11"])
+    expect(page.locator("img")).to_have_count(count)
+    assert b"PRIVATE_" not in path.read_bytes()
+    assert b"2024-04-01" not in path.read_bytes()
+    expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
+    expect(page.locator("script[nonce]")).to_have_count(1)
+    _trend(page, preview)
+    assert page.evaluate("""() => [...document.querySelectorAll("article")].every(day=>{
+        const [od,os]=day.querySelectorAll(".images .cell");
+        return od.getBoundingClientRect().right <= os.getBoundingClientRect().left+1 &&
+            day.querySelector(".images").getBoundingClientRect().bottom <=
+            day.querySelector(".treatments").getBoundingClientRect().top;
+    })""")
+    first = page.locator("article").first
+    deck = first.locator('.images [data-eye="OD"] .deck')
+    expect(deck.locator("figure:visible")).to_have_count(1)
+    deck.locator('[title="下一張"]:visible').click()
+    expect(deck.locator("figure").nth(1)).to_be_visible()
+    deck.locator('[title="上一張"]:visible').click()
+    expect(deck.locator("figure").first).to_be_visible()
+    photo = deck.locator("img:visible")
+    photo.click()
+    expect(photo).to_have_css("position", "fixed")
+    photo.click()
+    expect(photo).to_have_css("position", "static")
+    page.locator("#expand").check()
+    expect(page.locator("img:visible")).to_have_count(count)
+    page.locator("#expand").uncheck()
+    page.emulate_media(media="print")
+    expect(page.locator("img:visible")).to_have_count(count)
+    page.evaluate("async () => Promise.all([...document.images].map(img => img.decode()))")
+    assert page.pdf(format="A4", print_background=True).startswith(b"%PDF-")
+    page.emulate_media(media="screen")
+    for width in (360, 640, 1024):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
+    if preview:
+        page.set_viewport_size({"width": 1200, "height": 855})
+        page.evaluate("window.scrollTo(0, 0)")
+        build = STATIC.parents[1] / ".build"
+        build.mkdir(parents=True, exist_ok=True)
+        download.value.save_as(build / "IVI-course-demo.html")
+        page.screenshot(path=build / "rt-report-new.png", full_page=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", action="store_true", help="save the synthetic report and screenshot")
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", headless=True)
+        try:
+            context = browser.new_context(offline=True, service_workers="block")
+            failures = []
+            pdf_requests = []
+
+            def route(request):
+                url = request.request.url
+                if "&page=" in url:
+                    pdf_requests.append(url.rsplit("=", 1)[-1])
+                if url == "http://retina.test/":
+                    request.fulfill(content_type="text/html", body="<!doctype html><title>Demo</title>")
+                elif url == "http://retina.test/retina-paper.css":
+                    request.fulfill(content_type="text/css", path=STATIC / "retina-paper.css")
+                elif url == "http://retina.test/retina-trend.css":
+                    request.fulfill(content_type="text/css", path=STATIC / "retina-trend.css")
+                elif url == "http://retina.test/retina-trend.js":
+                    request.fulfill(content_type="text/javascript", path=STATIC / "retina-trend.js")
+                elif url == "http://retina.test/asset?access=PRIVATE_TOKEN&page=0":
+                    request.fulfill(json={"pages": 2})
+                elif url == "http://retina.test/asset?access=PRIVATE_TOKEN&page=all":
+                    frame = len(png).to_bytes(4, "big") + png
+                    request.fulfill(content_type="application/vnd.vghks.pdf-pages",
+                                    body=(2).to_bytes(4, "big") + frame + frame)
+                elif url in {f"http://retina.test/asset?access=PRIVATE_TOKEN&page={i}" for i in (1, 2)}:
+                    request.fulfill(content_type="image/svg+xml",
+                                    body='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>')
+                else:
+                    failures.append(request.request.resource_type)
+                    request.abort()
+
+            context.route("**/*", route)
+            page = context.new_page()
+            png = base64.b64decode(page.evaluate("""() => {
+              const canvas=document.createElement('canvas');
+              canvas.width=canvas.height=50;
+              return canvas.toDataURL().split(',')[1];
+            }"""))
+            page.set_default_timeout(10000)
+            page.on("pageerror", lambda exc: failures.append(str(exc)))
+            _mount(page)
+            _verify(page, pdf_requests)
+            _course(page, args.preview)
+            assert not failures, failures
+        finally:
+            browser.close()
+    print("PASS: oldest-first IVI report and chart, offline dates, selected images, masks, PDF and print")
+
+
+if __name__ == "__main__":
+    main()

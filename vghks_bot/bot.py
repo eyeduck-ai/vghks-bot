@@ -38,10 +38,14 @@ class Workspace(Application):
         self.gateway = AccountGateway(root.sdk_factory, root.gate)
         self.session_lock = threading.RLock()
         super().__init__(root.settings, root.directory / "accounts" / self.account_id, self.gateway.lease)
+        self.store.library.performance = self.gateway.performance
         self.accounts = {self.account_id: Account(self.account_id, username=self.username, label=info["label"])}
         self.launch_token, self.session_token, self.csrf_token = root.launch_token, root.session_token, root.csrf_token
         self.analysis.sheet_lock = root.sheet_lock
         self.review = Review(self)
+        from .retina_workbench import RetinaWorkbench
+
+        self.retina = RetinaWorkbench(self.store.directory / "Retina-workspace", self)
         self._migrate_default_tags()
         self.scans = ScanArchive(self)
         from .pacs import PacsLauncher
@@ -61,6 +65,7 @@ class Workspace(Application):
         self.sheet_management = SheetManagement(self)
         self.entered = False
         self.offline_mode = False
+        self.gateway.performance.attach(self.store.library, biometry_variant(), readonly=root.read_only)
 
     def _migrate_default_tags(self):
         if self.root.read_only:
@@ -101,6 +106,8 @@ class Workspace(Application):
             self.session_lock.release()
 
     def _login(self, password, info):
+        if self.retina.busy():
+            self.retina.stop()
         self.resources.reset()
         settings = replace(self.settings, username=self.username, password=password)
         self.gateway.login(settings)
@@ -114,7 +121,10 @@ class Workspace(Application):
             self._logout()
 
     def _logout(self):
-        self.analysis.cataract_queue.pause("帳號已登出，重新登入後可繼續背景抓取。")
+        self.retina.stop()
+        # Let the current read reach its save point before resetting the session.
+        # Never wait for the worker while holding the workspace lock.
+        self.analysis.cataract_queue.pause("帳號已登出，重新登入後可繼續背景抓取。", drain_timeout=1.0)
         with self.lock:
             self.gateway.online = False
             self.entered = False
@@ -128,6 +138,7 @@ class Workspace(Application):
                 state.cancel.set()
         self.task_manager.cancel_pending()
         self.gateway.close()
+        self.gateway.performance.flush()
         self.accounts[self.account_id] = replace(self.accounts[self.account_id], password="")
         self.offline_mode = False
 
@@ -169,6 +180,8 @@ class Workspace(Application):
         return {**result, "categories": self.settings.public()["categories"], "stats": self.store.library.stats()}
 
     def request_close(self):
+        if hasattr(self, "retina"):
+            self.retina.stop()
         if hasattr(self, "resources"):
             self.resources.close()
         if hasattr(self, "review"):
@@ -179,6 +192,7 @@ class Workspace(Application):
 
     def close(self):
         self.request_close()
+        self.retina.stop(wait=True)
         self.gateway.close(wait=True)
         self.resources.close(wait=True)
         self.analysis.biometry.close(wait=True)
@@ -187,6 +201,7 @@ class Workspace(Application):
         for thread in threads:
             thread.join()
         self.worker.join()
+        self.gateway.performance.flush()
 
 
 class BotApplication:
@@ -245,6 +260,7 @@ class BotApplication:
             if self.closing or self.read_only:
                 return
             for workspace in list(self.workspaces.values()):
+                workspace.gateway.performance.flush()
                 for schedule in (workspace.approvals.tracker.schedule, workspace.earnings.monitor.schedule,
                                  workspace.sheet_sync.schedule):
                     owner = getattr(schedule, "__self__", None)

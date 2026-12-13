@@ -16,6 +16,12 @@ from .storage import StorageError
 STATIC = Path(__file__).with_name("static")
 SESSION_HEADER = "X-VGHKS-Session"
 RESOURCE_QUERY = "access"
+WORKSPACE_ASSETS = {
+    "/bot.css": ("bot.css", "text/css; charset=utf-8"),
+    "/workspace-shell.css": ("workspace-shell.css", "text/css; charset=utf-8"),
+    "/workspace-content.css": ("workspace-content.css", "text/css; charset=utf-8"),
+    "/workspace-sidebar.js": ("workspace-sidebar.js", "text/javascript; charset=utf-8"),
+}
 
 
 def resource_token(session_token):
@@ -52,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, payload, *, mime="application/json; charset=utf-8",
-              filename=None, cache_control="no-store"):
+              filename=None, cache_control="no-store", same_origin_frame=False):
         if self.command == "POST" and not getattr(self, "_body_consumed", False):
             # Closing a Windows socket with an unread POST body can reset the
             # response before the browser receives a 401/403. Discard bounded
@@ -73,10 +79,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if same_origin_frame else "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        ancestors = "'self'" if same_origin_frame else "'none'"
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; "
+                         "img-src 'self' data: blob:; connect-src 'self'; "
+                         f"frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -122,12 +131,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         files = {
+            **WORKSPACE_ASSETS,
             "/": ("index.html", "text/html; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/local-session.js": ("local-session.js", "text/javascript; charset=utf-8"),
             "/workspace.js": ("workspace.js", "text/javascript; charset=utf-8"),
             "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
             "/analysis.js": ("analysis.js", "text/javascript; charset=utf-8"),
+            "/retina.js": ("retina.js", "text/javascript; charset=utf-8"),
+            "/retina-shell.js": ("retina-shell.js", "text/javascript; charset=utf-8"),
+            "/retina-workspace.js": ("retina-workspace.js", "text/javascript; charset=utf-8"),
+            "/retina-export.js": ("retina-export.js", "text/javascript; charset=utf-8"),
+            "/retina-trend.js": ("retina-trend.js", "text/javascript; charset=utf-8"),
+            "/retina-trend.css": ("retina-trend.css", "text/css; charset=utf-8"),
+            "/retina.css": ("retina.css", "text/css; charset=utf-8"),
+            "/retina-gallery.css": ("retina-gallery.css", "text/css; charset=utf-8"),
+            "/retina-shell.css": ("retina-shell.css", "text/css; charset=utf-8"),
+            "/retina-paper.css": ("retina-paper.css", "text/css; charset=utf-8"),
             "/sheet-connection.js": ("sheet-connection.js", "text/javascript; charset=utf-8"),
             "/cataract.js": ("cataract.js", "text/javascript; charset=utf-8"),
             "/cataract-scans.js": ("cataract-scans.js", "text/javascript; charset=utf-8"),
@@ -173,6 +193,12 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch_get(self, app, path, params):
         if path == "/api/analysis/asset":
             try:
+                if params.get("retina") == "1" and hasattr(app, "retina"):
+                    content, mime = app.retina.asset(params)
+                    if mime == "application/vnd.vghks.pdf-pages":
+                        return self.pdf_pages_reply(content, mime)
+                    self.reply(200, content, mime=mime)
+                    return
                 file, mime = app.analysis.store.asset(params.get("id", ""))
                 self.asset_reply(file, mime, filename=download_filename(params.get("name", "附件"), mime),
                                  download=params.get("download", "") == "1")
@@ -188,6 +214,35 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "無法讀取此紀錄，原檔已保留。"})
         else:
             self.reply(404, {"error": "找不到此頁面。"})
+
+    def pdf_pages_reply(self, pages, mime):
+        # HTTP/1.0 ends at EOF. The client validates the frame count/lengths
+        # before issuing the download, including on a truncated connection.
+        try:
+            header = next(pages)
+        except Exception:
+            pages.close()
+            return self.reply(400, {"error": "無法開啟此 PDF 或頁數超出匯出範圍。"})
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(header)
+            for part in pages:
+                self.wfile.write(part)
+        except Exception:
+            # The response is already underway. Never append an error body
+            # to pixel data. A short frame makes the export fail closed.
+            return
+        finally:
+            pages.close()
 
     def read_json(self):
         if self.headers.get_content_type() != "application/json":

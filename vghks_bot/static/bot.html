@@ -33,6 +33,7 @@
  <script src="/review-paging.js" defer></script>
  <script src="/local-session.js" defer></script>
  <script src="/account-switcher.js" defer></script>
+ <script src="/workspace-sidebar.js" defer></script>
  <script src="/bot.js" defer></script>
  <script src="/registration-history.js" defer></script>
  <script src="/task-activity.js" defer></script>
@@ -135,7 +136,7 @@
       <div class="workspace-nav-items">
        <button type="button" data-tool="review" class="workspace-nav-button">病歷檢閱</button>
        <button type="button" data-tool="cataract" class="workspace-nav-button">白內障術前分析</button>
-       <button type="button" data-tool="retina" class="workspace-nav-button">視網膜分析</button>
+       <button type="button" data-tool="retina" class="workspace-nav-button">IVI 分析</button>
       </div>
      </div>
      <button type="button" data-page="library" class="workspace-nav-button">病歷管理</button>
@@ -206,11 +207,11 @@
     <div id="registrationGroups" class="registration-groups"></div>
    </div>
    <section id="manualMembersSection" class="subsection" hidden><div class="section-heading"><h2>手動加入</h2><span id="manualCount" class="muted"></span></div><div id="manualMembers"></div></section>
-   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="retina">視網膜分析</button><button data-use-tool="surgery">刀表更新</button></div></div>
+   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="retina">IVI 分析</button><button data-use-tool="surgery">刀表更新</button></div></div>
    <details class="saved-sets"><summary>已保存的病人集合</summary><div id="savedSets"></div></details>
   </section>
   <section id="tasksPage" class="page" hidden>
-   <header class="page-heading"><div><h1>爬蟲紀錄</h1><p class="caption">依系統查詢任務，展開病人與延伸查詢</p></div><button id="refreshTasks" type="button">重新整理</button></header>
+   <header class="page-heading"><div><h1>爬蟲紀錄</h1><p class="caption">依系統查詢任務，展開病人與延伸查詢</p></div><div class="toolbar"><button id="showPerformance" type="button">效能分析</button><button id="refreshTasks" type="button">重新整理</button></div></header>
    <form id="taskSearchForm" class="toolbar task-search">
     <div class="task-search-main">
     <label class="sr-only" for="taskSystem">篩選系統</label><select id="taskSystem" aria-label="篩選系統" data-choices><option value="">全部系統</option><option>門診系統</option><option>進階工具</option><option>手術系統</option><option>審查查詢</option><option>薪資業績</option><option>SDK</option></select>

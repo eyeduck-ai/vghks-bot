@@ -278,6 +278,9 @@ class CataractBiometry:
         return path, sha
 
     def _run(self, job):
+        from .image_analysis import ImageAnalysis
+
+        processors = ImageAnalysis(self.app.gateway.performance)
         _, _, source = job.scope
         rows = []
         parsed = {}
@@ -292,9 +295,11 @@ class CataractBiometry:
                     if job.cancel.is_set():
                         return
                     key = row["digest"], tuple(doc["pages"] or ())
+                    saved = self.analysis.store.cataract_pdf_review(job.scope[1], source, row["id"], row["digest"])
+                    previous = json.loads(saved["document"]) if saved else None
                     if key not in parsed:
-                        parsed[key] = biometry.extract_for_review(path, doc["pages"], job.category)
-                    data, review = parsed[key]
+                        parsed[key] = processors.biometry(path, row["digest"], doc["pages"], job.category, previous)
+                    (data, review), row["processor_key"] = parsed[key]
                     row["data"] = data
                     if review:
                         row["review"] = review

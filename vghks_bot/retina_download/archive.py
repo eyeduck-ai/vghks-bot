@@ -1,0 +1,214 @@
+"""Account-local checkpoints and an explicit, portable export of selected clinical data."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tempfile
+from contextlib import closing, contextmanager
+from datetime import timedelta
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+
+from vghks_sdk import __version__ as sdk_version
+from vghks_sdk.models import BinaryAsset
+
+from ..settings import timestamp, today
+
+SCHEMA = "retina-offline-v1"
+MIME = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png",
+        "application/pdf": "pdf", "image/tiff": "tif", "image/gif": "gif"}
+PRIVATE = {
+    "hid", "ssid", "keyone", "keytwo", "keythree", "password", "passwd", "cookie",
+    "cookies", "session", "sessionid", "jsessionid", "authorization", "credentials",
+    "access_token", "token", "csrf", "csrf_token", "detail_params", "request_headers",
+    "username", "user_id", "session_id", "auth_token", "refresh_token", "accesskey",
+    "set-cookie", "raw_html", "html", "pacs_launch_refs", "pacs_launch_ref",
+}
+REMOTE = {"file_path", "filepath", "url", "uri", "img_url", "href", "link", "src",
+          "pdf_refs", "scanned_pdf_refs", "pacs_refs", "report_refs", "detail_ref",
+          "report_ref", "pacs_ref", "_links", "request_url"}
+
+
+def encoded(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def digest(obj):
+    return hashlib.sha256(encoded(obj)).hexdigest()
+
+
+def visit_key(case):
+    # The PRQ link contains a per-login HID. Keep clinical selectors but never
+    # bind the checkpoint to that session, or a re-login re-fetches every order.
+    selectors = filtered(dict(case.detail_params or {}), export=False)
+    return (*case.identity, digest([case.index, case.doctor_card, case.doctor_name,
+                                    case.section_name, selectors]))
+
+
+def filtered(obj, *, export):
+    """Navigation references may be needed to resume an unfinished download, never to view it."""
+    if isinstance(obj, dict):
+        return {k: filtered(v, export=export) for k, v in obj.items()
+                if k.lower() not in PRIVATE and not (export and k.lower() in REMOTE)}
+    if isinstance(obj, (list, tuple)):
+        return [filtered(v, export=export) for v in obj]
+    if isinstance(obj, str):
+        if re.search(r"(?i)(?:[?&;]|^)(hid|ssid|keyone|keytwo|keythree|jsessionid|token|password)=", obj):
+            return "[已排除連線參數]"
+        if export and obj.lstrip().lower().startswith(("http://", "https://", "javascript:", "\\\\")):
+            return "[已排除來源連結]"
+    return obj
+
+
+def asset_path(slot, sha, mime):
+    if not re.fullmatch(r"[0-9a-f]{64}", sha) or mime not in MIME:
+        raise ValueError("無法驗證附件格式")
+    return f"patients/{slot:02}/files/{sha}.{MIME[mime]}"
+
+
+def file_ok(path, info):
+    if not path.is_file() or path.stat().st_size != info["size"]:
+        return False
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == info["sha256"]
+
+
+@contextmanager
+def checkpoints(folder, account):
+    root = folder / "cache" / digest([SCHEMA, account])[:32]
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "history.sqlite", timeout=10)) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS entries "
+                   "(id TEXT PRIMARY KEY, day TEXT, payload BLOB, checksum TEXT)")
+        yield Storage(root, db)
+
+
+class Storage:
+    def __init__(self, root, db):
+        self.root, self.db = root, db
+
+    def get(self, key, *, max_days=0):
+        row = self.db.execute("SELECT day, payload, checksum FROM entries WHERE id=?", (key,)).fetchone()
+        if not row or hashlib.sha256(row[1]).hexdigest() != row[2]:
+            return None
+        if max_days is None:
+            return json.loads(row[1])  # Binary assets are rehashed before use.
+        day = today()
+        if not (day - timedelta(days=max_days)).isoformat() <= row[0] <= day.isoformat():
+            return None
+        data = json.loads(row[1])
+        if row[0] != day.isoformat() and (data.get("status", "").lower() == "empty"
+                                         or data.get("rows") == []):
+            return None
+        return data
+
+    def put(self, key, value):
+        raw = encoded(value)
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO entries VALUES(?,?,?,?)",
+                            (key, today().isoformat(), raw, hashlib.sha256(raw).hexdigest()))
+
+    def save_asset(self, slot, asset):
+        if not isinstance(asset, BinaryAsset) or not asset.size:
+            raise ValueError("附件為空")
+        mime = asset.media_type.split(";")[0].lower().strip()
+        path = asset_path(slot, asset.sha256, mime)
+        info = {"path": path, "sha256": asset.sha256, "size": asset.size, "media_type": mime}
+        target = self.root / path
+        if not file_ok(target, info):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_suffix(".part")
+            temp.write_bytes(asset.content)
+            os.replace(temp, target)
+        return info
+
+    def valid(self, slot, info):
+        try:
+            if asset_path(slot, info["sha256"], info["media_type"]) == info["path"]:
+                return file_ok(self.root / info["path"], info)
+        except (KeyError, ValueError, TypeError):
+            pass
+        return False
+
+
+def _verify_patients(z, manifest, checkpoint):
+    patients = manifest["patients"]
+    if len(patients) != 4 or len({p["mrn"] for p in patients}) != 4:
+        raise BadZipFile("病人清單不符")
+    expected = set()
+    for slot, summary in enumerate(patients, 1):
+        checkpoint()
+        name = f"patients/{slot:02}/patient.json"
+        row = json.loads(z.read(name))
+        if summary["path"] != name or any(row[k] != summary[k] for k in (
+                "mrn", "status", "counts", "date_range", "issues")):
+            raise BadZipFile("病人摘要不符")
+        expected.add(name)
+        for info in row["files"]:
+            target = asset_path(slot, info["sha256"], info["media_type"])
+            if (target != info["path"] or target in expected or
+                    manifest["files"][target] != {k: info[k] for k in ("size", "sha256")}):
+                raise BadZipFile("病人附件清單不符")
+            expected.add(target)
+    if set(manifest["files"]) != expected:
+        raise BadZipFile("封裝包含清單以外的資料")
+
+
+def verify_zip(path, checkpoint=lambda: None):
+    """Verify contents in place. No archive paths are extracted onto the host."""
+    with ZipFile(path) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        files = manifest["files"]
+        if manifest["format"] != SCHEMA or len(files) + 1 != len(z.infolist()):
+            raise BadZipFile("清單與 ZIP 檔案數不符")
+        if set(z.namelist()) != {"manifest.json", *files}:
+            raise BadZipFile("清單與 ZIP 路徑不符")
+        _verify_patients(z, manifest, checkpoint)
+        for name, info in files.items():
+            checkpoint()
+            if z.getinfo(name).file_size != info["size"]:
+                raise BadZipFile("檔案長度不符")
+            with z.open(name) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != info["sha256"]:
+                    raise BadZipFile("檔案校驗失敗")
+        return manifest
+
+
+def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None):
+    """Only the current run's approved rows and referenced files cross this boundary."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = timestamp()[:26].replace(":", "").replace(".", "-")
+    name = f"Retina-{'DEMO-' if demo else ''}{stamp}"
+    result = folder / (name + ".zip")
+    files, summaries = {}, []
+    manifest = {"format": SCHEMA, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
+                "scope": "ophthalmology-outpatient-all-available", "selected": sorted(selected),
+                "patients": summaries, "files": files}
+    with tempfile.TemporaryDirectory(dir=folder) as work:
+        partial = Path(work) / "archive.part"
+        with ZipFile(partial, "x", allowZip64=True) as z:
+            for slot, patient in enumerate(patients, 1):
+                checkpoint()
+                path = f"patients/{slot:02}/patient.json"
+                payload = encoded(filtered(patient, export=True))
+                z.writestr(path, payload, compress_type=ZIP_DEFLATED)
+                files[path] = {"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+                summaries.append({"path": path, "mrn": patient["mrn"], "status": patient["status"],
+                                  "counts": patient["counts"],
+                                  "date_range": patient["date_range"], "issues": patient["issues"]})
+                for asset in patient["files"]:
+                    checkpoint()
+                    target = asset_path(slot, asset["sha256"], asset["media_type"])
+                    if asset["path"] != target:
+                        raise ValueError("附件所屬個案不符")
+                    z.write(root / target, target)
+                    files[target] = {"size": asset["size"], "sha256": asset["sha256"]}
+            z.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
+        verify_zip(partial, checkpoint)
+        if result.exists():
+            raise FileExistsError()
+        os.replace(partial, result)
+    return result

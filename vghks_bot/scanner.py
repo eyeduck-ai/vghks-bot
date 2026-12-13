@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import threading
 from collections import defaultdict
 from dataclasses import asdict
@@ -118,14 +117,19 @@ class ScanState:
             self.checkpoint()
 
 
-def create_sdk(settings: Settings):
-    policy = RequestPolicy(
+def request_policy(settings: Settings):
+    """Shared HTTP settings for patient-context and independent tool sessions."""
+    return RequestPolicy(
         min_delay_seconds=settings.min_delay_seconds,
         max_delay_seconds=settings.max_delay_seconds,
         connect_timeout_seconds=settings.connect_timeout_seconds,
         read_timeout_seconds=settings.read_timeout_seconds,
         max_attempts=settings.max_attempts,
     )
+
+
+def create_sdk(settings: Settings):
+    policy = request_policy(settings)
     sdk_settings = SDKSettings(request_policy=policy, allow_unverified_tls=settings.allow_unverified_tls)
     session, _ = create_requests_session(ca_bundle=sdk_settings.ca_bundle)
     connections = TLSConnectionManager(sdk_settings)
@@ -269,6 +273,16 @@ def _collect(sdk, state, settings, start, end, *, load_patients=None):
 
 
 def _read_patients(sdk, state, settings, grouped, *, library=None, force=False):
+    from .analysis_fetch import clean
+    from .clinical_resources import ClinicalResources
+    from .review import case_key
+
+    def saved_soap(mrn, case):
+        record = library.get_record(case_key(case), include_versions=False)
+        if record and ClinicalResources.cached_soap_record(record, mrn, case, dedicated=True):
+            return record
+        return None
+
     for patient_index, (mrn, rows) in enumerate(grouped.items(), 1):
         state.check_cancel()
         errors_before = state.data["counts"]["errors"]
@@ -308,41 +322,37 @@ def _read_patients(sdk, state, settings, grouped, *, library=None, force=False):
         for case in selected:
             state.check_cancel()
             try:
-                key = hashlib.sha256(repr(case.identity).encode()).hexdigest()[:24]
-                from .library import current_cache
-
-                cached = library.get_record(key) if library and not force else None
-                if cached and not current_cache(case.visit_date.isoformat(), cached["updated_at"]):
-                    cached = None
+                cached = saved_soap(mrn, case) if library and not force else None
                 if cached:
-                    cached.pop("versions", None)
                     cached.update(classification(cached, settings))
                     state.add_record(cached)
                     state.count(soap_cached=1)
                     continue
+                selector = ClinicalResources.soap_selector_fields(case)
                 with observe_prq_decoding("soap") as evidence:
                     soap = sdk.records.get_soap(case)
                 if (not isinstance(soap, SoapRecord) or soap.case.identity != case.identity
-                        or soap.case.patient_mrn != mrn):
+                        or soap.case.patient_mrn != mrn
+                        or ClinicalResources.soap_selector_fields(soap.case) != selector):
                     raise ParseError("SOAP case mismatch", code="SOAP_CASE_MISMATCH")
                 text = soap.full_text
                 if not text.strip():
                     state.count(soap_missing=1)
                     state.issue("SOAP", "有當日就診紀錄，但 SOAP 尚無內容。", mrn=mrn, day=case.visit_date.isoformat())
                     continue
-                payload = soap_snapshot(soap)
+                payload = clean(soap_snapshot(soap))
                 sources = [row for row in rows if select_registration_visits([row], [case], doctor_card=settings.username)]
                 patient = sources[0]
                 state.add_record({
-                        "id": key,
+                        "id": case_key(case),
                         "mrn": mrn, "name": patient.name, "sex": patient.sex, "age": patient.age,
-                        "date": case.visit_date.isoformat(), "section": case.section_name or case.section_code,
+                        "date": case.visit_date.isoformat(), "section": case.section_name,
                         "section_code": case.section_code, "case_no": case.case_no,
                         "source_mrn": case.mrn, "case_index": case.index,
                         "rooms": sorted({row.room for row in sources if row.room}),
                         "registration_doctor": patient.doctor_card,
                         "doctor": case.doctor_name, "doctor_card": case.doctor_card,
-                        **payload, **classification(payload, settings),
+                        **selector, **payload, **classification(payload, settings),
                 })
                 if "\ufffd" in text:
                     state.issue(
@@ -364,7 +374,7 @@ def _read_patients(sdk, state, settings, grouped, *, library=None, force=False):
         state.checkpoint()
         if library and state.data["counts"]["errors"] == errors_before:
             for row in rows:
-                ids = [hashlib.sha256(repr(case.identity).encode()).hexdigest()[:24]
-                    for case in select_registration_visits([row], selected, doctor_card=settings.username)]
-                if all(library.get_record(key) for key in ids):
-                    library.save_check(settings.username, {**asdict(row), "visit_date": row.visit_date.isoformat()}, ids)
+                matches = select_registration_visits([row], selected, doctor_card=settings.username)
+                if all(saved_soap(mrn, case) for case in matches):
+                    library.save_check(settings.username, {**asdict(row), "visit_date": row.visit_date.isoformat()},
+                                       [case_key(case) for case in matches])
