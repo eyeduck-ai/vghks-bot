@@ -1,0 +1,310 @@
+"""Local glaucoma course projected from the account's verified shared resources."""
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import Counter
+
+from vghks_sdk.models import VisitCase
+from vghks_sdk.order_status import classify_order_execution
+
+from .analysis_fetch import model, validate_patient, validate_visits
+from .analysis_numeric import EMPTY_MEASUREMENT, MODULES, glaucoma_exam, iso_day, norm, side
+from .analysis_store import digest
+from .clinical_resources import ClinicalResources
+from .glaucoma_drugs import medications
+from .ophthalmic_orders import (
+    eye_order_contexts,
+    is_eye_visit,
+    order_in_eye_context,
+    patient_visits,
+)
+from .report_cache import current_reports, result_complete
+from .review import case_key
+from .settings import today
+from .soap_data import display_chronic_prescriptions, scope_status
+
+
+def _member(app, values):
+    member = app.analysis.cohort_member(values)
+    if member.get("account_id") != app.account_id:
+        raise ValueError("病人不在此帳號的分析清單中。")
+    return member["mrn"]
+
+
+def _source(app, values):
+    """Look up an existing cohort without creating a task or exposing other worklists."""
+    store = app.analysis.store
+    if values.get("cohort_id"):
+        cohort = store.document("analysis_cohorts", values["cohort_id"])
+    else:
+        group = app.review.db.get("set", values.get("set_id"))
+        expected = [m["mrn"] for m in group["members"]]
+        cohort = next((row for row in store.documents("analysis_cohorts")
+                       if row.get("source_set") == group["id"]
+                       and [m["mrn"] for m in row["members"] if m.get("account_id") == app.account_id] == expected), None)
+    if not cohort or not any(m.get("account_id") == app.account_id for m in cohort["members"]):
+        raise ValueError("此集合沒有可檢閱的既有分析清單。")
+    return {"id": cohort["id"], "source_set": cohort.get("source_set", "")}
+
+
+def _visits(app, mrn):
+    visits = app.review.history._visits(mrn)[0] or []
+    validate_visits(visits, mrn)
+    return visits
+
+
+def _soap(record, mrn, case):
+    if not record or record.get("id") != case_key(case):
+        return False
+    try:
+        return ClinicalResources.cached_soap_record(record, mrn, case, allow_stale=True, allow_partial=True)
+    except ValueError:
+        return False
+
+
+def _read_soap(app, mrn, values):
+    key = values.get("visit_id")
+    history = app.review.history
+    case = history.case(mrn, key)
+    record = app.store.library.get_record(key, include_versions=False)
+    if (not is_eye_visit({"section_name": case.section_name, "section_code": case.section_code})
+            or not _soap(record, mrn, case) or record["updated_at"] != values.get("updated_at")):
+        raise ValueError("病歷已更新或無法核對，請重新開啟。")
+    display_chronic_prescriptions(record)
+    return {k: record.get(k) for k in ("id", "mrn", "date", "section", "case_no", "soap", "soap_structure")}
+
+
+def _day(days, date):
+    return days.setdefault(date, {"date": date, "measurements": [], "reports": [], "visits": []})
+
+
+def _encounters(app, mrn, visits, days):
+    records = {row["id"]: row for row in app.analysis.store.records(mrn, include_updated=True)}
+    drugs, seen = [], set()
+    for raw in patient_visits(visits, mrn):
+        if not raw.get("visit_date") or raw.get("case_type") != "O" or not is_eye_visit(raw):
+            continue
+        case = model(VisitCase, raw)
+        key = case_key(case)
+        record = records.get(key)
+        if key in seen or not _soap(record, mrn, case):
+            continue
+        seen.add(key)
+        date = case.visit_date.isoformat()
+        _day(days, date)["visits"].append({
+            "id": key, "case_no": case.case_no, "section": case.section_name,
+            "status": scope_status(record, "medications"), "updated_at": record["updated_at"],
+        })
+        drugs.extend({**row, "date": date, "visit_id": key} for row in medications(record, date))
+    return sorted(drugs, key=lambda row: (row["start"], row["drug"], row["eye"]))
+
+
+def _numeric_sources(app, mrn):
+    store = app.analysis.store
+    steps = {step["key"]: step for step in store.steps(mrn, "numeric")}
+    history = steps.get("numeric-history")
+    if history and history["payload"].get("mrn") == mrn:
+        validate_patient(history["payload"], mrn)
+        yield history
+    for source, _, _, saved in app.review.history.saved_eye_numeric_cases(mrn, steps):
+        yield {"key": source, "mrn": mrn, "payload": saved.value, "saved_at": saved.saved_at,
+               "assessment": saved.assessment}
+
+
+def _measurements(app, mrn, days, issues):
+    # A case report can repeat the full history. Keep distinct readings, including
+    # same-day rechecks, and preserve the highest multiplicity in any one source.
+    seen = Counter()
+    exams = set(MODULES["glaucoma"]["numeric"])
+    for step in _numeric_sources(app, mrn):
+        counts = Counter()
+        if step["assessment"].get("complete") is False:
+            issues.add("部分數值來源不完整。")
+        for row in app.analysis.store.numeric_rows(step, persist=False):
+            if row["unparsed"] and exams.intersection(row["exams"]):
+                issues.add("部分數值缺日期或無法解析，請核對原表。")
+            for cell in row["cells"]:
+                raw = norm(cell["raw"])
+                date = iso_day(cell["date"])
+                if cell["exam"] not in exams or not date or raw.casefold() in EMPTY_MEASUREMENT:
+                    continue
+                key = (date, cell["exam"], cell["side"], raw, cell["unit"])
+                counts[key] += 1
+                if counts[key] > seen[key]:
+                    _day(days, date)["measurements"].append({
+                        field: cell[field] for field in ("exam", "side", "raw", "value", "unit")
+                    })
+        seen |= counts
+
+
+def _groups(app, mrn, visits):
+    history = app.review.history
+    contexts = eye_order_contexts(visits, mrn)
+    sources = history._order_sources(mrn, visits=visits, categories=("*",))
+    return history._groups(mrn, (row for row in sources if order_in_eye_context(row, contexts)
+                            and row.get("case_type") == "O" and glaucoma_exam(row.get("name"))), visits=visits)
+
+
+def _eye_key(reference, sha):
+    return "orders-vf-eye:" + digest([reference, sha])
+
+
+def _vf_label(order, payload, item, complete):
+    # Only use explicit laterality. PACS sequence and UID never identify an eye.
+    labels = [item.get("eye"), item.get("laterality")]
+    if complete and len(payload.get("assets", [])) == 1:
+        labels.append(order["name"])
+        for row in payload.get("texts", []):
+            labels.extend(value for key, value in (row.get("fields") or {}).items()
+                          if norm(key).casefold() in {"eye", "眼別", "側別", "laterality"})
+            labels.extend(re.findall(r"(?im)^\s*(?:eye|laterality|眼別|側別)\s*[:：]\s*([^\r\n]+)", row.get("text") or ""))
+    eyes = {side(label) for label in labels} - {""}
+    return eyes.pop() if len(eyes) == 1 else ""
+
+
+def _images(store, mrn, order, payload, owned, complete):
+    result, seen = [], set()
+    vf = glaucoma_exam(order["name"]) == "VF"
+    for item in payload.get("assets", []):
+        sha = item.get("digest")
+        if sha in seen or sha not in owned:
+            continue
+        try:
+            _, mime = store.asset(sha)
+        except ValueError:
+            continue
+        if mime != item.get("mime"):
+            continue
+        seen.add(sha)
+        image = {"digest": sha, "mime": mime, "eye": ""}
+        if vf:
+            prior = store.step(mrn, _eye_key(order["id"], sha))
+            edit = prior["payload"] if prior else {}
+            auto = _vf_label(order, payload, item, complete)
+            image.update(auto=auto, manual=edit.get("eye", ""), revision=edit.get("revision", 0),
+                         eye=edit.get("eye") or auto)
+        result.append(image)
+    return result
+
+
+def _reports(app, mrn, visits, issues, *, reference=None):
+    groups = _groups(app, mrn, visits)
+    if reference is not None:
+        if not isinstance(reference, str) or reference not in groups:
+            raise ValueError("醫囑不在已核對的眼科索引。")
+        groups = {reference: groups[reference]}
+    store, history = app.analysis.store, app.review.history
+    with store.library.connect() as db:
+        owned = {row[0] for row in db.execute("SELECT digest FROM analysis_asset_refs WHERE mrn=?", (mrn,))}
+    steps = store.steps_for(mrn, (prefix + key for key in groups for prefix in ("history-order:", "collected-order:")))
+    for order in history._public_orders(groups):
+        key = order["id"]
+        if classify_order_execution(order["status"]) == "NOT_EXECUTED":
+            continue
+        date = iso_day(order.get("execution_date"))
+        if not date:
+            issues.add("部分檢查缺少執行日，未列入時間軸。")
+            continue
+        if date > today().isoformat():
+            continue
+        reviewed, collected = current_reports(steps, key, groups[key])
+        # A recent study can acquire new images without an order revision.
+        # Prefer its newer complete manifest over an earlier review copy.
+        source = steps
+        if (collected and reviewed and collected["saved_at"] > reviewed["saved_at"]
+                and collected["payload"].get("assets") and (collected["payload"].get("retained_assets")
+                or result_complete(collected["payload"], store))):
+            source = {"collected-order:" + key: collected}
+        saved, _ = history._saved_report(source, key, groups[key])
+        if saved and saved.get("status") == "not_executed":
+            continue
+        payload = saved or {}
+        complete = bool(saved and result_complete(payload, store))
+        if collected and collected["payload"].get("retained_assets") and not complete:
+            issues.add("部分報告更新未完成，仍保留上次取得的影像。")
+        images = _images(store, mrn, order, payload, owned, complete)
+        text = []
+        for row in payload.get("texts", []):
+            text.append(row.get("text") or "")
+            text.extend(f"{k}　{v}" for k, v in (row.get("fields") or {}).items() if v)
+        yield {"date": date, "name": order["name"], "id": key, "kind": glaucoma_exam(order["name"]).lower(),
+               "time": str(order["execution_date"])[10:].lstrip(" T"), "images": images,
+               "text": "\n".join(dict.fromkeys(filter(None, text))),
+               "complete": complete and len(images) == len({a.get("digest") for a in payload.get("assets", [])})}
+
+
+def _attachment(app, mrn, values):
+    ref, sha = values.get("report_id"), values.get("id")
+    if isinstance(ref, str) and isinstance(sha, str):
+        for report in _reports(app, mrn, _visits(app, mrn), set(), reference=ref):
+            for image in report["images"]:
+                if image["digest"] == sha:
+                    return report, image
+    raise ValueError("找不到此病人的報告附件，請重新整理。")
+
+
+def asset(app, params):
+    if params.get("context") != app.root.context_token:
+        raise ValueError("資料庫已切換。")
+    with app.store.library.read_snapshot():
+        _, image = _attachment(app, _member(app, params), params)
+        path, mime = app.analysis.store.asset(image["digest"])
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != image["digest"]:
+            raise ValueError("附件校驗失敗。")
+    return path, mime
+
+
+def preview_pdf(path):
+    """Show the first page without loading a PDF viewer into every timeline cell."""
+    from pypdfium2 import PdfDocument, PdfiumError
+
+    from .biometry import _PDFIUM_LOCK
+    from .retina_workbench import _pdf_page
+
+    try:
+        with _PDFIUM_LOCK:
+            doc = PdfDocument(path)
+        try:
+            return _pdf_page(doc, 0)
+        finally:
+            with _PDFIUM_LOCK:
+                doc.close()
+    except (PdfiumError, IndexError) as exc:
+        raise ValueError("無法顯示 PDF 首頁。") from exc
+
+
+def _save_eye(app, values):
+    eye = values.get("eye")
+    if app.root.read_only or eye not in ("OD", "OS", "OU", ""):
+        raise ValueError("無法儲存視野眼別。")
+    with app.store.library.batch():
+        mrn = _member(app, values)
+        report, image = _attachment(app, mrn, values)
+        if (report["kind"] != "vf" or type(values.get("revision")) is not int
+                or image["revision"] != values["revision"]):
+            raise ValueError("請重新開啟目前的視野報告再核對。")
+        edit = {"eye": eye, "revision": image["revision"] + 1}
+        app.analysis.store.save_step(mrn, _eye_key(report["id"], image["digest"]), "vf_eye", edit, app.username)
+        return edit
+
+
+def handle(app, action, values):
+    if action == "eye":
+        return _save_eye(app, values)
+    with app.store.library.read_snapshot():
+        if action == "source":
+            return _source(app, values)
+        mrn = _member(app, values)
+        if action == "soap":
+            return _read_soap(app, mrn, values)
+        if action != "read":
+            raise ValueError("不支援的青光眼分析操作。")
+        visits, days, issues = _visits(app, mrn), {}, set()
+        drugs = _encounters(app, mrn, visits, days)
+        _measurements(app, mrn, days, issues)
+        for report in _reports(app, mrn, visits, issues):
+            _day(days, report["date"])["reports"].append(report)
+        return {"mrn": mrn, "dates": [days[d] for d in sorted(days)], "medications": drugs,
+                "issues": sorted(issues)}

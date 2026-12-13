@@ -17,6 +17,7 @@ CATALOG = (
     Tool("patients", ("resolve",), "charts", ("list", "fetch", "scan")),
     Tool("review", ("history", "numeric", "registrations", "profile"), "charts", ("review",)),
     Tool("cataract", ("cataract", "cataract_biometry"), "charts", ("analysis",)),
+    Tool("glaucoma", (), "charts", ("glaucoma",)),
     Tool("retina", ("retina",)),
     Tool("sheetSync", ("sheet_sync",)),
     Tool("surgery", (), "surgery", ("surgery_schedule",)),

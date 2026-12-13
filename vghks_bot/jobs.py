@@ -451,7 +451,8 @@ class Application:
             job = self.queue.take()
             if job is None:
                 self.queue.task_done()
-                self.analysis.cataract_queue.notify()
+                for queue in self.analysis.eye_queues:
+                    queue.notify()
                 break
             if hasattr(self, "gateway") and task_kind(job) in self.queue.FAMILY:
                 threading.Thread(target=self._dispatch, args=(job,), daemon=True, name="account-read").start()
@@ -466,7 +467,8 @@ class Application:
             self._execute(job)
         finally:
             self.queue.finish(kind)
-            self.analysis.cataract_queue.notify()
+            for queue in self.analysis.eye_queues:
+                queue.notify()
 
     def _execute(self, job):
         state, settings, source = job
@@ -546,7 +548,8 @@ class Application:
             return {"ok": True}
 
     def request_close(self):
-        self.analysis.cataract_queue.close()
+        for queue in self.analysis.eye_queues:
+            queue.close()
         self.analysis.biometry.close()
         self.task_manager.cancel_pending()
         with self.lock:

@@ -137,7 +137,7 @@ def check_handoff(page, queue, preview):
     expect(dialog).to_be_visible()
     expect(page.locator("#handoffPatient")).to_contain_text("2 位")
     assert page.locator("#handoffModule option").evaluate_all(
-        "options => options.map(o => o.value)") == ["review", "cataract", "surgery"]
+        "options => options.map(o => o.value)") == ["review", "cataract", "glaucoma", "surgery"]
     page.locator("#handoffModule").select_option("cataract")
     with page.expect_response("**/tools/handoff") as saved:
         page.locator("#handoffAdd").click()

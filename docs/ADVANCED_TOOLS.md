@@ -13,7 +13,7 @@
 
 ## 接入主程式
 
-先選最小實作範圍。既有資料就能產出新摘要時，讀本機快照即可。比較既有數值與醫囑可用 `Analysis`。需要逐人排隊、逐張發布或保留人工核對時，參考白內障的 `cataract_queue.py` 或 IVI 的 `retina_queue.py`、`retina_workbench.py`，沿用主外框和資料服務。
+先選最小實作範圍。既有資料就能產出新摘要時，讀本機快照即可。比較既有數值與醫囑可用 `Analysis`。需要逐人排隊、逐張發布或保留人工核對時，可參考白內障與青光眼共用的 `cataract_queue.py`、[青光眼分析的資料重用](#青光眼分析的資料重用)或 IVI 的 `retina_queue.py`、`retina_workbench.py`，沿用主外框和資料服務。
 
 以下以虛構的 `examCompare` 為例。選單、清單、路由、工作排程與轉送使用一致的模組識別字。
 
@@ -26,7 +26,7 @@
 | 專用分析 | 以 `/tools?module=retina` 為例，在 `bot_server.py` 掛載專用頁。為頁面登錄靜態檔及帳號範圍 API，確認 `server.py` 與 EXE 封裝都能取得資源。 |
 | 跨工具轉送 | 前端更新 `static/review-handoff.js` 的目標與 `receiveAnalysis`。後端核對 `HANDOFF_TOOLS`、`Review.handoff`、`cohort`、`remove_handoff`。同時驗證送入和送出。 |
 
-**只登錄模組仍可能沒有資料。** 目前 `PatientCollector.run` 在有醫囑關鍵字時才進入 `examinations`。純數值工具需明確接入數值讀取，驗證沒有額外醫囑請求。眼科限定、優先取得 SOAP 和部分單人流程有白內障專用判斷。若其他工具也需要，將條件抽成模組設定，避免假借白內障名稱。
+**只登錄模組仍可能沒有資料。** 目前 `PatientCollector.run` 在有醫囑關鍵字時才進入 `examinations`。純數值工具需明確接入數值讀取，驗證沒有額外醫囑請求。白內障與青光眼都限定眼科範圍，但查詢的就診類型、數值來源與 SOAP 需求各異。擴充工具時依實際資料需求設定條件。
 
 ## 資料共用
 
@@ -84,6 +84,14 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | SOAP 累加或計價與實打不同 | 依事件日和眼別去重，較新的明確病歷優先，保留警示和舊依據。同日分眼編修，可查看詳細 SOAP 後返回。計價、申請與實際施打分開判定。其他工具需自行定義來源優先序，詳見 [IVI 核對](RETINA_ANALYSIS.md#核對全部-ivi-紀錄)。 |
 | 看診與研討使用同一份資料 | 看診由新到舊，研討由舊到新。輸出只由勾選結果建立時間軸與趨勢圖，可從標記開啟所選原圖。雙眼共圖只輸出一次。缺 OCR 時隱藏厚度功能，保留已核對資料。 |
 
+## 青光眼分析的資料重用
+
+青光眼與白內障共用 `cataract_queue.EyeAnalysisQueue` 的排程、暫停和續跑。各子類別定義工具名稱、日期和完成條件，在同一帳號排程器內逐人派送。青光眼另存 `glaucoma-coverage` 描述下載範圍與缺漏，切換清單仍能讀取近期的部分結果。狀態輪詢只讀索引及修訂摘要，選人後才載入該人病程。
+
+- `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
+- `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。VF 人工眼別依醫囑識別碼與檔案摘要另存，保留自動候選，部分下載的首張圖不可繼承整份報告眼別。
+- `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。就診、量測、報告和處方分別保留各自的日期。操作及品項見[青光眼分析](USER_GUIDE.md#青光眼分析)。
+
 ## 驗收
 
 用合成資料先驗證下列相關情境。測試路徑相對於 `tests/`，執行指令見[測試與瀏覽器驗收](DEVELOPMENT.md#測試與瀏覽器驗收)。
@@ -95,6 +103,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
+| 青光眼處方、視野分眼、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，換圖後重新核對眼別，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 
 設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。

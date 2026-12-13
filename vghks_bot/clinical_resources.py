@@ -740,9 +740,9 @@ class ClinicalResources:
         return fields
 
     @classmethod
-    def cached_soap_record(cls, record, mrn, case, *, dedicated=False):
+    def cached_soap_record(cls, record, mrn, case, *, dedicated=False, allow_stale=False, allow_partial=False):
         if (not record or not case.visit_date or case.patient_mrn != mrn or record.get("mrn") != mrn
-                or not encounter_cache(case.visit_date.isoformat(), record.get("updated_at"))):
+                or not allow_stale and not encounter_cache(case.visit_date.isoformat(), record.get("updated_at"))):
             return False
         if (record.get("source_mrn") or mrn, record.get("case_no"), record.get("date"), record.get("section_code")) != (
                 case.mrn, case.case_no, case.visit_date.isoformat(), case.section_code):
@@ -756,14 +756,15 @@ class ClinicalResources:
             if record.get("query_selector_sha256") or selector.get("detail_params"):
                 return False
         structure = record.get("soap_structure")
-        if not str(record.get("soap") or "").strip() or isinstance(structure, dict) and structure.get("parsing_issues"):
+        if (not str(record.get("soap") or "").strip()
+                or not allow_partial and isinstance(structure, dict) and structure.get("parsing_issues")):
             return False
         # IVI needs structured orders. Older plain-text notes remain readable
         # in the chart but cannot supply the evidence for injection analysis.
         return not dedicated or (isinstance(structure, dict) and all(
             isinstance(structure.get(k), list) for k in ("orders", "medications", "scanned_pdf_refs")))
 
-    def soap(self, mrn, case, member=None, *, force=False, readiness=None, dedicated=None):
+    def soap(self, mrn, case, member=None, *, force=False, readiness=None, dedicated=None, require_medications=False):
         from .analysis_fetch import clean
         from .review import case_key
         from .soap_data import snapshot
@@ -775,9 +776,14 @@ class ClinicalResources:
         task_id = getattr(self.gateway.local, "task", {}).get("task_id", "")
         def load():
             record = library.get_record(record_id, include_versions=False)
-            if self.cached_soap_record(record, mrn, case, dedicated=dedicated is not None):
-                return {"record": record, "empty": False}, record["updated_at"]
-            return None
+            if not self.cached_soap_record(record, mrn, case, dedicated=dedicated is not None):
+                return None
+            # A legacy text-only chart can still be read, but medication
+            # extraction requires rows. Missing unrelated scans do not matter.
+            structure = record.get("soap_structure")
+            if require_medications and not (isinstance(structure, dict) and isinstance(structure.get("medications"), list)):
+                return None
+            return {"record": record, "empty": False}, record["updated_at"]
         def fetch():
             with self._sdk(dedicated) as sdk:
                 if readiness:

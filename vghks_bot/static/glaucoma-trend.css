@@ -1,0 +1,85 @@
+.gt-view {
+  --gt-od:#09705b; --gt-os:#2f60ae; --gt-ink:#1f3b30; --gt-hint:#52665c; --gt-edge:#cfded6;
+  container:glaucoma-trend / inline-size; min-width:0; padding-block:8px;
+  font:14px/1.5 "Segoe UI","Microsoft JhengHei UI",sans-serif;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:var(--gt-ink);
+}
+.gt-view * {box-sizing:border-box}
+.gt-view [hidden] {display:none!important}
+.gt-view :is(button,select) {
+  display:inline-flex;align-items:center;justify-content:center;min-width:0;min-height:31px;
+  border-radius:5px;border:1px solid #b7cbc0;background:white;color:var(--gt-ink);
+  font:inherit;font-size:13px;font-weight:600;padding:4px 9px;cursor:pointer;white-space:normal;
+}
+.gt-view :is(button,select):hover:enabled {border-color:var(--selection-border);background:var(--selection-bg)}
+.gt-view :is(button,select):focus-visible {outline:2px solid #177b86;outline-offset:1px}
+.gt-view button:disabled {opacity:.45;cursor:default}
+.gt-content {display:grid;grid-template-columns:minmax(0,1fr) 225px;align-items:start;gap:10px}
+.gt-chart,.gt-aside {min-width:0;padding:10px;border-radius:7px;border:1px solid var(--gt-edge);background:white}
+.gt-toolbar,.gt-legend,.gt-nav,.gt-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.gt-toolbar {padding-bottom:10px;gap:6px 10px}
+.gt-legend {font-size:12px;gap:4px 10px;color:var(--gt-hint);margin-right:auto}
+.gt-group {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:#edf3ef}
+.gt-view .gt-group button {min-height:27px;min-width:28px;border:0;background:transparent;padding:2px 7px}
+.gt-view .gt-group button[aria-pressed=true] {color:white;background:var(--green)}
+.gt-stage {display:grid;grid-template-columns:94px minmax(0,1fr);align-items:start;position:relative}
+.gt-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:#afc5b7 #f2f6f3}
+.gt-stage svg {display:block;max-width:none}
+.gt-stage text {font-size:12px;fill:var(--gt-hint)}
+.gt-axis .gt-tick {text-anchor:end}
+.gt-axis :is(.gt-heading,.gt-lane) {font-weight:700;fill:var(--gt-ink)}
+.gt-axis .gt-heading {font-size:14px}
+.gt-plot {cursor:crosshair;touch-action:pan-x pan-y;color:var(--green)}
+.gt-plot text {text-anchor:middle}
+.gt-rule {stroke:#dce7e1}
+.gt-date-rule {stroke:#d3e0d9;stroke-dasharray:3 4}
+.gt-divider {stroke:#edf3ef}
+.gt-cursor {fill:var(--selection-bg);opacity:.8}
+.gt-guide {stroke:#618b7b;pointer-events:none}
+.gt-view [data-eye=OD],.gt-od {color:var(--gt-od)}
+.gt-view [data-eye=OS],.gt-os {color:var(--gt-os)}
+.gt-series {stroke:currentColor;stroke-width:2.1;stroke-linecap:round}
+.gt-series.gt-secondary {stroke-width:1.7;stroke-dasharray:5 4}
+.gt-point {fill:currentColor;stroke:white;stroke-width:1.4}
+.gt-point.gt-secondary {fill:white;stroke:currentColor;stroke-width:2}
+.gt-plot [role=button] {outline:none;cursor:pointer}
+.gt-plot [role=button]:is(:hover,:focus-visible) :is(rect,circle,path):not(.gt-hit) {stroke:#9e4c0a;stroke-width:2.5}
+.gt-report rect,.gt-raw rect {fill:#eef5f1;stroke:#abc8b9}
+.gt-report path {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.gt-plot :is(.gt-report,.gt-raw) text {font-weight:700;fill:currentColor;font-size:11px}
+.gt-rx rect {fill:#ffe3a3;stroke:#c18a27}
+.gt-rx path {fill:white;stroke:#99620b;stroke-width:1.8}
+.gt-plot .gt-rx text {font-size:11px;fill:#5e400c;font-weight:650}
+.gt-plot .gt-hit {fill:transparent;stroke:none}
+.gt-note {font-size:12px;color:var(--gt-hint);border-top:1px solid #e2ebe6;padding-top:7px;margin-top:3px}
+.gt-aside {display:grid;gap:8px;background:#f6f9f7}
+.gt-nav {flex-wrap:nowrap;gap:4px}
+.gt-nav select {flex:1}
+.gt-view .gt-nav button {font-size:20px;line-height:1;padding:2px 9px 5px}
+.gt-aside>button {color:var(--green)}
+.gt-detail {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:56dvh;overflow:auto}
+.gt-reading {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 5px;font-size:13px}
+.gt-reading strong {margin-left:auto;font-size:15px}
+.gt-detail h4 {margin:6px 0 1px;color:var(--gt-hint);font-size:13px}
+.gt-view .gt-prescription {
+  display:grid;justify-content:start;gap:2px;text-align:left;background:#fff7e5;border-color:#e6ce9e;color:#684820
+}
+.gt-prescription small {font-size:12px;font-weight:500}
+.gt-empty {text-align:center;padding:28px 8px;color:var(--gt-hint)}
+.gt-tip {
+  position:absolute;z-index:2;pointer-events:none;white-space:pre-line;max-width:min(100%,265px);
+  background:#16302af5;color:white;padding:8px 11px;border-radius:6px;font-size:12px;box-shadow:0 4px 12px #112c2229;
+}
+@container glaucoma-trend (max-width:830px) {
+  .gt-content {grid-template-columns:minmax(0,1fr)}
+  .gt-aside {grid-template-columns:minmax(0,210px) auto;justify-content:start}
+  .gt-detail {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-height:none}
+  .gt-reading {gap:5px}
+  .gt-detail h4 {margin:0}
+}
+@container glaucoma-trend (max-width:480px) {
+  .gt-toolbar {justify-content:space-between}
+  .gt-legend {width:100%}
+  .gt-aside {grid-template-columns:minmax(0,1fr)}
+  .gt-chart {padding:7px 4px}
+}

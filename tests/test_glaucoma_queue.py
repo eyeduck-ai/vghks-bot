@@ -1,0 +1,299 @@
+"""Synthetic account workspaces. No hospital session or patient data."""
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from async_helpers import HOLD_TIMEOUT, drain_workspace, wait_event, wait_until
+from vghks_sdk import VisitCase
+from vghks_sdk.models import BinaryAsset, ClinicalOrder, PacsImageRef, PacsStudy, PacsStudyRef
+
+from vghks_bot.analysis_numeric import exam_name, extract_tables, glaucoma_exam
+from vghks_bot.bot import BotApplication
+from vghks_bot.glaucoma import handle
+from vghks_bot.review import case_key
+from vghks_bot.selftest_bot import BotSyntheticSDK
+from vghks_bot.settings import Settings, timestamp, today
+from vghks_bot.task_manager import task_kind
+
+MRN = "TEST001"
+OTHER = "TEST002"
+
+
+class EyeSDK(BotSyntheticSDK):
+    def __init__(self, settings):
+        super().__init__(settings)
+        self.orders.get_order_history = self.orders_history
+        self.orders.get_pacs_study = self.study
+        self.orders.download_pacs_image = self.image
+        self.revision_id = "1"
+        self.delayed = False
+        self.executed = today().isoformat()
+
+    def visits(self, mrn):
+        self.context = mrn
+        self.calls.append((self.card, "index", mrn))
+        return [VisitCase(mrn, today() - timedelta(days=offset), "O", key, code, section)
+                for key, offset, code, section in [
+                    ("OLD", 800, "70", "眼科"), ("OTHER", 1, "71", "內科"),
+                    ("FIRST", 10, "70", "眼科"), ("ONE", 3, "70", "眼科上午"),
+                    ("TWO", 3, "70", "眼科下午"), ("FUTURE", -1, "70", "眼科")]]
+
+    def orders_history(self, mrn, filters, *, verified_cases):
+        self.calls.append((self.card, "orders", mrn, filters.category))
+        return [ClinicalOrder(mrn, case, "O", name, (today() - timedelta(days=3)).isoformat(),
+                              "" if self.delayed else self.executed,
+                              status="未執行" if self.delayed else "已執行",
+                              pacs_ref=PacsStudyRef(mrn, code + self.revision_id))
+                for name, case, code in [
+                    ("Microsonography", "ONE", "OCT"),
+                    ("Visual field octopus (Hunphrey)", "TWO", "VF"),
+                    ("Fundus Color Photo Picture, eac", "TWO", "COLOR"),
+                    ("FAG", "ONE", "FAG"), ("Intravitreous injection", "ONE", "IVI"),
+                    ("Microsonography", "OTHER", "OTHER")]]
+
+    def study(self, ref):
+        self.calls.append((self.card, "study", ref.mrn, ref.request_no))
+        return PacsStudy(ref, tuple(PacsImageRef(ref.mrn, ref.request_no, uid=str(n))
+                                    for n in (1, 2)), "IMAGES_AVAILABLE")
+
+    def image(self, ref):
+        self.calls.append((self.card, "image", ref.mrn, ref.request_no, ref.uid))
+        return BinaryAsset(b"\xff\xd8\xff" + (ref.request_no + ref.uid).encode() + b"\xff\xd9", "image/jpeg")
+
+
+class GlaucomaQueueTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        EyeSDK.calls = []
+        self.app = BotApplication(Settings(), Path(directory), EyeSDK)
+        self.addCleanup(self.app.close)
+        self.key = self.app.login({"username": "EYE", "password": "synthetic"})["account"]["id"]
+        self.work = self.app.workspace(self.key)
+        self.sdk = self.work.gateway.connection
+        self.analysis = self.work.analysis
+        self.queue = self.analysis.glaucoma_queue
+        self.queue.delay = lambda *_: 0
+        self.group(MRN)
+
+    def group(self, mrns):
+        cohort = self.analysis.save_cohort({"name": "合成", "account_id": self.key, "mrns": mrns, "source": "manual"})
+        self.scope = {"cohort_id": cohort["id"], "mrn": MRN}
+
+    def action(self, action="start", **values):
+        return self.analysis.handle("glaucoma/queue", {**self.scope, "action": action, **values})
+
+    def finish(self):
+        wait_until(lambda: self.queue.snapshot()["state"] == "completed", label="eye queue completed")
+        drain_workspace(self.work)
+
+    def calls(self, kind):
+        return [event[2:] for event in EyeSDK.calls if event[1] == kind]
+
+    def reports(self):
+        return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
+
+    def test_only_eye_cases_in_range_and_requested_exams_with_bidirectional_reuse(self):
+        self.assertEqual(glaucoma_exam("Visual field octopus (Humphrey) OD"), "VF")
+        self.assertEqual(glaucoma_exam("Fundus Colour Photo Picture, each"), "Color")
+        self.assertEqual(glaucoma_exam("Visual field history"), "")
+        self.assertEqual([exam_name(label) for label in ("IOP", "IOP – pneumo", "IOP-recheck")],
+                         ["IOP", "IOP-pneumo", "IOP-recheck"])
+        row, = extract_tables({"tables": [{"title": "IOP-pneumo", "headers": ["IOP OD", "IOP OS"],
+                                           "rows": [["14", "15"]]}]}, "synthetic")
+        self.assertEqual([cell["exam"] for cell in row["cells"]], ["IOP-pneumo", "IOP-pneumo"])
+        first = next(c for c in self.work.review.cases(MRN)[0] if c.case_no == "FIRST")
+        self.work.resources.soap(MRN, first)
+        self.work.resources.case_numeric(MRN, first)
+        EyeSDK.calls.clear()
+        later = (datetime.fromisoformat(timestamp()) + timedelta(seconds=65)).isoformat()
+        with patch("vghks_bot.library.timestamp", return_value=later):
+            self.action()
+            self.finish()
+            for case in self.work.review.cases(MRN)[0]:
+                if case.case_no in {"ONE", "TWO"}:
+                    self.assertEqual(self.work.resources.soap(MRN, case).source, "cache")
+                    self.assertEqual(self.work.resources.case_numeric(MRN, case).source, "cache")
+                    self.assertTrue(self.analysis.store.record_exists(MRN, case_key(case)))
+        self.assertEqual(self.calls("soap"), [(MRN, "ONE"), (MRN, "TWO")])
+        self.assertEqual(len(self.calls("numeric")), 2)
+        self.assertEqual(self.calls("orders"), [(MRN, "*")])
+        self.assertEqual(self.calls("study"), [(MRN, "OCT1"), (MRN, "VF1"), (MRN, "COLOR1")])
+        self.assertEqual(len(self.calls("image")), 6)
+        self.assertEqual({row["kind"] for row in self.reports()}, {"oct", "vf", "color"})
+        self.assertTrue(all(row["date"] == today().isoformat() and row["complete"] for row in self.reports()))
+        self.assertTrue(self.analysis.handle("glaucoma/status", self.scope)["ready"])
+        EyeSDK.calls.clear()
+        self.action()
+        self.finish()
+        self.assertFalse(EyeSDK.calls)
+        self.action("pause")
+        self.action("refresh", start="", end="")
+        drain_workspace(self.work)
+        self.assertEqual(self.queue.snapshot()["state"], "paused")
+        self.assertEqual(self.calls("soap"), [(MRN, "OLD")])
+        self.assertEqual(len(self.calls("numeric")), 1)
+        self.assertFalse(self.calls("image"))
+        self.assertFalse(self.calls("review-cases"))
+        self.assertFalse(self.calls("numeric-history"))
+
+    def test_delayed_execution_and_interrupted_replacement_keep_readable_images(self):
+        self.sdk.delayed = True
+        self.action()
+        self.finish()
+        self.assertFalse(self.calls("image"))
+        self.sdk.delayed = False
+        self.action("refresh")
+        self.finish()
+        old = {image["digest"] for report in self.reports() for image in report["images"]}
+        self.assertEqual(len(old), 6)
+        self.sdk.revision_id = "2"
+        with patch.object(self.sdk.orders, "download_pacs_image", side_effect=ValueError("unavailable")):
+            self.action("refresh")
+            self.finish()
+        self.assertEqual({image["digest"] for report in self.reports() for image in report["images"]}, old)
+        self.assertFalse(any(report["complete"] for report in self.reports()))
+        self.assertEqual(self.queue.status(self.scope)["members"][0]["status"], "partial")
+        self.action("refresh")
+        self.finish()
+        self.assertTrue(all(report["complete"] for report in self.reports()))
+        self.assertFalse(old.intersection(image["digest"] for report in self.reports() for image in report["images"]))
+
+    def test_changed_execution_does_not_relabel_old_images_after_failed_download(self):
+        self.sdk.executed += " 09:15"
+        self.action()
+        self.finish()
+        self.assertEqual(sum(len(row["images"]) for row in self.reports()), 6)
+        self.sdk.executed = today().isoformat() + " 13:40"
+        self.sdk.revision_id = "2"
+        with patch.object(self.sdk.orders, "download_pacs_image", side_effect=ValueError("unavailable")):
+            self.action("refresh")
+            self.finish()
+        reports = self.reports()
+        self.assertEqual(len(reports), 3)
+        self.assertTrue(all(row["time"] == "13:40" and not row["complete"] and not row["images"] for row in reports))
+
+    def test_recent_partial_result_stays_partial_when_opened_in_another_cohort(self):
+        with patch.object(self.sdk.orders, "download_pacs_image", side_effect=ValueError("unavailable")):
+            self.action()
+            self.finish()
+        self.assertEqual(self.queue.status(self.scope)["members"][0]["status"], "partial")
+        first = self.scope
+        self.group(MRN)
+        EyeSDK.calls.clear()
+        self.action()
+        self.finish()
+        self.assertFalse(EyeSDK.calls)
+        status, = self.queue.status(self.scope)["members"]
+        self.assertEqual((status["status"], status["ready"], status["attempted"]), ("partial", False, True))
+        self.action("refresh")
+        self.finish()
+        self.assertEqual(self.queue.status(first)["members"][0]["status"], "completed")
+
+    def test_manual_recent_update_reads_only_the_appended_image(self):
+        self.action()
+        self.finish()
+        study = self.sdk.orders.get_pacs_study
+
+        def appended(ref):
+            item = study(ref)
+            if ref.request_no != "VF1":
+                return item
+            return PacsStudy(ref, (*item.images, PacsImageRef(ref.mrn, ref.request_no, uid="3")), "IMAGES_AVAILABLE")
+
+        EyeSDK.calls.clear()
+        with patch.object(self.sdk.orders, "get_pacs_study", side_effect=appended):
+            self.action("refresh", start=today().isoformat(), end=today().isoformat())
+            self.finish()
+        self.assertEqual(self.calls("image"), [(MRN, "VF1", "3")])
+        vf = next(report for report in self.reports() if report["kind"] == "vf")
+        self.assertEqual(len(vf["images"]), 3)
+        self.assertFalse(self.calls("soap"))
+        self.assertFalse(self.calls("numeric"))
+
+    def test_first_image_pause_resume_and_member_removal_guard(self):
+        entered, release = threading.Event(), threading.Event()
+        download = self.sdk.orders.download_pacs_image
+
+        def block(ref):
+            if ref.request_no == "OCT1" and ref.uid == "2":
+                entered.set()
+                wait_event(release, label="release synthetic image", timeout=HOLD_TIMEOUT)
+            return download(ref)
+
+        with patch.object(self.sdk.orders, "download_pacs_image", side_effect=block):
+            self.action()
+            try:
+                wait_event(entered, label="second image started")
+                report = next(row for row in self.reports() if row["kind"] == "oct")
+                self.assertFalse(report["complete"])
+                self.assertEqual(len(report["images"]), 1)
+                with self.assertRaises(ValueError):
+                    self.queue.remove_members(self.scope["cohort_id"], {MRN}, lambda: self.fail("removed"))
+                self.action("pause")
+            finally:
+                release.set()
+            wait_until(lambda: not self.queue.snapshot()["active_mrn"], label="queue paused")
+        self.assertEqual(self.queue.snapshot()["state"], "paused")
+        self.action("resume")
+        self.finish()
+        self.assertEqual(len(self.calls("image")), 6)
+        self.assertTrue(all(report["complete"] for report in self.reports()))
+
+    def test_priority_and_two_focus_owners_cooperate_at_read_boundaries(self):
+        self.group(f"{MRN} {OTHER}")
+        entered, release = threading.Event(), threading.Event()
+        numeric = self.sdk.records.get_numeric_report
+
+        def block(case):
+            if not entered.is_set():
+                entered.set()
+                wait_event(release, label="release synthetic numeric", timeout=HOLD_TIMEOUT)
+            return numeric(case)
+
+        with patch.object(self.sdk.records, "get_numeric_report", side_effect=block):
+            self.action()
+            try:
+                wait_event(entered, label="initial numeric")
+                self.action("prioritize", mrn=OTHER)
+                self.work.gateway.set_focus({"client": "glaucoma_test", "sequence": 1, "tool": "cataract"})
+                self.analysis.cataract_queue.delay = lambda *_: 0
+                self.analysis.cataract_queue.handle({**self.scope, "action": "selected"})
+            finally:
+                release.set()
+            self.finish()
+        self.assertEqual(self.calls("numeric-history"), [(MRN,)])
+        self.assertEqual(self.calls("orders")[0], (MRN, "*"))
+        self.assertEqual(self.calls("study")[0][0], OTHER)
+        self.assertEqual(self.calls("numeric").count((MRN,)), 3)
+        self.assertEqual(self.calls("numeric").count((OTHER,)), 3)
+        self.assertTrue(self.queue.status(self.scope)["ready"])
+
+    def test_ownership_manual_dispatch_offline_and_logout(self):
+        self.assertEqual(task_kind((None, None, {"analysis": {"options": {"modules": ["glaucoma"]}}})), "glaucoma")
+        with self.assertRaises(ValueError):
+            self.action(mrn=OTHER)
+        with self.assertRaises(ValueError):
+            self.action("refresh", mrn=OTHER)
+        with self.assertRaises(ValueError):
+            self.action("refresh", start="2040-04-03", end="2025-02-02")
+        other = self.app.login({"username": "SYNTH", "password": "synthetic"})["account"]["id"]
+        with self.assertRaises(ValueError):
+            self.app.workspace(other).analysis.glaucoma_queue.status(self.scope)
+        self.app.read_only = True
+        try:
+            self.assertFalse(self.queue.status(self.scope)["online"])
+            with self.assertRaises(ValueError):
+                self.action()
+            with self.assertRaises(ValueError):
+                self.action("refresh")
+        finally:
+            self.app.read_only = False
+        self.action()
+        self.finish()
+        self.work.logout()
+        self.assertEqual(self.queue.snapshot()["state"], "paused")
+        with self.assertRaises(ValueError):
+            self.action("resume")

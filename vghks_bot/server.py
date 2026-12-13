@@ -139,6 +139,10 @@ class Handler(BaseHTTPRequestHandler):
             "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
             "/analysis.js": ("analysis.js", "text/javascript; charset=utf-8"),
             "/retina.js": ("retina.js", "text/javascript; charset=utf-8"),
+            "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),
+            "/glaucoma.css": ("glaucoma.css", "text/css; charset=utf-8"),
+            "/glaucoma-trend.js": ("glaucoma-trend.js", "text/javascript; charset=utf-8"),
+            "/glaucoma-trend.css": ("glaucoma-trend.css", "text/css; charset=utf-8"),
             "/retina-shell.js": ("retina-shell.js", "text/javascript; charset=utf-8"),
             "/retina-workspace.js": ("retina-workspace.js", "text/javascript; charset=utf-8"),
             "/retina-export.js": ("retina-export.js", "text/javascript; charset=utf-8"),
@@ -199,7 +203,15 @@ class Handler(BaseHTTPRequestHandler):
                         return self.pdf_pages_reply(content, mime)
                     self.reply(200, content, mime=mime)
                     return
-                file, mime = app.analysis.store.asset(params.get("id", ""))
+                if params.get("glaucoma") == "1":
+                    from .glaucoma import asset, preview_pdf
+
+                    file, mime = asset(app, params)
+                    if params.get("preview") == "1" and mime == "application/pdf":
+                        self.reply(200, preview_pdf(file), mime="image/png")
+                        return
+                else:
+                    file, mime = app.analysis.store.asset(params.get("id", ""))
                 self.asset_reply(file, mime, filename=download_filename(params.get("name", "附件"), mime),
                                  download=params.get("download", "") == "1")
             except (ValueError, OSError):

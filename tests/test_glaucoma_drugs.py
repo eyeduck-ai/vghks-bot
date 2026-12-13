@@ -1,0 +1,129 @@
+import copy
+import unittest
+from datetime import date
+
+from vghks_sdk import VisitCase
+from vghks_sdk.models import to_jsonable
+from vghks_sdk.parsing import parse_soap_medications
+
+from vghks_bot.glaucoma_drugs import medications
+from vghks_bot.selftest_soap import synthetic_soap
+from vghks_bot.soap_data import snapshot
+
+DAY = "2026-09-21"
+
+
+def mixed_record():
+    case = VisitCase("TEST001", date.fromisoformat(DAY), "O", "ONE", "70", "眼科")
+    record = snapshot(synthetic_soap(case, mixed_prescriptions=True))
+    data = record["soap_structure"]
+    blocks = [block.replace("SYNTHETIC DROP", "Cosopt Oph Sol")
+                   .replace("SYNTHETIC CHRONIC DROP", "Azarga Eye Drops 5ml  ")
+              for block in data["blocks"]]
+    rows, periods, issues = parse_soap_medications(blocks)
+    data.update(blocks=blocks, medications=to_jsonable(rows), chronic_prescription_periods=to_jsonable(periods),
+                parsing_issues=to_jsonable(issues))
+    return record
+
+
+class GlaucomaDrugTests(unittest.TestCase):
+    def test_sdk_mixed_printout_preserves_regular_days_and_printed_chronic_dates(self):
+        record = mixed_record()
+        self.assertEqual(record["soap_structure"]["parsing_issues"], [])
+        regular, chronic = medications({"record": record, "empty": False}, DAY)
+        self.assertEqual(regular, {
+            "drug": "Cosopt", "name": "Cosopt Oph Sol", "row_index": 0,
+            "eye": "OU", "frequency": "BID", "days": 7, "chronic": False,
+            "start": DAY, "end": "2026-09-27",
+        })
+        self.assertEqual(chronic, {
+            "drug": "Azarga", "name": "Azarga Eye Drops 5ml", "row_index": 1,
+            "eye": "OU", "frequency": "QPM", "days": 28, "chronic": True,
+            "start": DAY, "end": "2026-12-14",
+        })
+
+    def test_legacy_linkage_is_computed_locally_without_mutation(self):
+        record = mixed_record()
+        data = record["soap_structure"]
+        for row in data["medications"]:
+            del row["prescription_type"], row["chronic_period_index"]
+        data["chronic_prescription_periods"] = []
+        before = copy.deepcopy(record)
+        self.assertEqual([m["end"] for m in medications(record, DAY)], ["2026-09-27", "2026-12-14"])
+        self.assertEqual(record, before)
+
+    def test_misaligned_legacy_row_cannot_use_another_prescription_or_assume_duration(self):
+        record = mixed_record()
+        data = record["soap_structure"]
+        data["medications"] = [{"name": "Azarga", "days": "28", "raw_text": "Azarga"}]
+        data["chronic_prescription_periods"] = []
+        row, = medications(record, DAY)
+        self.assertEqual((row["start"], row["end"], row["days"]), (DAY, "", 28))
+
+    def test_link_chronic_rows_by_explicit_index_only(self):
+        data = {"chronic_prescription_periods": [
+            {"start_date": DAY, "end_date": "2026-11-16"},
+            {"start_date": "2026-10-01", "end_date": "2026-12-24"},
+            {"start_date": DAY, "end_date": "2026-09-20"},
+            {"start_date": "2026-09-31", "end_date": "2026-12-30"},
+        ], "medications": [
+            {"name": "Combigan", "route": "OD", "prescription_type": "chronic",
+             "chronic_period_index": index, "days": "28"}
+            for index in (1, 0, -1, 2, 3, 99, None, True, "1")
+        ]}
+        rows = medications(data, DAY)
+        self.assertEqual((rows[0]["start"], rows[0]["end"]), ("2026-10-01", "2026-12-24"))
+        self.assertEqual((rows[1]["start"], rows[1]["end"]), (DAY, "2026-11-16"))
+        self.assertEqual([m["end"] for m in rows[2:]], [""] * 7)
+        self.assertTrue(all(m["chronic"] for m in rows))
+
+    def test_eye_only_from_route_preserves_each_row_and_unresolved_duration(self):
+        rows = medications({"medications": [
+            {"name": "Azopt", "route": "Ｏ．Ｄ．", "days": "０２"},
+            {"name": "Azopt", "route": "左眼", "days": "1"},
+            {"name": "Azopt", "route": "雙眼", "days": "0", "total_quantity": "28"},
+            {"name": "Azopt", "frequency": "OD", "days": "PRN"},
+            {"name": "Azopt", "route": "OD/OS", "days": "1.5"},
+            {"name": "Azopt"},
+        ]}, "2024-02-28")
+        self.assertEqual([m["eye"] for m in rows], ["OD", "OS", "OU", "", "", ""])
+        self.assertEqual([m["days"] for m in rows], [2, 1, None, None, None, None])
+        self.assertEqual([m["end"] for m in rows], ["2024-02-29", "2024-02-28", "", "", "", ""])
+
+    def test_hospital_english_names_formulations_and_combinations(self):
+        names = [
+            '"KYORIN" Latanoprost Oph Sol', "0.01% Lumigan Oph Sol 3ml", "0.03% Lumigan PF EyeDrop 30s/box",
+            "5ml Vyzulta Eye Drop 0.024%", "AZOPT Eye Drop Susp 1% 5ml", "Alphagan P Oph Sol 0.15% 5ml",
+            "Azarga Eye Drops 5ml", "Combigan Eye Drop 5ml", "Cosopt Oph Sol 5ml", "Duotrav Eye Drop 2.5ml",
+            "Eybelis Oph Sol 0.002% 2.5ml", "IZBA Eye Drop 0.003% 2.5ml", "Latanoprost Eye Drop (Xalatan)",
+            "Mikelan LA Oph Sol 2%(Carteolol)", "Pilocarpine OPH Sol 1% 15ml_WUFU", "Simbrinza Eye Drop 5ml",
+            "TAFLOTAN-S Oph UnitDose 30s/Box", "TRUSOPT Oph Sol 2% 5ml", "Taflotan Eye Drop 2.5ml",
+            "Timoptol XE eye drop 0.5% 2.5ml", "Xalacom Eye Drop 2.5ml",
+        ]
+        rows = medications({"medications": [{"name": name} for name in names]}, DAY)
+        self.assertEqual([m["drug"] for m in rows], [
+            "Latanoprost", "Lumigan", "Lumigan PF", "Vyzulta", "Azopt", "Alphagan P", "Azarga", "Combigan",
+            "Cosopt", "Duotrav", "Eybelis", "Izba", "Xalatan", "Mikelan LA", "Pilocarpine", "Simbrinza",
+            "Taflotan-S", "Trusopt", "Taflotan", "Timoptol XE", "Xalacom",
+        ])
+        self.assertEqual([m["name"] for m in rows], names)
+
+    def test_codes_and_chinese_aliases(self):
+        rows = medications({"medications": [
+            {"name": "BC262604CR"}, {"name": "20642"}, {"name": "複方舒而坦眼藥水"},
+            {"name": "複方（愛舒壓）懸浮液"}, {"drug_code": "20048"}, {"nhi_code": "bc25115421"},
+        ]}, DAY)
+        self.assertEqual([m["drug"] for m in rows],
+                         ["Lumigan PF", "Taflotan-S", "Xalacom", "Azarga", "Timoptol XE", "Azarga"])
+
+    def test_must_be_a_specific_eye_drop_prescription_not_a_narrative_or_partial_name(self):
+        names = ["Miostat Intraocular Sol 0.01%", "Eyehelp Eye Drops", "O.N.S.D. 0.01%", "Atropine",
+                 "Eylea inj", "BC251154210", "X20048", "COSOPTIC", "Latanoprostene", "Pilocarpine Tab",
+                 "Azopt or Cosopt", "Timolol + Latanoprost"]
+        record = {"soap": "Cosopt OU", "soap_structure": {
+            "assessment_plan": "stop Lumigan", "orders": [{"name": "Azopt"}],
+            "medications": [{"name": name, "raw_text": "Azarga"} for name in names]
+                           + [{"name": "Pilocarpine", "route": "PO"}],
+        }}
+        self.assertEqual(medications(record, DAY), [])
+        self.assertEqual(medications({"record": None, "empty": True}, DAY), [])

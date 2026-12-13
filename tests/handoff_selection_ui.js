@@ -101,7 +101,7 @@ async function run(){
  analysis.ui.receiveAnalysis(transfer);
  assert.equal(analysis.$("#handoffDialog").open,true);
  assert.equal(analysis.$("#handoffSoapField").hidden,true);
- assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","retina","surgery"]);
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","retina","glaucoma","surgery"]);
  await analysis.ui.send(true);
  const payload=analysis.calls[0].values;
  assert.equal(payload.module,"review");assert.equal(payload.source_cohort_id,"ACTIVE");assert.equal(payload.source_module,"cataract");
@@ -111,7 +111,7 @@ async function run(){
  await assert.rejects(analysis.ui.send(false),error=>error.name==="AbortError");assert.equal(analysis.calls.length,1);
  ac.window.ToolWorkspace.currentKind=()=>"surgery";
  analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"surgery",cohort:"NEW"}});
- assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","cataract","retina"]);
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","cataract","retina","glaucoma"]);
  analysis.$("#handoffModule").value="retina";
  await analysis.ui.send(false);
  assert.equal(analysis.calls[1].values.source_module,"surgery");

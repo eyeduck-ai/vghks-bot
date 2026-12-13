@@ -1,0 +1,285 @@
+"""Verified local glaucoma projections over synthetic shared clinical resources."""
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from vghks_sdk.models import (
+    BinaryAsset,
+    ClinicalOrder,
+    NumericHistoryReport,
+    NumericReport,
+    NumericTable,
+    SoapMedication,
+    SoapRecord,
+)
+
+from vghks_bot.analysis_fetch import clean, order_identity
+from vghks_bot.bot import BotApplication
+from vghks_bot.glaucoma import asset, handle, preview_pdf
+from vghks_bot.report_cache import order_revision
+from vghks_bot.review import case_key
+from vghks_bot.selftest_biometry import synthetic_biometry_pdf
+from vghks_bot.selftest_bot import BotSyntheticSDK
+from vghks_bot.settings import Settings, timestamp
+
+MRN, OTHER = "TEST001", "TEST002"
+VF = "Visual field octopus (Hunphrey)"
+OCT, COLOR = "Microsonography", "Fundus Color Photo Picture, eac"
+
+
+class GlaucomaTests(unittest.TestCase):
+    def setUp(self):
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.app = BotApplication(Settings(), Path(temp), BotSyntheticSDK)
+        self.addCleanup(self.app.close)
+        self.work = self.login("TEST")
+        self.store = self.work.analysis.store
+        self.sdk = self.work.gateway.connection.records
+        self.resources = self.work.resources
+        cohort = self.work.analysis.save_cohort({"source": "manual", "account_id": self.work.account_id,
+                                                 "name": "合成青光眼清單", "mrns": f"{MRN} {OTHER}"})
+        self.scope = {"cohort_id": cohort["id"], "mrn": MRN}
+        self.cases = {case.case_no: case for case in self.work.review.cases(MRN)[0]}
+        self.day = self.cases["ONE"].visit_date.isoformat()
+        self.execution = self.cases["EMPTY"].visit_date.isoformat()
+        self.orders = []
+
+    def login(self, username):
+        account = self.app.login({"username": username, "password": "synthetic"})["account"]
+        return self.app.workspace(account["id"])
+
+    def read(self):
+        return handle(self.work, "read", self.scope)
+
+    def soap(self, number, name, route):
+        case = self.cases[number]
+        row = SoapMedication(name, "1", "DROP", route, "BID", "28", "1", prescription_type="regular")
+        record = SoapRecord(case, (f"合成病歷 {number} {name}",), medications=(row,), present_sections=("MEDICATIONS",))
+        with patch.object(self.sdk, "get_soap", return_value=record):
+            saved = self.resources.soap(MRN, case, force=True).value["record"]
+        return {**self.scope, "visit_id": case_key(case), "updated_at": saved["updated_at"]}
+
+    def order(self, name, **changes):
+        order = clean(ClinicalOrder(MRN, "ONE", "O", name, self.day, self.execution + " 08:15", status="完成"))
+        order.update(changes)
+        self.orders.append(order)
+        self.store.save_step(MRN, "orders-history:*", "order_index", self.orders, self.work.username)
+        return order
+
+    def image(self, label, mrn=MRN):
+        data = BinaryAsset(b"\xff\xd8\xffsynthetic-" + label.encode(), "image/jpeg")
+        return self.store.save_asset(mrn, "history-asset:" + label, data, self.work.username)
+
+    def report(self, order, images, *, fields=None, text="", source="history-order:", status="complete"):
+        key = order_identity(order)
+        self.store.save_step(MRN, source + key, "history_order", {
+            "status": status, "order_revision": order_revision([order]), "assets": images,
+            "texts": [{"text": text, "fields": fields or {}}],
+        }, self.work.username)
+        return {**self.scope, "context": self.app.context_token, "report_id": key, "id": images[0]["digest"]}
+
+    def test_same_day_visits_keep_their_soap_and_drugs_separate_and_require_current_version(self):
+        morning = self.soap("ONE", "Azopt", "OD")
+        afternoon = self.soap("TWO", "Cosopt", "OS")
+        internal = self.soap("OTHER", "Azarga", "OU")
+        view = self.read()
+        day, = view["dates"]
+        self.assertEqual(day["date"], self.day)
+        self.assertEqual({v["id"] for v in day["visits"]}, {morning["visit_id"], afternoon["visit_id"]})
+        self.assertNotIn("合成病歷", str(view))
+        self.assertEqual([(m["visit_id"], m["drug"], m["eye"]) for m in view["medications"]],
+                         [(morning["visit_id"], "Azopt", "OD"), (afternoon["visit_id"], "Cosopt", "OS")])
+        self.assertIn("ONE Azopt", handle(self.work, "soap", morning)["soap"])
+        self.assertIn("TWO Cosopt", handle(self.work, "soap", afternoon)["soap"])
+        self.soap("ONE", "Combigan", "OU")
+        for invalid in (morning, internal, {**afternoon, "mrn": OTHER}):
+            with self.assertRaises(ValueError):
+                handle(self.work, "soap", invalid)
+        self.assertNotIn("Azopt", str(self.read()))
+
+    def test_changed_visit_selector_rejects_both_saved_soap_and_single_case_numeric(self):
+        params = self.soap("ONE", "Azopt", "OD")
+        self.resources.case_numeric(MRN, self.cases["ONE"])
+        self.assertTrue(self.read()["dates"][0]["measurements"])
+        case = replace(self.cases["ONE"], detail_params={"dbSource": "archive"})
+        self.assertEqual(case_key(case), params["visit_id"])
+        with patch.object(self.sdk, "get_visit_cases", return_value=[case]):
+            self.resources.visits(MRN, force=True)
+        self.assertEqual(self.read()["dates"], [])
+        with self.assertRaises(ValueError):
+            handle(self.work, "soap", params)
+
+    def test_shared_history_reuses_old_case_keeps_rechecks_and_skips_undated_rows(self):
+        case = self.cases["ONE"]
+        self.soap("ONE", "Azopt", "OD")
+        va = NumericTable("Va", ("日期", "OD", "OS"), ((self.day, "0.4", "HM"),))
+        history = NumericHistoryReport(MRN, (va,
+            NumericTable("IOP-pneumo", ("日期", "OD", "OS"), ((self.day, "18", "16"), ("", "99", "99"))),
+            NumericTable("IOP", ("日期", "OD"), ((self.day, "21"),)),
+            NumericTable("CCT", ("日期", "OD"), ((self.day, "567"),))))
+        single = NumericReport(case, (va, NumericTable("IOP-recheck", ("OD",), (("16",), ("16",), ("15",)))))
+        with patch.object(self.sdk, "get_numeric_history", return_value=history), \
+                patch.object(self.sdk, "get_numeric_report", return_value=single):
+            self.resources.numeric_history(MRN)
+            self.resources.case_numeric(MRN, case)
+        later = (datetime.fromisoformat(timestamp()) + timedelta(seconds=65)).isoformat()
+        BotSyntheticSDK.calls.clear()
+        with patch("vghks_bot.library.timestamp", return_value=later):
+            self.assertEqual(self.resources.case_numeric(MRN, case).source, "cache")
+            self.assertEqual(self.resources.soap(MRN, case, require_medications=True).source, "cache")
+            view = self.read()
+        self.assertEqual(BotSyntheticSDK.calls, [])
+        self.assertTrue(any("缺日期" in message for message in view["issues"]))
+        day, = view["dates"]
+        self.assertCountEqual([(m["exam"], m["side"], m["raw"]) for m in day["measurements"]], [
+            ("Va", "OD", "0.4"), ("Va", "OS", "HM"), ("IOP-pneumo", "OD", "18"),
+            ("IOP-pneumo", "OS", "16"), ("IOP", "OD", "21"), ("IOP-recheck", "OD", "16"),
+            ("IOP-recheck", "OD", "16"), ("IOP-recheck", "OD", "15"),
+        ])
+
+    def test_verified_eye_orders_by_execution_day_and_no_fallback_to_order_day(self):
+        self.report(self.order(VF), [self.image("vf")], fields={"眼別": "OD"}, source="collected-order:")
+        self.report(self.order(OCT), [self.image("oct")], fields={"眼別": "OD"})
+        self.report(self.order(COLOR), [self.image("photo")], text="Eye: OS")
+        self.order("Visual field octopus (Humphrey)")
+        self.order(OCT, case_no="TWO", execution_date="")
+        self.order(VF, case_no="TWO", execution_date="2099-01-01")
+        self.order(COLOR, case_no="TWO", status="未執行")
+        for foreign in ({"case_no": "OTHER"}, {"case_no": "UNKNOWN"}, {"mrn": OTHER},
+                        {"case_no": "OLD", "detail_ref": {"mrn": OTHER, "case_no": "OLD", "case_type": "O"}}):
+            self.order(VF, **foreign)
+        self.order("FAG")
+        view = self.read()
+        day, = view["dates"]
+        self.assertEqual(day["date"], self.execution)
+        self.assertTrue(any("執行日" in message for message in view["issues"]))
+        self.assertCountEqual([r["kind"] for r in day["reports"]], ["vf", "vf", "oct", "color"])
+        for row in day["reports"]:
+            self.assertEqual(row["time"], "08:15")
+            if row["name"].endswith("(Humphrey)"):
+                self.assertFalse(row["complete"])
+                continue
+            self.assertTrue(row["complete"])
+            self.assertEqual(row["images"][0]["eye"], "OD" if row["kind"] == "vf" else "")
+
+    def test_vf_explicit_evidence_manual_override_reset_and_stale_edits(self):
+        order = self.order(VF)
+        image = self.image("vf")
+        params = self.report(order, [image], text="合成檢查\nLaterality: OS")
+
+        def current():
+            return self.read()["dates"][0]["reports"][0]["images"][0]
+
+        self.assertEqual(current()["eye"], "OS")
+        edit = {**params, "eye": "OD", "revision": 0}
+        self.assertEqual(handle(self.work, "eye", edit), {"eye": "OD", "revision": 1})
+        saved = current()
+        self.assertEqual((saved["auto"], saved["manual"], saved["eye"]), ("OS", "OD", "OD"))
+        for bad in (edit, {**edit, "revision": 1, "eye": "right"}):
+            with self.assertRaises(ValueError):
+                handle(self.work, "eye", bad)
+        self.assertEqual(current(), saved)
+        handle(self.work, "eye", {**params, "eye": "", "revision": 1})
+        self.assertEqual(current()["eye"], "OS")
+        handle(self.work, "eye", {**params, "eye": "OU", "revision": 2})
+        self.report(order, [self.image("new")])
+        self.assertEqual((current()["eye"], current()["revision"]), ("", 0))
+        with self.assertRaises(ValueError):
+            handle(self.work, "eye", {**edit, "revision": 3})
+
+    def test_vf_multiple_images_do_not_inherit_report_eye_or_guess_from_order(self):
+        images = [self.image("1"), {**self.image("2"), "laterality": "OS"}]
+        self.report(self.order(VF + " OD"), images, fields={"眼別": "OD"}, source="collected-order:")
+        self.report(self.order(VF + " OS"), [self.image("3")], fields={"眼別": "OD"})
+        rows = self.read()["dates"][0]["reports"]
+        self.assertEqual({r["name"]: [i["eye"] for i in r["images"]] for r in rows},
+                         {VF + " OD": ["", "OS"], VF + " OS": [""]})
+
+    def test_partial_study_does_not_assign_report_eye_to_first_image(self):
+        self.report(self.order(VF + " OD"), [self.image("1")], source="collected-order:", status="partial")
+        report, = self.read()["dates"][0]["reports"]
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["images"][0]["eye"], "")
+
+    def test_changed_execution_cannot_reuse_a_previous_composition_or_its_attachment(self):
+        order = self.order(VF)
+        params = self.report(order, [self.image("old")], text="先前報告")
+        self.assertTrue(asset(self.work, params)[0].is_file())
+        order["execution_date"] = self.execution + " 14:30"
+        self.store.save_step(MRN, "orders-history:*", "order_index", self.orders, self.work.username)
+        row, = self.read()["dates"][0]["reports"]
+        self.assertEqual((row["time"], row["complete"], row["text"], row["images"]),
+                         ("14:30", False, "", []))
+        with self.assertRaises(ValueError):
+            asset(self.work, params)
+
+    def test_pdf_preview_leaves_the_complete_attachment_unchanged(self):
+        content = synthetic_biometry_pdf("23.01", "24.02")
+        saved = self.store.save_asset(MRN, "history-asset:pdf", BinaryAsset(content, "application/pdf"),
+                                      self.work.username)
+        path, mime = asset(self.work, self.report(self.order(VF), [saved]))
+        self.assertEqual(mime, "application/pdf")
+        self.assertTrue(preview_pdf(path).startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(path.read_bytes(), content)
+
+    def test_attachment_requires_current_database_patient_report_and_content(self):
+        valid = self.report(self.order(VF), [self.image("one")])
+        oct_file = self.report(self.order(OCT), [self.image("two")])
+        foreign = self.report(self.order(COLOR), [self.image("other", OTHER)])
+        path, mime = asset(self.work, valid)
+        self.assertEqual(mime, "image/jpeg")
+        self.assertTrue(path.read_bytes().endswith(b"synthetic-one"))
+        for invalid in (foreign, {**valid, "context": "expired"}, {**valid, "mrn": OTHER},
+                        {**valid, "id": oct_file["id"]}, {**valid, "report_id": oct_file["report_id"]}):
+            with self.assertRaises(ValueError):
+                asset(self.work, invalid)
+        with self.assertRaises(ValueError):
+            handle(self.work, "eye", {**oct_file, "eye": "OD", "revision": 0})
+        path.write_bytes(path.read_bytes()[:-1] + b"!")
+        with self.assertRaises(ValueError):
+            asset(self.work, valid)
+
+    def test_account_assignment_and_removed_members_rechecked_for_all_actions(self):
+        soap = self.soap("ONE", "Azopt", "OD")
+        params = self.report(self.order(VF), [self.image("vf")])
+        other = self.login("OTHER")
+
+        def denied(work):
+            for action, values in (("read", self.scope), ("soap", soap),
+                                   ("eye", {**params, "eye": "OS", "revision": 0})):
+                with self.assertRaises(ValueError):
+                    handle(work, action, values)
+            with self.assertRaises(ValueError):
+                asset(work, params)
+
+        denied(other)
+        key = self.scope["cohort_id"]
+        group = self.store.document("analysis_cohorts", key)
+        for row in group["members"]:
+            if row["mrn"] == MRN:
+                row["account_id"] = other.account_id
+        self.store.save_document("analysis_cohorts", group)
+        denied(self.work)
+        self.work.analysis.save_cohort({"id": key, "name": "修改清單", "remove_mrns": [MRN]})
+        denied(self.work)
+
+    def test_offline_readonly_keeps_originals_and_cannot_save_or_download(self):
+        soap = self.soap("ONE", "Azopt", "OD")
+        params = self.report(self.order(VF), [self.image("vf")])
+        self.resources.numeric_history(MRN)
+        self.app.offline(self.work.account_id)
+        self.app.read_only = True
+        before = self.store.patient_revision(MRN)
+        BotSyntheticSDK.calls.clear()
+        self.assertTrue(self.read()["medications"])
+        self.assertIn("Azopt", handle(self.work, "soap", soap)["soap"])
+        self.assertTrue(asset(self.work, params)[0].is_file())
+        with self.assertRaises(ValueError):
+            handle(self.work, "eye", {**params, "eye": "OD", "revision": 0})
+        with self.assertRaises(ValueError):
+            self.work.analysis.glaucoma_queue.handle(self.scope)
+        self.assertEqual(before, self.store.patient_revision(MRN))
+        self.assertEqual(BotSyntheticSDK.calls, [])

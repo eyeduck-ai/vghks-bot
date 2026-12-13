@@ -60,7 +60,7 @@ py -3.11 -m venv .venv
 
 - 可重用入口見[資料共用表](ADVANCED_TOOLS.md#資料共用)。`library.encounter_cache` 以實際就診日判斷 SOAP 和單次數值，當日 60 秒，完整歷史內容持續共用。`current_cache` 用於掛號與到診核對，看診當日取得的名單隔日需再確認。時效與合併等待以 `tool_policy.CACHE` 為準。
 - 同一工作階段、資料版本、病人和資源的不同連線只等候發布後再各自核對快取。前景最多等 0.2 秒，背景最多 1.5 秒。超時、指定強制更新或驗證未過時仍可能各自發送請求。
-- 登出時先暫停白內障佇列，最多等 1 秒讓目前讀取存檔。若登入階段先失效，捨棄尚未保存的回應，病人保留在待辦清單。重新登入並按繼續後，只補查未完成的資料。
+- 登出時暫停白內障與青光眼的背景佇列，各最多等 1 秒讓目前讀取存檔。若登入階段先失效，捨棄尚未保存的回應，病人保留在待辦清單。重新登入並按繼續後，只補查未完成的資料。
 - `OrderIndexes.current` 合併單次、歷年和近期狀態。用 `steps_for` 批次讀取，`report_cache.py` 核對版本。附件核對格式、歸屬及完整性後原子保存並逐份發布。部分解析、失敗和缺檔均不算完整，`retina_reports.py` 只在取得完整清單後撤下舊圖。
 - `RetinaQueue` 每帳號一條下載序列。開啟及繼續時檢查全批，選取時只查該人，進度不當授權。未滿 60 秒避免重排。命令 `today` 從最近眼科就診補查後續執行資料，不建立歷史完成標記。首圖即時發布，其餘約 1.5 秒整併一次，這個間隔只控制本機發布。
 - `Batch.snapshot` 與 SQLite 逐列更新。`ivi_sources`、`ivi_evidence` 分別記錄來源解析和各日期依據。只改影像時沿用既有事件，展開時才載入原文。`image_revision` 核對個別影像，事審版本獨立。
@@ -88,12 +88,15 @@ py -3.11 -m venv .venv
 .venv/Scripts/python.exe tools/run_checks.py --source-only
 # 合成瀏覽器驗收及手動測試工作區
 .venv/Scripts/python.exe -B tests/bot_retina_entry.py
+.venv/Scripts/python.exe -B tests/bot_glaucoma_entry.py
+.venv/Scripts/python.exe -B tests/glaucoma_trend_ui.py
 .venv/Scripts/python.exe tools/browser_bot_fixture.py --review-patients 1000 --report-gallery --demographics --local-board
 .venv/Scripts/python.exe tools/browser_bot_fixture.py --account-switcher --sheet-management --local-board
 ```
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
-- `bot_retina_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。`browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
+- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、視野核對、雙檔比較、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動。
+- `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
 

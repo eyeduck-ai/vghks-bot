@@ -124,14 +124,15 @@ class Workspace(Application):
         self.retina.stop()
         # Let the current read reach its save point before resetting the session.
         # Never wait for the worker while holding the workspace lock.
-        self.analysis.cataract_queue.pause("帳號已登出，重新登入後可繼續背景抓取。", drain_timeout=1.0)
+        for queue in self.analysis.eye_queues:
+            queue.pause("帳號已登出，重新登入後可繼續背景抓取。", drain_timeout=1.0)
         with self.lock:
             self.gateway.online = False
             self.entered = False
             self.analysis.biometry.invalidate()
             self.resources.reset()
             for state in self.states.values():
-                if not state.data.get("cataract_background"):
+                if not state.data.get("analysis_background"):
                     state.cancel.set()
         with self.review.lock:
             for state in self.review.foreground.values():

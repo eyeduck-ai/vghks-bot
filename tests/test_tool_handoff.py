@@ -53,6 +53,21 @@ class ToolHandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.from_cohort(original["id"], source="surgery", module="surgery")
 
+    def test_review_glaucoma_retina_handoff_preserves_sources_and_checks_removal(self):
+        calls = list(BotSyntheticSDK.calls)
+        first = self.send(["TEST001", "TEST002"], module="glaucoma")["cohort"]
+        again = self.send(module="glaucoma")["cohort"]
+        self.assertEqual(first["id"], again["id"])
+        self.assertEqual([row["mrn"] for row in again["members"]], ["TEST001", "TEST002"])
+        transferred = self.from_cohort(again["id"], source="glaucoma", module="retina")["cohort"]
+        patient, = transferred["members"]
+        self.assertEqual(patient["mrn"], "TEST001")
+        self.assertEqual(patient["handoff_sources"], first["members"][0]["handoff_sources"])
+        self.work.review.remove_handoff({"module": "glaucoma", "mrns": ["TEST001"]})
+        with self.assertRaises(ValueError):
+            self.from_cohort(again["id"], source="glaucoma", module="retina")
+        self.assertEqual(calls, BotSyntheticSDK.calls)
+
     def test_accumulates_without_fetching_or_changing_task_snapshot(self):
         before = copy.deepcopy(self.work.review.db.get("task", self.task))
         calls = list(BotSyntheticSDK.calls)

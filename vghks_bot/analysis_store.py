@@ -412,11 +412,18 @@ class AnalysisStore:
             raise ValueError("附件已刪除或尚未取得。")
         return path, row["mime"]
 
-    def records(self, mrn):
+    def records(self, mrn, *, include_updated=False):
         with self.library.connect() as db:
-            return [json.loads(r[0]) for r in db.execute("""SELECT payload FROM records
+            rows = db.execute("""SELECT payload,updated_at FROM records
                 WHERE mrn=? AND id NOT IN (SELECT record_id FROM pending_deletions)
-                ORDER BY day DESC,updated_at DESC""", (mrn,))]
+                ORDER BY day DESC,updated_at DESC""", (mrn,))
+            records = []
+            for payload, updated_at in rows:
+                record = json.loads(payload)
+                if include_updated:
+                    record["updated_at"] = updated_at
+                records.append(record)
+            return records
 
     def invalidate_previews(self, mrns):
         selected = set(mrns)

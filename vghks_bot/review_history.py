@@ -373,7 +373,7 @@ class ReviewHistory:
                     "details": [], "texts": [{"text": row.get("text", ""), "fields": row.get("fields", {}),
                                               "status": row.get("status", ""), "text_extraction_notes": row.get("text_extraction_notes", [])}
                                              for row in value.get("texts", [])],
-                    "assets": [{key: asset[key] for key in ("digest", "mime", "size") if key in asset}
+                    "assets": [{key: asset[key] for key in ("digest", "mime", "size", "eye", "laterality") if key in asset}
                                for asset in value.get("assets", [])],
                     "issues": ([] if complete(old) else [{"branch": "report", "code": "BOT_REPORT_INCOMPLETE", "message": "已存報告未完整，仍需補查。"}]),
                     "status": value.get("status", "ready"),

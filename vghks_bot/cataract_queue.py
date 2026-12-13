@@ -1,4 +1,4 @@
-"""Account-local, cooperative cataract prefetch; waits never occupy the task worker."""
+"""Cooperative eye analysis prefetch. Delays never occupy the account worker."""
 from __future__ import annotations
 
 import random
@@ -6,20 +6,22 @@ import threading
 import time
 from contextlib import nullcontext
 
-from .analysis_fetch import AnalysisRepair, PatientCollector, RunSessions
-from .analysis_fetch import AnalysisYield as CataractYield
+from .analysis_fetch import AnalysisRepair, AnalysisYield, PatientCollector, RunSessions
+from .analysis_numeric import MODULES
 from .connection_state import should_pause
 from .scanner import Cancelled, safe_failure
 from .storage import ACTIVE, StorageError
 
 
-class CataractQueue:
+class EyeAnalysisQueue:
+    module: str
     # Manual analysis and legacy patient workflows can write the same cache.
-    # Keep them serial even while the cataract page has focus.
+    # Keep them serial even while an eye analysis page has focus.
     COMPATIBLE = {"review", "approval_refresh", "approval_sync", "earnings_capture", "surgery_schedule"}
 
     def __init__(self, analysis, *, clock=time.monotonic, delay=random.uniform):
         self.analysis, self.app = analysis, analysis.app
+        self.key = self.module + "_queue"
         self.clock, self.delay = clock, delay
         self.condition = threading.Condition(threading.RLock())
         self.cohort_id, self.pending, self.jobs = "", [], {}
@@ -29,7 +31,7 @@ class CataractQueue:
         self.rebase = set()
         # Restart only restores a paused queue; opening a cached page does not restart it.
         for cohort in analysis.store.documents("analysis_cohorts"):
-            saved = cohort.get("cataract_queue")
+            saved = cohort.get(self.key)
             if saved and saved.get("state") != "completed":
                 saved.update(state="paused", reason="程式重啟，請按繼續背景抓取。", active_mrn="")
                 if not getattr(getattr(self.app, "root", None), "read_only", False):
@@ -42,7 +44,7 @@ class CataractQueue:
         with self.condition:
             if cohort_id and cohort_id != self.cohort_id:
                 cohort = self.analysis.store.document("analysis_cohorts", cohort_id)
-                saved = cohort.get("cataract_queue", {"state": "idle", "pending": [], "active_mrn": ""})
+                saved = cohort.get(self.key, {"state": "idle", "pending": [], "active_mrn": ""})
                 if saved.get("state") not in {"idle", "completed"}:
                     saved.update(state="paused", active_mrn="", reason="請按繼續背景抓取。")
                 return saved
@@ -60,7 +62,7 @@ class CataractQueue:
             try:
                 with self.app.lock:
                     cohort = self.analysis.store.document("analysis_cohorts", key)
-                    cohort["cataract_queue"] = value
+                    cohort[self.key] = value
                     self.analysis.store.save_document("analysis_cohorts", cohort)
             except StorageError:
                 with self.condition:
@@ -85,7 +87,7 @@ class CataractQueue:
         account = getattr(self.app, "account_id", None)
         members = [row for row in cohort["members"] if not account or row["account_id"] == account]
         mrn = values.get("mrn", "")
-        if mrn and mrn not in {row["mrn"] for row in members}:
+        if not isinstance(mrn, str) or mrn and mrn not in {row["mrn"] for row in members}:
             raise ValueError("病人不在此帳號的分析清單。")
         if action == "selected" and not mrn:
             raise ValueError("請指定要處理的病人。")
@@ -93,8 +95,8 @@ class CataractQueue:
             raise ValueError("清單沒有此帳號可抓取的病人。")
         if action != "pause" and not self.online():
             raise ValueError("請先登入此帳號，再繼續背景抓取。")
-        states = {row["mrn"]: row for row in self.analysis.cataract_status({"cohort_id": cohort["id"]})["members"]}
-        saved = cohort.get("cataract_queue", {})
+        states = {row["mrn"]: row for row in self.status({"cohort_id": cohort["id"]})["members"]}
+        saved = cohort.get(self.key, {})
         previous = None
         retired = []
         with self.condition:
@@ -130,21 +132,21 @@ class CataractQueue:
                         self.pending.append(mrn)
                     if mrn in self.pending:
                         self.priority, self.next_at = mrn, 0.0
-            elif action == "start" and mrn in self.pending and mrn != self.active and not self.paused:
-                self.priority = mrn
             if action == "start":
                 for member in members:
                     status = states[member["mrn"]]
                     if not status["ready"] and not status["attempted"] and member["mrn"] not in self.pending:
                         self.pending.append(member["mrn"])
+                if mrn in self.pending and mrn != self.active and not self.paused:
+                    self.priority = mrn
             self.condition.notify_all()
             if self.thread is None:
-                self.thread = threading.Thread(target=self.work, daemon=True, name="cataract-prefetch")
+                self.thread = threading.Thread(target=self.work, daemon=True, name=self.module + "-prefetch")
                 self.thread.start()
         if previous:
             with self.app.lock:
                 old = self.analysis.store.document("analysis_cohorts", previous[0])
-                old["cataract_queue"] = previous[1]
+                old[self.key] = previous[1]
                 self.analysis.store.save_document("analysis_cohorts", old)
         for state, _, collector, sessions in retired:
             state.update(status="interrupted", message="已更換集合；已保存資料保留。")
@@ -155,17 +157,31 @@ class CataractQueue:
         return self.snapshot(cohort["id"])
 
     def blocked(self):
-        return self.app.queue.blocks_prefetch("cataract", self.COMPATIBLE)
+        if self.app.queue.blocks_prefetch(self.module, self.COMPATIBLE):
+            return True
+        # Only a scheduling hint. The shared lock below protects all writes,
+        # even if focus or the other queue's pending list changes meanwhile.
+        focused = self.app.queue.focused_kinds()
+        return self.module not in focused and any(
+            other.module in focused and not other.paused and not other.closed
+            and other.pending and (other.priority or other.next_at <= other.clock())
+            for other in self.analysis.eye_queues)
+
+    def status(self, values):
+        raise NotImplementedError
+
+    def period(self):
+        return {}
 
     def checkpoint(self, cohort_id, mrn):
         with self.condition:
             if self.closed or self.app.closing or self.paused or cohort_id != self.cohort_id:
-                raise CataractYield()
+                raise AnalysisYield()
             if not self.online():
                 self.paused, self.reason = True, "帳號離線，請重新連線後按繼續。"
-                raise CataractYield()
+                raise AnalysisYield()
             if self.priority and self.priority != mrn or self.blocked():
-                raise CataractYield()
+                raise AnalysisYield()
 
     def notify(self):
         with self.condition:
@@ -240,10 +256,16 @@ class CataractQueue:
                 if wait > 0 and not self.priority:
                     self.condition.wait(min(wait, 1))
                     continue
+                if not self.analysis.prefetch_lock.acquire(blocking=False):
+                    self.condition.wait(.2)
+                    continue
                 mrn = self.priority if self.priority in self.pending else self.pending[0]
                 cohort_id = self.cohort_id
                 self.active, self.priority = mrn, ""
-            self.run_patient(cohort_id, mrn)
+            try:
+                self.run_patient(cohort_id, mrn)
+            finally:
+                self.analysis.prefetch_lock.release()
         for state, _, collector, sessions in self.jobs.values():
             state.update(status="interrupted", message="背景抓取已中斷；已保存資料保留。")
             self.finish(state)
@@ -258,7 +280,7 @@ class CataractQueue:
         try:
             if key in self.jobs:
                 state = self.jobs[key][0]
-            status = next(row for row in self.analysis.cataract_status({"cohort_id": cohort_id})["members"]
+            status = next(row for row in self.status({"cohort_id": cohort_id, "mrn": mrn})["members"]
                           if row["mrn"] == mrn)
             if status["ready"] or status["cache_cleared"]:
                 if state:
@@ -275,7 +297,7 @@ class CataractQueue:
                 self.rebase.discard(key)
             if key not in self.jobs:
                 state, _, source = self.analysis.start(
-                    {"cohort_id": cohort_id, "modules": ["cataract"], "mrn": mrn}, enqueue=False)
+                    {"cohort_id": cohort_id, "modules": [self.module], "mrn": mrn, **self.period()}, enqueue=False)
                 sessions = RunSessions(self.app.sdk_factory, state)
                 member = source["analysis"]["members"][0]
                 collector = PatientCollector(self.analysis.store, state, member,
@@ -287,7 +309,7 @@ class CataractQueue:
             with self.app.lock:
                 self.app.states[state.data["id"]] = state
                 self.app.idle.clear()
-            context = (self.app.gateway.task_context(state.data["id"], "cataract", state.cancel)
+            context = (self.app.gateway.task_context(state.data["id"], self.module, state.cancel)
                        if hasattr(self.app, "gateway") else nullcontext())
             state.update(status="running", stage="analysis", message=f"{mrn} · 背景取得歷年資料…")
             with context:
@@ -305,7 +327,7 @@ class CataractQueue:
                     self.pending.remove(mrn)
                     self.pending.append(mrn)
                     self.next_at = self.clock() + self.delay(10, 20)
-        except CataractYield:
+        except AnalysisYield:
             if state:
                 state.update(status="paused", message="已保存讀取進度，等待背景續接。")
         except Cancelled:
@@ -330,7 +352,7 @@ class CataractQueue:
             disconnected = not self.online() or should_pause(exc)
             if state:
                 message, code = safe_failure(exc)
-                state.issue("白內障背景抓取", message, code=code, mrn=mrn)
+                state.issue(MODULES[self.module]["name"] + "背景抓取", message, code=code, mrn=mrn)
                 state.update(status="paused" if disconnected else "failed", message=message)
             completed = not disconnected
             if disconnected:
@@ -369,3 +391,10 @@ class CataractQueue:
             self.condition.notify_all()
         if self.thread:
             self.thread.join()
+
+
+class CataractQueue(EyeAnalysisQueue):
+    module = "cataract"
+
+    def status(self, values):
+        return self.analysis.cataract_status(values)

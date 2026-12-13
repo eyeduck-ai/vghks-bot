@@ -1,0 +1,119 @@
+body {
+  --line:#d3e1da; --muted:#52685e; --canvas:#f5f8f6; --accent:var(--green);
+  --accent-soft:var(--selection-bg); --border:var(--line);
+  font-variant-numeric:tabular-nums;
+}
+#r-header {gap:6px 10px}
+#g-reason {font-size:12px; color:var(--muted)}
+#g-reason:empty,#g-issues:empty,.g-note:empty {display:none}
+#r-layout.has-patients main {padding:0 12px 24px}
+#g-toolbar,#g-filters,.g-switch,#g-kinds,.g-vf-controls,.g-meds,.g-pager {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+}
+#g-toolbar {padding:10px 0; gap:8px 12px; border-bottom:1px solid var(--line)}
+.g-switch {gap:0; border:1px solid #b4c8be; border-radius:6px; background:white; overflow:hidden}
+.g-switch button {border:0; border-radius:0; min-height:33px; padding:4px 13px; font-weight:600; color:#355848}
+.g-switch button+button {border-left:1px solid var(--line)}
+.g-switch button[aria-pressed=true] {background:var(--green); color:#fff}
+.g-switch button:focus-visible {outline-offset:-3px}
+#g-scope {font-size:12px; color:var(--muted); margin-left:auto}
+#g-filter,#g-sort,#g-filters button,.g-vf-controls button {font-size:13px; min-height:32px; padding:4px 10px}
+#g-filter[aria-expanded=true],.g-vf-controls [aria-pressed=true] {background:var(--selection-bg); border-color:var(--selection-border)}
+#g-filters {background:#edf4ef; border-bottom:1px solid var(--line); padding:8px; gap:8px; font-size:13px}
+#g-filters input[type=date] {padding:4px 6px; min-height:32px; border:1px solid #bdcec6; border-radius:5px}
+#g-kinds label {display:flex; align-items:center; gap:4px; cursor:pointer}
+#g-kinds input {width:15px; height:15px; accent-color:var(--green)}
+#g-issues,.g-note {color:#8b4d11; font-size:12px; margin:5px 0}
+.g-empty {text-align:center; margin:12vh 0; color:var(--muted)}
+#g-timeline {container:timeline / inline-size}
+.g-grid {display:grid; grid-template-columns:150px repeat(var(--columns),minmax(0,1fr)); gap:8px}
+.g-columns {
+  position:sticky; top:0; z-index:1; padding:7px 9px; background:#edf4ef;
+  color:#365a4c; font-weight:650; font-size:13px; text-align:center; border-bottom:1px solid #c3d7ca;
+}
+.g-columns span:first-child {text-align:left}
+.g-day {background:white; border:1px solid var(--line); border-radius:7px; margin-top:9px; padding:8px; scroll-margin-top:48px}
+.g-info {display:flex; flex-wrap:wrap; gap:6px; align-content:start; align-items:baseline; min-width:0}
+.g-date {border:0; font-weight:700; color:#1b5040; text-align:left; padding:0 3px; min-height:27px; font-size:15px}
+.g-readings {
+  display:grid; width:100%; grid-template-columns:auto 1fr; align-items:baseline; gap:8px; border-left:3px solid;
+  border-radius:2px 5px 5px 2px; padding:5px 6px; font-size:12px; background:#f3f4f2; overflow-wrap:anywhere;
+}
+.g-readings b {font-size:14px; color:#1b332c; margin-left:3px}
+.g-readings[data-side=OD] {background:#eff8f3; color:#09705b}
+.g-readings[data-side=OS] {background:#f0f5fc; color:#2f60ae}
+.g-soap {min-height:27px; padding:2px 8px; font-size:12px; color:var(--green)}
+.g-cell {min-width:0; text-align:center; align-content:start}
+.g-cell h3 {display:none; font-size:13px; color:#355848; text-align:left; margin:0 0 4px}
+.g-absent {background:#f8faf9; color:#83968a; align-content:center; border-radius:5px}
+.g-tile {width:100%; min-width:0}
+.g-tile+.g-tile {margin-top:8px}
+.g-photo {width:100%; display:grid; place-items:center; padding:0; overflow:hidden; border:1px solid #d9e3dc; background:#f6f9f7; color:var(--muted)}
+.g-photo:hover {border-color:var(--green)}
+.g-photo img {width:100%; height:auto; object-fit:contain; cursor:zoom-in; max-height:72vh}
+.g-photo:not(:has(img)) {min-height:80px; padding:8px; font-size:13px}
+.g-pager {justify-content:center; color:var(--muted); padding-top:3px; font-size:11px}
+.g-pager button {font-size:20px; padding:0 7px; line-height:1; width:30px; min-height:26px}
+.g-waiting {display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; border-top:1px dashed #dfd5b3; padding-top:8px; margin-top:8px; color:#87551b; font-size:13px}
+.g-waiting .g-tile {max-width:min(100%,390px); margin:0}
+.g-waiting strong {flex:0 0 148px}
+.g-inline-vf {display:block; min-width:0; text-align:center; border:0; padding:0; margin:0}
+.g-inline-vf .g-tile {margin:4px auto}
+.g-wide-vf {grid-column:span 2}
+.g-meds {padding-top:7px; margin-top:7px; border-top:1px solid #e6ebe7}
+.g-rx {display:flex; flex-wrap:wrap; gap:3px 9px; align-items:baseline; text-align:left; min-height:31px; padding:4px 8px; border-color:#d5c8a8; background:#fffbef; font-size:13px; color:#614713}
+.g-rx:hover:enabled {background:#fff3ce}
+.g-rx span {font-size:12px}
+.g-no-columns .g-grid {display:block}
+.g-no-columns .g-readings {width:auto}
+#g-source {width:min(1500px,97vw); padding:0; max-width:97vw; max-height:96dvh; border:1px solid var(--line); border-radius:9px; color:inherit; overflow:hidden}
+#g-source::backdrop {background:#0d251e80}
+#g-source[open] {display:flex; flex-direction:column}
+#g-source>header {display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 14px; border-bottom:1px solid var(--line)}
+#g-title {margin:0; font-size:16px; overflow-wrap:anywhere}
+#g-close {border:0; font-size:24px; padding:0 6px}
+#g-body {padding:10px 14px; min-height:0; overflow:auto; overscroll-behavior:contain}
+#g-body .report-gallery {height:70dvh}
+#g-body .report-gallery-file-actions {display:flex; align-items:center}
+#g-body summary {cursor:pointer; color:var(--green); font-weight:600}
+#g-body pre {white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:6px 0}
+#g-body .soap-view {max-width:1050px; margin:auto}
+#g-body h4 {margin:8px 0 3px; color:var(--green)}
+#g-body .soap-section {border-bottom:1px solid var(--line); padding:5px 0 9px}
+#g-body .table-wrap {overflow:auto}
+#g-body table {border-collapse:collapse; width:100%; font-size:13px}
+#g-body :is(th,td) {border:1px solid var(--line); padding:4px 8px; text-align:left}
+#g-body th {white-space:nowrap; background:#edf4ef}
+#g-body .soap-prescription-period {margin-left:8px}
+#g-body .soap-notice,#g-body .soap-issues {color:#8b4d11}
+@container timeline (max-width:850px) {
+ .g-columns {display:none}
+ .g-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .g-wide-vf {grid-column:auto}
+ .g-info {grid-column:1/-1; align-items:center}
+ .g-readings {width:auto}
+ .g-absent {display:none}
+ .g-cell h3 {display:block}
+ .g-cell:only-child {grid-column:1/-1}
+ .g-grid .g-cell:nth-child(2):last-child {grid-column:1/-1}
+}
+@container timeline (max-width:520px) {
+ .g-grid {grid-template-columns:minmax(0,1fr)}
+ .g-readings {flex:1 0 120px}
+ .g-date {width:100%}
+ .g-waiting strong {flex-basis:100%}
+}
+@media(max-width:780px) {
+ #r-layout.has-patients main {padding:0 7px 16px}
+ #g-toolbar {gap:6px; padding:7px 0}
+ .g-switch button,#g-filter,#g-sort {padding-inline:8px; font-size:13px}
+ #g-scope {margin-left:0}
+ #g-body {padding:6px}
+ #g-body .report-gallery {grid-template-columns:minmax(0,1fr); grid-template-rows:74px minmax(0,1fr)}
+ #g-body .report-gallery-rail {display:flex; overflow:auto}
+ #g-body .report-gallery-tile {flex:0 0 60px; height:60px}
+ #g-body .report-gallery-thumbnail img {height:37px; object-fit:contain}
+ #g-body .report-gallery-main {padding:3px 6px}
+ #g-body .report-gallery-header {flex-wrap:wrap}
+}
+@media(pointer:coarse) {.g-pager button,.g-soap,.g-rx {min-height:40px}}
