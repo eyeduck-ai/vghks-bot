@@ -118,6 +118,47 @@ class ArchiveTests(unittest.TestCase):
             self.assertNotIn("legacy-only", str(archive.read("DEMO1")))
             self.assertTrue(archive.read("DEMO2")["issues"])
 
+    def test_numeric_warning_requires_matching_source_and_unrelated_aligned_table(self):
+        warning = "NUMERIC_PARSE_PARTIAL"
+        gap = {"kind": "numeric", "date": VISIT, "case_no": "one", "code": warning}
+        sample = {"title": "KM", "headers": ["日期", "KM", "OD", "OS"],
+                  "header_rows": [["日期", "KM"], ["OD", "OS"]],
+                  "column_paths": [["日期"], ["KM", "OD"], ["KM", "OS"]],
+                  "rows": [[VISIT, "x", "y"]], "parsing_issues": ["NUMERIC_HEADER_SPAN_MISMATCH"]}
+        for table, extra, expected in (
+            (sample, [], "completed"),
+            (sample, [{"kind": "numeric", "date": VISIT, "case_no": "two", "code": warning}], "partial"),
+            ({**sample, "rows": [[VISIT, "x"]]}, [], "partial"),
+            ({**sample, "title": "Va", "header_rows": [["日期", "Va"], ["OD", "OS"]],
+              "column_paths": [["日期"], ["Va", "OD"], ["Va", "OS"]]}, [], "partial"),
+        ):
+            self.first = patient(self.root, 1)
+            source = self.first["visits"][0]["numeric"]
+            source.update(issues=[warning])
+            source["tables"].append(table)
+            self.first.update(status="partial", issues=[gap, *extra])
+            with self.subTest(table=table, extra=extra), closing(GlaucomaArchive(self.export())) as archive:
+                self.assertEqual(archive.members[0]["status"], expected)
+                self.assertEqual(bool(archive.read("DEMO1")["issues"]), expected == "partial")
+
+    def test_unrelated_history_warning_does_not_hide_surgery_or_report_gaps(self):
+        self.first.update(status="partial", issues=[
+            {"kind": "history", "code": "NUMERIC_PARSE_PARTIAL"}, {"kind": "review"},
+            {"kind": "surgery_index"}, {"kind": "missing_attachment"},
+        ])
+        history = self.first["numeric_history"]
+        history.update(issues=["NUMERIC_PARSE_PARTIAL"])
+        history["tables"].append({
+            "title": "KM", "headers": ["日期", "KM", "OD", "OS"], "header_rows": [["日期", "KM"], ["OD", "OS"]],
+            "column_paths": [["日期"], ["KM", "OD"], ["KM", "OS"]],
+            "rows": [[VISIT, "x", "y"]], "parsing_issues": ["NUMERIC_HEADER_SPAN_MISMATCH"],
+        })
+        with closing(GlaucomaArchive(self.export())) as archive:
+            self.assertEqual(archive.members[0]["status"], "partial")
+            self.assertCountEqual(archive.read("DEMO1")["issues"], [
+                "手術清單未取得或不完整。", "部分檢查未提供可下載的影像或 PDF。",
+            ])
+
     def test_partial_skipped_and_missing_execution_are_distinguished(self):
         self.first.update(status="partial", issues=[{"kind": "report"}])
         self.first["orders"][0]["execution_date"] = ""

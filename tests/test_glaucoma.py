@@ -140,6 +140,47 @@ class GlaucomaTests(unittest.TestCase):
             ("IOP-recheck", "OD", "16"), ("IOP-recheck", "OD", "15"),
         ])
 
+    def test_qualified_measurements_keep_raw_values_and_explicit_glasses_only(self):
+        va = NumericTable("Va", ("日期", "OD", "OS"), (
+            (self.day, "0.75 c glasses", "CF/30cm c glasses"),
+            (self.day, "20/40 C GLASSES", "20/0"),
+            (self.day, "HM", "<0.3"),
+        ))
+        pressure = NumericTable("IOP-pneumo", ("日期", "OD", "OS"), ((self.day, "16.5 mmHg", "19mm Hg"),))
+        unrelated = NumericTable("KM", ("日期", "KM", "OD", "OS"), ((self.day, "a", "b"),),
+                                 header_rows=(("日期", "KM"), ("OD", "OS")),
+                                 column_paths=(("日期",), ("KM", "OD"), ("KM", "OS")),
+                                 parsing_issues=("NUMERIC_HEADER_SPAN_MISMATCH",))
+        case = self.cases["ONE"]
+        history = NumericHistoryReport(MRN, (va, pressure, unrelated))
+        single = NumericReport(case, (va, pressure, NumericTable("VAcC", ("OD",), (("6/12",),)),
+                                      NumericTable("IOP", ("OD", "OS", "單位"), (("16 mmHg", "17", "kPa"),))))
+        with patch.object(self.sdk, "get_numeric_history", return_value=history), \
+                patch.object(self.sdk, "get_numeric_report", return_value=single):
+            acquired = self.resources.numeric_history(MRN)
+            self.resources.case_numeric(MRN, case)
+        self.assertFalse(acquired.assessment["complete"])
+        view = self.read()
+        self.assertEqual(view["issues"], [])
+        day, = view["dates"]
+        self.assertCountEqual([(m["exam"], m["raw"], m["value"], m.get("correction"))
+                               for m in day["measurements"]], [
+            ("Va", "0.75 c glasses", 0.75, "glasses"), ("Va", "CF/30cm c glasses", None, "glasses"),
+            ("Va", "20/40 C GLASSES", 0.5, "glasses"), ("Va", "20/0", None, None),
+            ("Va", "HM", None, None), ("Va", "<0.3", None, None),
+            ("IOP-pneumo", "16.5 mmHg", 16.5, None), ("IOP-pneumo", "19mm Hg", 19, None),
+            ("VAcC", "6/12", 0.5, None), ("IOP", "16 mmHg", None, None), ("IOP", "17", None, None),
+        ])
+        self.assertFalse(self.store.step(MRN, "numeric-history")["assessment"]["complete"])
+
+    def test_future_numeric_rows_are_not_relabelled_with_visit_date(self):
+        history = NumericHistoryReport(MRN, (NumericTable("Va", ("日期", "OD"), (("2099-10-01", "0.5"),)),))
+        with patch.object(self.sdk, "get_numeric_history", return_value=history):
+            self.resources.numeric_history(MRN)
+        view = self.read()
+        self.assertEqual(view["dates"], [])
+        self.assertTrue(any("晚於今天" in i for i in view["issues"]))
+
     def test_verified_eye_orders_by_execution_day_and_no_fallback_to_order_day(self):
         self.report(self.order(VF), [self.image("vf")], fields={"眼別": "OD"}, source="collected-order:")
         self.report(self.order(OCT), [self.image("oct")], fields={"眼別": "OD"})

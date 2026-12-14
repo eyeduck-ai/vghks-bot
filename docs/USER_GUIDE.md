@@ -91,16 +91,32 @@ SOAP 依 A+P、O、S 排列，另有診斷、藥囑、醫囑與原文。院方�
 
 在「進階工具 → 青光眼分析」開啟病人集合，或從其他工具勾選轉送。先顯示本機已存資料，登入後自動補抓近 18 個月眼科門診。需要更早資料時，按「依區間補抓」，選近 3 年、近 5 年、全部歷史或自訂日期，僅更新目前病人。「顯示設定」只改畫面。唯讀模式可開啟已有分析清單的集合，查看已存內容。
 
-1. **對照趨勢。** 點「趨勢圖」，選雙眼、OD 或 OS。眼壓與視力依量測日排列，保留 IOP、IOP-pneumo、IOP-recheck、VA 及 VAcC。同日複測可分別查看。點檢查標記開啟該份報告，點處方區間回看開立當次 SOAP。
+1. **對照趨勢。** 點「趨勢圖」，選雙眼、OD 或 OS。眼壓與視力依量測日排列，保留 IOP、IOP-pneumo、IOP-recheck、VA 及 VAcC。同日複測可分別查看。VA 原值的 `c glasses` 標為「戴鏡」，不推定為最佳矯正視力。CF 等無法量化的讀數可點「原值」查閱。點檢查標記開啟該份報告，點處方區間回看開立當次 SOAP。
 2. **查看時間軸。** 依檢查執行日並列 OCT、VF、Color 三個影像欄，全部不分眼。OCT 欄收錄 Microsonography，請核對原圖是否為青光眼 OCT。VF 欄收錄 Visual field octopus (Hunphrey)，Color 欄收錄 Fundus Color Photo Picture, eac。切換 OD 或 OS 只篩選量測和處方，所有檢查標記和影像都會保留。
 3. **比較影像。** 同日有多份 VF 時，每份各有一張報告卡。可在卡片翻閱附件，點縮圖開原檔。從同日或不同日期勾「加入比較」，再開「檔案比較」。PDF 縮圖只預覽首頁。
 4. **核對用藥。** 系統逐次比對 SOAP 藥囑的英文藥名、可辨識的中文品名、院內藥碼及健保碼。一般處方從就診當日算第 1 天，依天數估算迄日。慢箋採該筆藥囑對應的起迄日，不以單次天數乘上假定次數。期限未明時僅標記開立日，重疊處方各自保留。**處方期間不代表實際領藥、持續使用或停藥日期。** 缺漏、未列入辨識的品項與病歷敘述請回看 SOAP。
 
-目前比對 21 個品項，包括 Alphagan P、Azarga、Azopt、Combigan、Cosopt、Duotrav、Eybelis、Izba、Latanoprost、Lumigan、Lumigan PF、Mikelan LA、Pilocarpine、Simbrinza、Taflotan、Taflotan-S、Timoptol XE、Trusopt、Vyzulta、Xalacom、Xalatan。僅憑 ATC 前綴不會列入，Miostat、Eyehelp 與 O.N.S.D. 暫未列入。
+#### 依藥物機轉看處方
+
+點趨勢圖上方的類別，只顯示含該機轉的處方。再按一次或按「全部」還原。數值與報告保留原來的日期位置，影像時間軸不套用這項篩選。移到區間上可看成分、起迄日和來源門診。◇ 表示期限未明。
+
+**雙色條表示同一筆複方。** 例如 Cosopt 在 β-blocker 和 CAI 都查得到，選「全部」仍只畫一條、計一筆。重疊的兩張處方則各自保留。長期續方可按「＋」放大查看交界，再點區間核對 SOAP。
+
+| 機轉與顏色 | 單方 | 含此機轉的複方 |
+| --- | --- | --- |
+| Prostaglandin 紫色 | Latanoprost、Lumigan、Lumigan PF、Vyzulta、Izba、Xalatan、Taflotan、Taflotan-S | Duotrav、Xalacom |
+| β-blocker 藍色 | Mikelan LA、Timoptol XE | Azarga、Combigan、Cosopt、Duotrav、Xalacom |
+| α-agonist 玫瑰色 | Alphagan P | Combigan、Simbrinza |
+| CAI 青綠色 | Azopt、Trusopt、口服 Acetazolamide | Azarga、Cosopt、Simbrinza |
+| 其他 灰藍色 | Eybelis（EP2）、Pilocarpine（縮瞳劑） | — |
+
+目前比對 21 個點眼品項，另列藥名與口服途徑均明確的 Acetazolamide。口服藥在 OD、OS 都看得到，不指定眼別，用途請回看病歷。僅憑 ATC 前綴不會列入，Miostat、Eyehelp 與 O.N.S.D. 暫未列入。
+
+點眼藥分組依院內品項成分及[青光眼藥物分類表](https://nclhealthandcare.org.uk/wp-content/uploads/2025/04/11_Glaucoma_prescribing_guideline.pdf#page=3)。Eybelis 的成分依 [ATC S01EX06](https://atcddd.fhi.no/atc_ddd_index/?code=S01EX06) 歸在「其他」。口服 Acetazolamide 的分類與適應症可查閱 [DailyMed 藥品資料](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=07fd0bde-8f7c-47d2-9e81-2c1eee259fa6)。
 
 ### 青光眼院內下載與單機檢閱
 
-想先試介面，可直接雙擊 `VGHKS-Glaucoma-Viewer.exe`。預設開啟兩位合成個案，圖卡只用來測試版面與翻頁。兩支 EXE 均可獨立執行，操作時保留命令列視窗，使用完畢按「結束程式」。
+想先試介面，可直接雙擊 `VGHKS-Glaucoma-Viewer.exe`。預設開啟兩位合成個案，第一位可試五類機轉及複方篩選，圖卡只用來測試版面與翻頁。兩支 EXE 均可獨立執行，操作時保留命令列視窗，使用完畢按「結束程式」。
 
 1. **輸入名單。** 將 `VGHKS-Glaucoma-Downloader.exe` 放在院內可寫入、有足夠空間且不會同步到雲端的授權資料夾。開啟後每行輸入一個獲授權的病歷號，一次 1 至 20 位，每個 1 至 12 位數字。按「核對名單」，核對無誤再輸入 Portal 帳密並按「登入並掃描」。院方要求調閱原因時請按實際情形選擇，無合適項目或授權時按「略過這位」。
 2. **確認下載。** 下載器掃描所有可見的眼科門診，逐次讀取 SOAP、藥囑與慢箋期間、掃描病歷、數值及醫囑清單，另取歷年數值與眼科手術。青光眼下載器及分析均不查詢事審。預設全選眼科報告、影像及 PDF，保留全選再按「確認下載」即可收集最完整的資料。要縮小附件範圍可按「只選 OCT、VF、Color」。每次請求間隔約 2 至 4 秒。

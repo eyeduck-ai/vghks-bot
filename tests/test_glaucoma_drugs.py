@@ -33,11 +33,13 @@ class GlaucomaDrugTests(unittest.TestCase):
         regular, chronic = medications({"record": record, "empty": False}, DAY)
         self.assertEqual(regular, {
             "drug": "Cosopt", "name": "Cosopt Oph Sol", "row_index": 0,
+            "mechanisms": ["beta", "cai"], "ingredients": ["Timolol", "Dorzolamide"], "oral": False,
             "eye": "OU", "frequency": "BID", "days": 7, "chronic": False,
             "start": DAY, "end": "2026-09-27",
         })
         self.assertEqual(chronic, {
             "drug": "Azarga", "name": "Azarga Eye Drops 5ml", "row_index": 1,
+            "mechanisms": ["beta", "cai"], "ingredients": ["Timolol", "Brinzolamide"], "oral": False,
             "eye": "OU", "frequency": "QPM", "days": 28, "chronic": True,
             "start": DAY, "end": "2026-12-14",
         })
@@ -107,6 +109,33 @@ class GlaucomaDrugTests(unittest.TestCase):
             "Taflotan-S", "Trusopt", "Taflotan", "Timoptol XE", "Xalacom",
         ])
         self.assertEqual([m["name"] for m in rows], names)
+        self.assertEqual([m["mechanisms"] for m in rows], [
+            ["prostaglandin"], ["prostaglandin"], ["prostaglandin"], ["prostaglandin"],
+            ["cai"], ["alpha"], ["beta", "cai"], ["beta", "alpha"], ["beta", "cai"],
+            ["prostaglandin", "beta"], ["other"], ["prostaglandin"], ["prostaglandin"],
+            ["beta"], ["other"], ["alpha", "cai"], ["prostaglandin"], ["cai"], ["prostaglandin"],
+            ["beta"], ["prostaglandin", "beta"],
+        ])
+        for row in rows:
+            self.assertEqual(len(row["ingredients"]), len(row["mechanisms"]))
+            self.assertFalse(row["oral"])
+
+    def test_oral_cai_needs_unambiguous_product_and_route_and_has_no_laterality(self):
+        candidates = [
+            ("125 mg Acetazolamide Tab", "P.O."), ("Acetazolamide 250mg tablet", "口服"),
+            ("Acetazolamide", "PO"), ("Acetazolamide 250mg", ""), ("Acetazolamide Tab", "OS"),
+            ("Acetazolamide injection", "PO"), ("Acetazolamide + other", "PO"), ("Azopt", "PO"),
+            ("Acetazolamide Tab", "IV"), ("No Acetazolamide", "PO"),
+        ]
+        result = medications({"medications": [
+            {"name": name, "route": route, "days": "5", "frequency": "BID"} for name, route in candidates
+        ]}, DAY)
+        self.assertEqual([r["row_index"] for r in result], [0, 1, 2])
+        for row in result:
+            self.assertTrue(row["oral"])
+            self.assertEqual((row["drug"], row["eye"], row["end"]), ("Acetazolamide", "", "2026-09-25"))
+            self.assertEqual(row["mechanisms"], ["cai"])
+            self.assertEqual(row["ingredients"], ["Acetazolamide"])
 
     def test_codes_and_chinese_aliases(self):
         rows = medications({"medications": [

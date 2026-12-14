@@ -2,13 +2,23 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 
-from vghks_sdk.models import VisitCase
+from vghks_sdk import assess_data
+from vghks_sdk.models import NumericTable, VisitCase
 from vghks_sdk.order_status import classify_order_execution
 
 from .analysis_fetch import model, validate_patient, validate_visits
-from .analysis_numeric import EMPTY_MEASUREMENT, MODULES, glaucoma_exam, iso_day, norm
+from .analysis_numeric import (
+    EMPTY_MEASUREMENT,
+    EYE_NUMERIC_EXAMS,
+    MODULES,
+    glaucoma_exam,
+    iso_day,
+    norm,
+    numeric,
+)
 from .clinical_resources import ClinicalResources
 from .glaucoma_drugs import medications
 from .ophthalmic_orders import (
@@ -110,10 +120,60 @@ def _numeric_sources(app, mrn):
                "assessment": saved.assessment}
 
 
+def other_exam_warnings_only(payload):
+    """Limit display warnings to this projection without changing the source's cache status."""
+    flagged = [t for t in payload.get("tables", []) if t.get("parsing_issues")]
+    for raw in flagged:
+        title = raw.get("title")
+        if title not in EYE_NUMERIC_EXAMS or title in MODULES["glaucoma"]["numeric"]:
+            return False
+        # Recheck the exact OD/OS grid with the SDK. JSON has converted column paths to lists.
+        table = NumericTable(title, tuple(raw.get("headers", [])), tuple(raw.get("rows", [])),
+                             tuple(raw.get("header_rows", [])), tuple(map(tuple, raw.get("column_paths", []))),
+                             tuple(raw["parsing_issues"]))
+        assessment = assess_data(table)
+        if assessment.issues or not assessment.warnings or table.header_rows[0][1] != title:
+            return False
+    return bool(flagged)
+
+
 def _measurements(app, mrn, days, issues):
-    sources = ((app.analysis.store.numeric_rows(step, persist=False), step["assessment"].get("complete"))
-               for step in _numeric_sources(app, mrn))
-    project_measurements(sources, days, issues)
+    def sources():
+        for step in _numeric_sources(app, mrn):
+            assessment = step["assessment"]
+            complete = assessment.get("complete")
+            if complete is False and not assessment.get("issues") and other_exam_warnings_only(step["payload"]):
+                complete = True
+            yield app.analysis.store.numeric_rows(step, persist=False), complete
+
+    project_measurements(sources(), days, issues)
+
+
+def _reading(cell, raw):
+    """Extract only explicit scalars. Keep the original measurement and exam designation."""
+    result = {k: cell[k] for k in ("exam", "side", "unit", "raw")}
+    result["value"] = None
+    unit = norm(cell["unit"] or "").casefold()
+    pressure = cell["exam"].startswith("IOP")
+    if pressure:
+        if unit and not re.fullmatch(r"mm\s*hg", unit):
+            return result
+        raw = re.sub(r"\s*mm\s*hg$", "", raw, flags=re.I)
+    else:
+        if raw.casefold().endswith(" c glasses"):
+            result["correction"] = "glasses"
+            raw = raw[:-len(" c glasses")]
+        if unit and unit not in {"decimal", "snellen", "小數視力", "小數"}:
+            return result
+    fraction = not pressure and re.fullmatch(r"(20|6|3)\s*/\s*([0-9]+(?:\.[0-9]+)?)", raw)
+    if fraction:
+        divisor = numeric(fraction[2])
+        value = int(fraction[1]) / divisor if divisor else None
+    else:
+        value = numeric(raw) if re.fullmatch(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)", raw) else None
+    if value is not None and 0 <= value < 2**53 - 1 and (pressure or value > 0):
+        result["value"] = value
+    return result
 
 
 def project_measurements(sources, days, issues):
@@ -122,6 +182,7 @@ def project_measurements(sources, days, issues):
     # same-day rechecks, and preserve the highest multiplicity in any one source.
     seen = Counter()
     exams = set(MODULES["glaucoma"]["numeric"])
+    last_day = today().isoformat()
     for rows, complete in sources:
         counts = Counter()
         if complete is False:
@@ -132,14 +193,16 @@ def project_measurements(sources, days, issues):
             for cell in row["cells"]:
                 raw = norm(cell["raw"])
                 date = iso_day(cell["date"])
-                if cell["exam"] not in exams or not date or raw.casefold() in EMPTY_MEASUREMENT:
+                if cell["exam"] not in exams or raw.casefold() in EMPTY_MEASUREMENT:
+                    continue
+                if not date or date > last_day:
+                    issues.add("部分數值缺日期或無法解析，請核對原表。" if not date else
+                               "部分數值的量測日晚於今天，未列入時間軸。")
                     continue
                 key = (date, cell["exam"], cell["side"], raw, cell["unit"])
                 counts[key] += 1
                 if counts[key] > seen[key]:
-                    _day(days, date)["measurements"].append({
-                        field: cell[field] for field in ("exam", "side", "raw", "value", "unit")
-                    })
+                    _day(days, date)["measurements"].append(_reading(cell, raw))
         seen |= counts
 
 

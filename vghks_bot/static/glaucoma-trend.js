@@ -5,12 +5,40 @@ window.GlaucomaTrend = (() => {
   const dayNumber = iso => Date.parse(iso) / 86400000;
   const eyes = ["OD", "OS"];
   const label = {oct:"OCT", vf:"VF", color:"Color"};
+  const classes = new Map([
+    ["prostaglandin","Prostaglandin"], ["beta","β-blocker"], ["alpha","α-agonist"],
+    ["cai","CAI"], ["other","其他"]
+  ]);
+  const classOrder = [...classes.keys()];
+  const classKeys = m => m.mechanisms?.length ? m.mechanisms.filter(key => classes.has(key)) : ["other"];
+  const routeLabel = m => m.oral ? "口服" : eyeLabel(m.eye);
+  const classLabel = (key, m) => key !== "other" ? classes.get(key) :
+    m.drug === "Eybelis" ? "其他 · EP2" : m.drug === "Pilocarpine" ? "其他 · 縮瞳劑" : "其他";
+  function badges(m) {
+    const group = el("span", "g-classes");
+    for (const key of classKeys(m)) {
+      const tag = el("span", "g-class", classLabel(key,m));
+      tag.dataset.mechanism = key;
+      group.append(tag);
+    }
+    return group;
+  }
+  function rxTitle(m) {
+    const names = classKeys(m).map((key,i) => [classLabel(key,m),m.ingredients?.[i]].filter(Boolean).join(" · "));
+    return [m.name, rxLabel(m), ...names, period(m), m.oral && "口服藥用途請核對病歷",
+      "查看" + (m.date ? " " + m.date : "") + " SOAP"].filter(Boolean).join("\n");
+  }
+  function compareDrugs(a,b) {
+    const left = classKeys(a), right = classKeys(b);
+    return classOrder.indexOf(left[0]) - classOrder.indexOf(right[0]) ||
+      classOrder.indexOf(left[1]) - classOrder.indexOf(right[1]) || a.drug.localeCompare(b.drug);
+  }
   const eyeLabel = eye => eye || "眼別未明";
   const secondary = exam => exam === "IOP-recheck" || exam === "VAcC";
-  const rxLabel = m => [m.drug, eyeLabel(m.eye), m.frequency, m.chronic && "慢箋"].filter(Boolean).join(" · ");
+  const rxLabel = m => [m.drug, routeLabel(m), m.frequency, m.chronic && "慢箋"].filter(Boolean).join(" · ");
   const period = m => m.start + (m.end ? " 至 " + m.end : " 開立，天數未明");
   const intersects = (m, date) => m.start <= date && date <= (m.end || m.start);
-  const examName = m => m.exam === "Va" ? "VA" : m.exam;
+  const examName = m => (m.exam === "Va" ? "VA" : m.exam) + (m.correction === "glasses" ? " · 戴鏡" : "");
   const rawText = m => [eyeLabel(m.side), examName(m), m.raw, m.unit].filter(Boolean).join(" ");
   function el(tag, cls, ...children) {
     const node = document.createElement(tag);
@@ -109,16 +137,54 @@ window.GlaucomaTrend = (() => {
     const legend = box("gt-legend", el("strong", "gt-od", "● OD"), el("strong", "gt-os", "■ OS"),
       el("span", "", "空心標記為 IOP 複測、VAcC"));
     const toolbar = box("gt-toolbar", legend, box("gt-group", decimal, logMar), box("gt-group", minus, fit, plus));
-    const axis = svg("svg", {class:"gt-axis", width:94, "aria-hidden":true});
+    const classFilter = box("gt-classes");
+    classFilter.setAttribute("role","group");
+    classFilter.setAttribute("aria-label","依機轉篩選趨勢圖處方");
+    const classButtons = new Map();
+    const count = el("span", "gt-rx-count");
+    for (const [key,name] of [["", "全部"], ...classes]) {
+      const control = button(name, key ? "只看含 " + name + " 的處方，再按一次顯示全部" : "顯示全部處方", () => {
+        state.mechanism = state.mechanism === key ? "" : key;
+        filterDrugs();
+        draw();
+        select(selected);
+      });
+      control.className = "gt-class-filter";
+      control.dataset.mechanism = key;
+      classButtons.set(key,control);
+      classFilter.append(control);
+    }
+    classFilter.append(count);
+    const axis = svg("svg", {class:"gt-axis", width:116, "aria-hidden":true});
     const plot = svg("svg", {class:"gt-plot", role:"group", "aria-label":"眼壓、視力、檢查與處方區間"});
     const scroll = box("gt-scroll", plot), tooltip = box("gt-tip");
     const stage = box("gt-stage", axis, scroll, tooltip);
-    const note = box("gt-note", "處方區間依藥囑推算，實際用藥須核對。◇ 表示天數未明。點選藥物可看 SOAP。");
-    const content = box("gt-content", box("gt-chart", toolbar, stage, note), aside);
+    const note = box("gt-note");
+    const content = box("gt-content", box("gt-chart", toolbar, classFilter, stage, note), aside);
     const empty = box("gt-empty", "目前範圍沒有可顯示的數值、檢查或藥囑。");
     const view = box("gt-view", content, empty);
     root.replaceChildren(view);
 
+    function filterDrugs() {
+      const all = [...model.drugs.values()].sort((a,b) => compareDrugs(a[0].m,b[0].m));
+      const available = new Set(all.flatMap(items => classKeys(items[0].m)));
+      if (!classes.has(state.mechanism)) state.mechanism = "";
+      for (const [key, control] of classButtons) {
+        control.setAttribute("aria-pressed",String(key === state.mechanism));
+        control.disabled = !!key && key !== state.mechanism && !available.has(key);
+      }
+      classFilter.hidden = !all.length;
+      // Keep one interval per source row, even when both ingredients match the visible groups.
+      model.lanes = all.filter(items => !state.mechanism || classKeys(items[0].m).includes(state.mechanism));
+      model.visibleRx = model.lanes.flatMap(items => items.map(item => item.m));
+      count.textContent = model.visibleRx.length + " 筆處方";
+      count.setAttribute("aria-live","polite");
+      note.textContent = [
+        model.visibleRx.some(m => classKeys(m).length === 2) && "雙色為複方，每筆只計一次。",
+        model.visibleRx.some(m => !m.end) && "◇ 期限未明。",
+        "點選區間可看 SOAP。處方涵蓋期間不代表實際用藥。"
+      ].filter(Boolean).join(" ");
+    }
     function setUnits(value) {
       state.log = log = value;
       draw();
@@ -142,6 +208,10 @@ window.GlaucomaTrend = (() => {
         cursor.setAttribute("x", position(day.date) - 7);
         if (bringIntoView) center();
       }
+      for (const bar of plot.querySelectorAll(".gt-rx")) {
+        const {start,end} = bar.dataset;
+        bar.classList.toggle("gt-covered", start <= day.date && day.date <= (end || start));
+      }
       const nodes = [];
       for (const m of day.readings) {
         const value = el("strong", "", m.raw);
@@ -157,14 +227,18 @@ window.GlaucomaTrend = (() => {
           links.append(button(link.title + " ›", "開啟 " + link.title + " 報告", () => callbacks.report(link.report)));
         nodes.push(links);
       }
-      const active = data.medications.filter(m => intersects(m, day.date) || m.date === day.date);
-      if (active.length) nodes.push(el("h4", "", "當日開立或涵蓋當日的處方"));
+      const active = model.visibleRx.filter(m => intersects(m, day.date) || m.date === day.date);
+      if (active.length) nodes.push(el("h4", "", state.mechanism ?
+        "當日處方 · " + classes.get(state.mechanism) : "當日開立或涵蓋當日的處方"));
       for (const m of active) {
-        const item = button(rxLabel(m), m.name + " " + period(m) + " · 查看 SOAP", () => callbacks.soap(m.visit_id));
+        const item = button("", rxTitle(m), () => callbacks.soap(m.visit_id));
         item.className = "gt-prescription";
-        item.append(el("small", "", period(m)));
+        item.append(el("strong", "", rxLabel(m)), badges(m), el("small", "", period(m)));
+        if (m.oral) item.append(el("small","","口服藥用途請核對病歷"));
         nodes.push(item);
       }
+      if (!active.length && state.mechanism)
+        nodes.push(el("small","","當日未見符合篩選的處方。"));
       if (!nodes.length) nodes.push(el("small", "", "這一天在目前範圍內沒有數值、報告或辨識出的處方。"));
       detail.replaceChildren(...nodes);
     }
@@ -224,7 +298,7 @@ window.GlaucomaTrend = (() => {
         text(axis, 3, top + 21, pressure ? "mmHg" : log ? "logMAR" : "小數");
         for (const tick of ticks) {
           rule(y(tick));
-          text(axis, 85, y(tick)+4, tick, "gt-tick");
+          text(axis, 105, y(tick)+4, tick, "gt-tick");
         }
         // The smaller OS square must remain visible when both eyes have the same reading.
         for (const key of [...values.keys()].sort()) {
@@ -256,12 +330,11 @@ window.GlaucomaTrend = (() => {
         const ends = [];
         text(axis, 3, top + 17, name, "gt-lane");
         for (const entry of entries.sort((a,b) => a.day.date.localeCompare(b.day.date))) {
-          const cx = x(entry.day.date), right = entry.end ? x(entry.end) : cx;
-          const pad = entry.m ? 6 : 14;
-          let track = ends.findIndex(end => end <= cx - pad);
+          const cx = x(entry.day.date);
+          let track = ends.findIndex(end => end <= cx - 14);
           if (track < 0) track = ends.length;
-          ends[track] = right + pad + 3;
-          paint(entry, cx, top + 13 + track*26, right - cx);
+          ends[track] = cx + 17;
+          paint(entry, cx, top + 13 + track*26);
         }
         top += ends.length*26 + 2;
         rule(top-1, "gt-divider");
@@ -285,16 +358,63 @@ window.GlaucomaTrend = (() => {
             svg("path", {d:icons[kind]}));
         });
       }
-      if (drugs.size) top += 5;
-      for (const [drug, items] of drugs) lane(drug, items, ({day, m}, cx, cy, length) => {
-        const title = [m.name, rxLabel(m), period(m), "查看 SOAP"].join("\n");
-        const bar = mark(day, cx, cy, "gt-rx", title, {"data-drug":drug,"data-start":m.start,"data-end":m.end},
-          () => callbacks.soap(m.visit_id), svg("rect", {x:-6,y:-11,width:length+12,height:22,class:"gt-hit"}),
-          m.end ? svg("rect", {x:length < 4 ? -2 : 0,y:-9,width:Math.max(length,4),height:18,rx:3})
-            : svg("path", {d:"M0 -7L6 0L0 7L-6 0Z"}));
-        if (length >= 30) text(bar, length/2, 4, (m.eye || "?") + (m.chronic && length >= 64 ? " 慢箋" : ""));
-      });
-      note.hidden = !drugs.size;
+      if (drugs.size) top += 4;
+      let previousClass = "";
+      for (const items of model.lanes) {
+        const rx = items[0].m, keys = classKeys(rx), split = keys.length === 2;
+        const group = state.mechanism || keys[0];
+        if (previousClass && group !== previousClass) {
+          top += 3;
+          rule(top, "gt-section");
+          top += 3;
+        }
+        previousClass = group;
+        const tracks = [];
+        for (const item of items.sort((a,b) => a.day.date.localeCompare(b.day.date))) {
+          const left = x(item.day.date), right = x(item.end);
+          // End-to-start refills can touch. Preserve each endpoint and separate actual overlaps.
+          let track = tracks.find(row => row.at(-1).limit <= left);
+          if (!track) tracks.push(track = []);
+          track.push({...item, left, right, limit:Math.max(left+12, right+(item.m.end ? 0 : 6))});
+        }
+        const height = Math.max(38, tracks.length*24 + 4);
+        const mid = top + height/2;
+        const caption = svg("g", {class:"gt-drug-label", "data-drug":rx.drug});
+        axis.append(caption);
+        text(caption, 10, mid-2, rx.drug, "gt-lane");
+        const classNames = keys.map(key => classLabel(key,rx));
+        if (split && keys[1] === "beta") classNames[1] = "β";
+        if (split && keys[1] === "alpha") classNames[1] = "α";
+        text(caption, 10, mid+12, classNames.join(" + ") + (rx.oral ? " · 口服" : ""), "gt-drug-sub");
+        keys.forEach((key,i) => caption.append(svg("rect", {x:1,y:mid-13+i*14,width:4,
+          height:split ? 12 : 26,rx:2,"data-mechanism":key})));
+        for (const [row, track] of tracks.entries()) {
+          const cy = mid + (row-(tracks.length-1)/2)*24;
+          for (const [index,{day,m,left,right}] of track.entries()) {
+            const length = right-left;
+            const before = index ? Math.min(6,(left-track[index-1].right)/2) : 6;
+            const after = index+1 < track.length ? Math.min(6,(track[index+1].left-right)/2) : 6;
+            const bar = mark(day,left,cy,"gt-rx",rxTitle(m),{"data-drug":m.drug,"data-start":m.start,
+              "data-end":m.end,"data-mechanisms":keys.join(" "),"data-oral":!!m.oral},
+              () => callbacks.soap(m.visit_id),svg("rect",{x:-before,y:-11,width:length+before+after,height:22,class:"gt-hit"}));
+            bar.classList.toggle("gt-covered",intersects(m,selected.date));
+            keys.forEach((key,i) => {
+              const attrs = {class:"gt-band","data-mechanism":key};
+              bar.append(m.end ? svg("rect",{...attrs,x:length < 4 ? (length-4)/2 : 0,
+                y:split ? i*10-9 : -9,width:Math.max(4,length),height:split ? 8 : 18,rx:2})
+                : svg("path",{...attrs,d:!split ? "M0 -8L7 0L0 8L-7 0Z" :
+                  i ? "M-7 1L0 9L7 1Z" : "M-7 -1L0 -9L7 -1Z"}));
+            });
+            if (length >= 32) {
+              const tag = (m.oral ? "口服" : m.eye || "?") + (m.chronic && length >= 66 ? " 慢箋" : "");
+              text(bar, length/2, 4, tag);
+            }
+          }
+        }
+        top += height;
+        rule(top, "gt-divider");
+      }
+      note.hidden = !model.lanes.length;
       let edge = -Infinity;
       for (const date of new Set([start, ...rows.map(day => day.date), end])) {
         const cx = x(date);
@@ -336,7 +456,7 @@ window.GlaucomaTrend = (() => {
       guide.setAttribute("x2", cx);
       guide.setAttribute("visibility", "visible");
       const hit = event.target.closest(".gt-rx,.gt-report");
-      const drugs = data.medications.filter(m => intersects(m, day.date)).map(rxLabel);
+      const drugs = model.visibleRx.filter(m => intersects(m, day.date)).map(rxLabel);
       tooltip.textContent = hit?.getAttribute("aria-label") ||
         [day.date, ...day.readings.map(rawText), day.links.map(link => link.title).join(" / "), ...drugs]
           .filter(Boolean).join("\n");
@@ -355,6 +475,7 @@ window.GlaucomaTrend = (() => {
     function update(nextData) {
       data = nextData;
       model = project(data);
+      filterDrugs();
       const visible = model.drugs.size || model.rows.some(day => day.links.length || day.readings.length);
       content.hidden = !visible;
       empty.hidden = !!visible;
@@ -387,5 +508,5 @@ window.GlaucomaTrend = (() => {
     update(data);
     return {update, destroy() {observer.disconnect(); view.remove();}};
   }
-  return {mount};
+  return {mount, badges, rxLabel, rxTitle, compareDrugs};
 })();

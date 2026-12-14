@@ -123,8 +123,16 @@ class GlaucomaDownloadTests(unittest.TestCase):
                     for row in data["visits"]:
                         self.assertEqual(row["visit"]["section_code"], "70")
                         drugs.extend(medications(row["soap"], row["visit"]["visit_date"]))
-                    self.assertEqual([(m["drug"], m["end"], m["days"], m["chronic"]) for m in drugs],
-                                     [("Cosopt", "2025-05-19", 28, True), ("Xalatan", "2025-02-10", 28, False)])
+                    expected = [("Cosopt", "2025-05-19", 28, True), ("Xalatan", "2025-02-10", 28, False)]
+                    if data["mrn"] == DEMO[0]:
+                        expected.extend([("Acetazolamide", "2025-01-20", 7, False),
+                                         ("Alphagan P", "2025-03-10", 28, True),
+                                         ("Eybelis", "2025-03-24", 28, False)])
+                        self.assertEqual({key for m in drugs for key in m["mechanisms"]},
+                                         {"prostaglandin", "beta", "alpha", "cai", "other"})
+                        self.assertEqual([m["drug"] for m in drugs if m.get("oral")], ["Acetazolamide"])
+                    self.assertCountEqual([(m["drug"], m["end"], m["days"], m["chronic"]) for m in drugs],
+                                          expected)
                     for source in [data["numeric_history"], *(r["numeric"] for r in data["visits"])]:
                         self.assertEqual([t["title"] for t in source["tables"]], ["Va", "VAcC", "IOP"])
 

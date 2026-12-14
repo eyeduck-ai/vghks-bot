@@ -15,7 +15,7 @@ from vghks_sdk.parsing.assets import MAX_BINARY_ASSET_BYTES, parse_binary_asset
 
 from .analysis_fetch import model
 from .analysis_numeric import extract_tables, glaucoma_exam, iso_day
-from .glaucoma import _day, project_measurements
+from .glaucoma import _day, other_exam_warnings_only, project_measurements
 from .glaucoma_drugs import medications
 from .ophthalmic_orders import is_eye_visit
 from .retina_download.archive import GLAUCOMA_SCHEMA, digest, encoded, filtered, verify_zip
@@ -43,18 +43,49 @@ def _limits(archive):
         raise ValueError("資料包過大、已加密或格式異常。")
 
 
-def _numeric(patient):
+def _numeric(patient, unrelated):
+    def complete(payload, source):
+        warnings = payload.get("issues")
+        if warnings == ["NUMERIC_PARSE_PARTIAL"] and other_exam_warnings_only(payload):
+            unrelated.add(source)
+            return True
+        return not warnings
+
     history = patient.get("numeric_history")
     if history:
         if history.get("mrn", patient["mrn"]) != patient["mrn"]:
             raise ValueError("歷年數值與病人不符。")
-        yield extract_tables(history, "numeric-history"), not history.get("issues")
+        yield extract_tables(history, "numeric-history"), complete(history, ("history", "", ""))
     for row in patient["visits"]:
         numeric = row.get("numeric")
         if numeric:
             # Case tables without date columns still have a verified visit date.
-            source = {**numeric, "case": row["visit"]}
-            yield extract_tables(source, "numeric-case"), not numeric.get("issues")
+            visit = row["visit"]
+            source = ("numeric", visit.get("visit_date"), visit["case_no"])
+            yield extract_tables({**numeric, "case": visit}, "numeric-case"), complete(numeric, source)
+
+
+def _download_issues(patient, unrelated, issues):
+    """Ignore a recoverable warning only for the source that actually supplied it."""
+    gaps = patient.get("issues") or []
+    generic = "下載資料有缺漏，請核對原始病歷。"
+    if patient["status"] == "partial" and not gaps:
+        issues.add(generic)
+    for gap in gaps:
+        kind = gap.get("kind")
+        if kind in _LEGACY_REVIEW_ISSUES:
+            continue
+        key = (kind, gap.get("date", ""), gap.get("case_no", ""))
+        if gap.get("code") == "NUMERIC_PARSE_PARTIAL" and key in unrelated:
+            continue
+        if kind == "missing_attachment":
+            issues.add("部分檢查未提供可下載的影像或 PDF。")
+        elif kind == "surgery_index":
+            issues.add("手術清單未取得或不完整。")
+        elif kind in {"numeric", "history"}:
+            issues.add("部分數值來源不完整。")
+        else:
+            issues.add(generic)
 
 
 def _visits(patient, revision, days, issues, notes, drugs):
@@ -181,16 +212,12 @@ class GlaucomaArchive:
                 raise ValueError("已略過的病人不應含病歷。")
             issues.add("下載時已略過這位病人，沒有可供檢閱的資料。")
         else:
-            gaps = patient.get("issues")
-            if gaps and all(gap.get("kind") in _LEGACY_REVIEW_ISSUES for gap in gaps):
-                status = "completed"
-            elif status == "partial" or gaps:
-                issues.add("下載資料有缺漏，請核對原始病歷。")
+            unrelated = set()
             verified = _visits(patient, revision, days, issues, self._notes, drugs)
-            project_measurements(_numeric(patient), days, issues)
+            project_measurements(_numeric(patient, unrelated), days, issues)
+            _download_issues(patient, unrelated, issues)
             _reports(patient, verified, days, issues, self._assets)
-            if issues:
-                status = "partial"
+            status = "partial" if issues else "completed"
         self.members.append({"mrn": mrn, "name": patient.get("name") or f"個案 {slot:02}",
                              "status": status, "data_revision": revision})
         drugs.sort(key=lambda row: (row["start"], row["drug"], row["eye"]))

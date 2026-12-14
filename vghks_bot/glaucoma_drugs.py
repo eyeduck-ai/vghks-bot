@@ -37,6 +37,37 @@ _KEYS = {key.upper(): drug for drug, aliases in _PRODUCTS.items() for key in (dr
 _NAME = re.compile(r"(?<![A-Z0-9])(?:" + "|".join(
     re.escape(key) for key in sorted(_KEYS, key=len, reverse=True)) + r")(?![A-Z0-9])")
 
+# Order both halves of a fixed combination by the chart's mechanism order.
+# One prescription always stays one source row and one interval.
+_FORMULATIONS = {
+    "Latanoprost": (("prostaglandin", "Latanoprost"),),
+    "Lumigan": (("prostaglandin", "Bimatoprost"),),
+    "Lumigan PF": (("prostaglandin", "Bimatoprost"),),
+    "Vyzulta": (("prostaglandin", "Latanoprostene bunod"),),
+    "Izba": (("prostaglandin", "Travoprost"),),
+    "Xalatan": (("prostaglandin", "Latanoprost"),),
+    "Taflotan-S": (("prostaglandin", "Tafluprost"),),
+    "Taflotan": (("prostaglandin", "Tafluprost"),),
+    "Duotrav": (("prostaglandin", "Travoprost"), ("beta", "Timolol")),
+    "Xalacom": (("prostaglandin", "Latanoprost"), ("beta", "Timolol")),
+    "Mikelan LA": (("beta", "Carteolol"),),
+    "Timoptol XE": (("beta", "Timolol"),),
+    "Combigan": (("beta", "Timolol"), ("alpha", "Brimonidine")),
+    "Azarga": (("beta", "Timolol"), ("cai", "Brinzolamide")),
+    "Cosopt": (("beta", "Timolol"), ("cai", "Dorzolamide")),
+    "Alphagan P": (("alpha", "Brimonidine"),),
+    "Simbrinza": (("alpha", "Brimonidine"), ("cai", "Brinzolamide")),
+    "Azopt": (("cai", "Brinzolamide"),),
+    "Trusopt": (("cai", "Dorzolamide"),),
+    "Acetazolamide": (("cai", "Acetazolamide"),),
+    "Eybelis": (("other", "Omidenepag isopropyl"),),  # S01EX06, EP2 agonist
+    "Pilocarpine": (("other", "Pilocarpine"),),
+}
+_ORAL = {"PO", "ORAL", "口服"}
+_ACETAZOLAMIDE = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*MG\s+)?ACETAZOLAMIDE(?:\s+\d+(?:\.\d+)?\s*MG)?(?:\s+TAB(?:LET)?S?\.?)?"
+)
+
 
 def _product(row):
     name = norm(row.get("name") or "").upper().replace("_", " ")
@@ -95,17 +126,27 @@ def medications(soap: dict, day: str) -> list[dict]:
     structure = info["soap_structure"] or {}
     result = []
     for index, row in enumerate(structure.get("medications") or []):
-        if not isinstance(row, dict) or not (drug := _product(row)):
+        if not isinstance(row, dict):
             continue
         route = norm(row.get("route") or "").upper().replace(".", "")
-        if route in {"PO", "ORAL", "口服"}:
-            continue
-        eye = side(route.replace("雙眼", "OU").replace("兩眼", "OU"))
+        oral = route in _ORAL
+        if oral:
+            # Require both an explicit oral route and an unambiguous product name.
+            if not _ACETAZOLAMIDE.fullmatch(norm(row.get("name") or "").upper()):
+                continue
+            drug, eye = "Acetazolamide", ""
+        else:
+            drug = _product(row)
+            if not drug:
+                continue
+            eye = side(route.replace("雙眼", "OU").replace("兩眼", "OU"))
         match = re.fullmatch(r"([0-9]{1,3})(?:\.0+)?", norm(row.get("days") or ""))
         days = (int(match[1]) or None) if match else None
         start, end = _period(row, structure, day, days)
         result.append({
             "drug": drug, "name": row.get("name") or "", "row_index": index,
+            "mechanisms": [key for key, _ in _FORMULATIONS[drug]],
+            "ingredients": [name for _, name in _FORMULATIONS[drug]], "oral": oral,
             "eye": eye, "frequency": row.get("frequency") or "",
             "start": start, "end": end, "days": days,
             "chronic": row.get("prescription_type") == "chronic",

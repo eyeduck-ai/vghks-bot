@@ -171,6 +171,8 @@ def viewer(page, preview):
         expect(find(selector)).to_be_hidden()
     expect(find(".g-columns span")).to_have_text(["日期與量測", "OCT · Microsonography", "VF", "Color"])
     expect(find(".g-day")).to_have_count(2)
+    # The first visit's chronic prescription covers the follow-up as well.
+    expect(find(".g-day").first.locator(".g-rx").filter(has_text="Alphagan P")).to_have_count(1)
     vf = find(".g-cell[data-column=vf]")
     expect(vf).to_have_count(2)
     # Each date has two separate VF reports, both with two images.
@@ -199,6 +201,9 @@ def viewer(page, preview):
     assert len(set(panes.evaluate_all("nodes => nodes.map(img => img.src)"))) == 2
     capture(page, preview, "viewer-compare")
     page.keyboard.press("Escape")
+    page.locator("#fileCompareClear").click()
+    page.locator(".compare-clear-dialog button[value=clear]").click()
+    expect(page.locator("#fileCompareTray")).to_be_hidden()
     find("#g-latest").click()
     expect(find("#g-body .soap-view")).to_contain_text("Cosopt")
     expect(find("#g-body .soap-view")).to_contain_text("慢性處方箋")
@@ -206,10 +211,35 @@ def viewer(page, preview):
     find('[data-view="trend"]').click()
     for exam in ("IOP", "Va"):
         expect(find(f'.gt-point[data-exam="{exam}"]')).to_have_count(4)
+    for mechanism in ("prostaglandin", "beta", "alpha", "cai", "other"):
+        expect(find(f'.gt-class-filter[data-mechanism="{mechanism}"]')).to_be_enabled()
+    bars = find(".gt-rx[data-drug]")
+    expect(bars).to_have_count(5)
+    expect(find(".gt-prescription")).to_have_count(3)
+    assert find(".gt-prescription").evaluate_all(
+        "items => items.every(item => item.scrollHeight <= item.clientHeight + 1)")
     expect(find('.gt-rx[data-drug="Cosopt"][data-end="2025-05-19"]')).to_have_count(1)
+    page.set_viewport_size({"width": 1480, "height": 1080})
+    page.mouse.move(0, 0)
+    if preview:
+        expect(page.locator(".compare-feedback")).to_be_hidden(timeout=8000)
     capture(page, preview, "viewer-trend")
+    cai = find('.gt-class-filter[data-mechanism="cai"]')
+    cai.click()
+    expect(bars).to_have_count(2)
+    assert set(bars.evaluate_all("nodes => nodes.map(n => n.dataset.drug)")) == {"Cosopt", "Acetazolamide"}
+    expect(find('.gt-point[data-exam="IOP"]')).to_have_count(4)
+    capture(page, preview, "viewer-cai")
+    for drug in ("Acetazolamide", "Cosopt"):
+        find(f'.gt-rx[data-drug="{drug}"]').click()
+        expect(find("#g-body .soap-view")).to_contain_text(drug)
+        find("#g-close").click()
+    cai.click()
+    expect(bars).to_have_count(5)
     find('#g-toolbar [data-eye="OD"]').click()
     expect(find('.gt-point[data-eye="OS"]')).to_have_count(0)
+    expect(find('.gt-rx[data-drug="Acetazolamide"]')).to_have_count(1)
+    expect(find('.gt-rx[data-drug="Eybelis"]')).to_have_count(0)
     reports = find('.gt-report[data-kind="vf"]')
     expect(reports).to_have_count(4)
     reports.first.click()

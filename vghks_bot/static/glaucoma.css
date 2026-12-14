@@ -55,8 +55,9 @@ body {
 .g-pager {justify-content:center; color:var(--muted); padding-top:3px; font-size:11px}
 .g-pager button {font-size:20px; padding:0 7px; line-height:1; width:30px; min-height:26px}
 .g-meds {padding-top:7px; margin-top:7px; border-top:1px solid #e6ebe7}
-.g-rx {display:flex; flex-wrap:wrap; gap:3px 9px; align-items:baseline; text-align:left; min-height:31px; padding:4px 8px; border-color:#d5c8a8; background:#fffbef; font-size:13px; color:#614713}
-.g-rx:hover:enabled {background:#fff3ce}
+.g-rx {display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; text-align:left; min-height:31px; padding:5px 8px; border-color:#d4e0da; background:#fbfdfc; font-size:13px; color:#203d34}
+.g-rx:hover:enabled {background:#eff7f3;border-color:#86ac9c}
+.g-rx>span:not(.g-classes) {color:var(--muted)}
 .g-rx span {font-size:12px}
 .g-no-columns .g-grid {display:block}
 .g-no-columns .g-readings {width:auto}

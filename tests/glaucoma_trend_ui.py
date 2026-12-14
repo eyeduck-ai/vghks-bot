@@ -27,10 +27,11 @@ def verify(page, preview=None):
         visit("2026-01-31", 20, 16, "CF", ["oct"])
       ], medications:[
         {drug:"Latanoprost",name:"Latanoprost Oph Sol",eye:"OU",start:"2025-12-01",end:"2026-02-28",
-          frequency:"QD",chronic:true,visit_id:"prior"},
-        {drug:"Cosopt",name:"Cosopt Oph Sol",eye:"OS",start:"2026-01-31",end:"",visit_id:"unknown"},
+          frequency:"QD",chronic:true,visit_id:"prior",mechanisms:["prostaglandin"]},
+        {drug:"Cosopt",name:"Cosopt Oph Sol",eye:"OS",start:"2026-01-31",end:"",visit_id:"unknown",
+          mechanisms:["beta","cai"],ingredients:["Timolol","Dorzolamide"]},
         {drug:"Latanoprost",name:"Latanoprost Oph Sol",eye:"OU",start:"2026-02-20",end:"2026-05-20",
-          frequency:"QD",chronic:true,visit_id:"later"}
+          frequency:"QD",chronic:true,visit_id:"later",mechanisms:["prostaglandin"]}
       ]};
       data.dates[2].measurements.push(
         {exam:"IOP-recheck",side:"OD",raw:"15",value:15},
@@ -50,6 +51,18 @@ def verify(page, preview=None):
     expect(page.locator('.gt-series[data-exam="Va"][data-eye="OD"]')).to_have_count(0)
     expect(page.locator('.gt-point[data-exam="Va"][data-value="0.5"]')).to_have_count(1)
     expect(page.locator(".gt-point.gt-secondary")).to_have_count(2)
+    combo = page.locator('.gt-rx[data-drug="Cosopt"]')
+    expect(combo).to_have_count(1)
+    expect(combo.locator(".gt-band")).to_have_count(2)
+    assert len(set(combo.locator(".gt-band").evaluate_all("nodes=>nodes.map(n=>getComputedStyle(n).fill)"))) == 2
+    expect(page.locator(".gt-rx-count")).to_have_text("3 筆處方")
+    for key in ("cai", "beta"):
+        page.locator(f'.gt-class-filter[data-mechanism="{key}"]').click()
+        expect(page.locator(".gt-rx")).to_have_count(1)
+        expect(combo).to_have_attribute("data-mechanisms", "beta cai")
+        expect(page.locator(".gt-rx-count")).to_have_text("1 筆處方")
+    page.locator('.gt-class-filter[data-mechanism=""]').click()
+    expect(page.locator('.gt-class-filter[data-mechanism="alpha"]')).to_be_disabled()
     dates = page.locator('.gt-point[data-exam="IOP-pneumo"][data-eye="OD"]').evaluate_all(
         "nodes=>nodes.map(node=>node.transform.baseVal.getItem(0).matrix.e)")
     assert abs((dates[1] - dates[0]) / (dates[2] - dates[0]) - 1/3) < .001
@@ -71,6 +84,8 @@ def verify(page, preview=None):
     expect(picker).to_have_value("2026-01-31")
     detail = page.locator(".gt-detail")
     expect(detail).to_contain_text("天數未明")
+    expect(detail).to_contain_text("β-blocker")
+    expect(detail).to_contain_text("CAI")
     expect(detail).to_contain_text("CF")
     expect(detail).to_contain_text("<img onerror=invalid>")
     expect(detail.locator("img")).to_have_count(0)

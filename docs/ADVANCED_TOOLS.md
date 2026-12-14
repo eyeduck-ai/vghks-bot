@@ -90,7 +90,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 - `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。三類檢查各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。眼別篩選限量測及處方，無須推論或人工核對影像眼別。
-- `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。就診、量測、報告和處方分別保留各自的日期。操作及品項見[青光眼分析](USER_GUIDE.md#青光眼分析)。
+- `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。每列僅產生一筆處方，`mechanisms` 與 `ingredients` 按位置配對。複方可由任一成分篩出，不展開成兩筆事件。口服 Acetazolamide 同時核對藥名與途徑，不填眼別。就診、量測、報告和處方分別保留各自的日期。操作及品項見[依藥物機轉看處方](USER_GUIDE.md#依藥物機轉看處方)。
+- 主程式及單機版共用 `project_measurements`，保留原始讀數，明確的戴鏡註記另存為 `correction`。只有 SDK 能核實可對齊、且警告限於非 VA／IOP 眼科表格時，檢閱時才略過該來源的數值警告。下載包、原表及共用快取的完整性維持原判定。
 
 獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。青光眼下載與分析只檢查 PRQ 權限，保留病歷調閱原因確認，不呼叫事審服務。新匯出省略 `reviews` 資料及計數，檢閱舊包時忽略事審缺漏。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
 

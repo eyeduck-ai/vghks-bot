@@ -416,7 +416,8 @@
         const matches = readings.filter(m => m.exam === exam);
         if (!matches.length) continue;
         const line = el("div",label+" ");
-        line.append(el("b",matches.map(m=>m.raw).join(" / ")));
+        line.append(el("b",matches.map(m => m.correction === "glasses" ?
+          m.raw.replace(/\s+c\s+glasses$/i," 戴鏡") : m.raw).join(" / ")));
         line.title = matches.map(m=>[exam,m.raw,m.unit].filter(Boolean).join(" ")).join("\n");
         items.append(line);
       }
@@ -442,13 +443,12 @@
     section.append(grid);
     if (meds.length) {
       const list = el("div",null,"g-meds");
-      for (const med of meds) {
+      for (const med of meds.sort(GlaucomaTrend.compareDrugs)) {
         const issued = day.date === med.date;
-        const short = [med.drug,med.eye||"眼別未明",med.frequency,med.chronic ? "慢箋" : ""].filter(Boolean).join(" · ");
         const item = button("",()=>openSoap(med.visit_id),"g-rx");
-        item.append(el("span",issued?"開立":"處方期間"),el("strong",short),
+        item.append(el("span",issued?"開立":"處方期間"),el("strong",GlaucomaTrend.rxLabel(med)),GlaucomaTrend.badges(med),
           el("span",med.start+(med.end ? " ～ "+med.end : " · 期限未明")));
-        item.title = med.name+" · 查看 "+med.date+" SOAP"; list.append(item);
+        item.title = GlaucomaTrend.rxTitle(med); list.append(item);
       }
       section.append(list);
     }

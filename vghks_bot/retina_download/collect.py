@@ -364,7 +364,7 @@ def collect(controller, sdk, account):
         if not valid_glaucoma_roster(controller.mrns, demo=controller.demo):
             raise ValueError("青光眼病人清單不符")
         if controller.demo:
-            account = ("demo", account)
+            account = ("demo-v2", account)
     require_ready(sdk.auth.check(only=("prq",)))
     with checkpoints(controller.folder, account, schema=schema) as store:
         patients = [Patient(controller, sdk, store, i, mrn)

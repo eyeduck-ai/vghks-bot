@@ -1,3 +1,17 @@
+/* Shared mechanism palette for the chart, date details and timeline. */
+[data-mechanism=prostaglandin] {--rx-ink:#5b4595;--rx-line:#8c74c1;--rx-fill:#d9cef3;--rx-bg:#f4f0fc}
+[data-mechanism=beta] {--rx-ink:#235883;--rx-line:#5685b5;--rx-fill:#bcd9f1;--rx-bg:#edf5fc}
+[data-mechanism=alpha] {--rx-ink:#8c3d60;--rx-line:#ba7092;--rx-fill:#f0c9d9;--rx-bg:#fcf0f5}
+[data-mechanism=cai] {--rx-ink:#17675e;--rx-line:#388f86;--rx-fill:#a8dfd5;--rx-bg:#e7f7f3}
+[data-mechanism=other] {--rx-ink:#445368;--rx-line:#77869b;--rx-fill:#d0d9e2;--rx-bg:#eff2f6}
+.g-classes {display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center}
+.g-classes .g-class {
+  display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding:1px 5px;
+  color:var(--rx-ink);background:var(--rx-bg);font-size:11px;font-weight:600;line-height:1.5
+}
+.g-class::before,.gt-class-filter:not([data-mechanism=""])::before {
+  content:"";width:8px;height:8px;flex:none;border-radius:2px;background:var(--rx-line)
+}
 .gt-view {
   --gt-od:#09705b; --gt-os:#2f60ae; --gt-ink:#1f3b30; --gt-hint:#52665c; --gt-edge:#cfded6;
   container:glaucoma-trend / inline-size; min-width:0; padding-block:8px;
@@ -22,7 +36,20 @@
 .gt-group {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:#edf3ef}
 .gt-view .gt-group button {min-height:27px;min-width:28px;border:0;background:transparent;padding:2px 7px}
 .gt-view .gt-group button[aria-pressed=true] {color:white;background:var(--green)}
-.gt-stage {display:grid;grid-template-columns:94px minmax(0,1fr);align-items:start;position:relative}
+.gt-classes {
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;
+  padding:7px 0;margin-bottom:6px;border-block:1px solid #e5ece8
+}
+.gt-view .gt-class-filter {
+  font-size:12px;gap:5px;padding:3px 7px;min-height:27px;color:var(--rx-ink,var(--gt-hint));
+  background:var(--rx-bg,#fff);border:1px solid transparent;font-weight:600
+}
+.gt-view .gt-class-filter:enabled:is([aria-pressed=true],:hover) {
+  border-color:var(--rx-line,var(--green));color:var(--rx-ink,var(--green));background:var(--rx-bg,#eff7f3)
+}
+.gt-view .gt-class-filter:disabled {background:white;opacity:.58}
+.gt-rx-count {font-size:12px;color:var(--gt-hint);margin-left:auto}
+.gt-stage {display:grid;grid-template-columns:116px minmax(0,1fr);align-items:start;position:relative}
 .gt-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:#afc5b7 #f2f6f3}
 .gt-stage svg {display:block;max-width:none}
 .gt-stage text {font-size:12px;fill:var(--gt-hint)}
@@ -34,6 +61,9 @@
 .gt-rule {stroke:#dce7e1}
 .gt-date-rule {stroke:#d3e0d9;stroke-dasharray:3 4}
 .gt-divider {stroke:#edf3ef}
+.gt-section {stroke:#ceded7}
+.gt-drug-label rect {fill:var(--rx-line)}
+.gt-axis .gt-drug-sub {font-size:11px}
 .gt-cursor {fill:var(--selection-bg);opacity:.8}
 .gt-guide {stroke:#618b7b;pointer-events:none}
 .gt-view [data-eye=OD],.gt-od {color:var(--gt-od)}
@@ -43,28 +73,36 @@
 .gt-point {fill:currentColor;stroke:white;stroke-width:1.4}
 .gt-point.gt-secondary {fill:white;stroke:currentColor;stroke-width:2}
 .gt-plot [role=button] {outline:none;cursor:pointer}
-.gt-plot [role=button]:is(:hover,:focus-visible) :is(rect,circle,path):not(.gt-hit) {stroke:#9e4c0a;stroke-width:2.5}
+.gt-plot [role=button]:is(:hover,:focus-visible) :is(rect,circle,path):not(.gt-hit) {stroke:#254a50;stroke-width:2.3}
 .gt-report rect,.gt-raw rect {fill:#eef5f1;stroke:#abc8b9}
 .gt-report path {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .gt-plot .gt-raw text {font-weight:700;fill:currentColor;font-size:11px}
-.gt-rx rect {fill:#ffe3a3;stroke:#c18a27}
-.gt-rx path {fill:white;stroke:#99620b;stroke-width:1.8}
-.gt-plot .gt-rx text {font-size:11px;fill:#5e400c;font-weight:650}
+.gt-rx .gt-band {fill:var(--rx-fill);stroke:var(--rx-line);stroke-width:1}
+.gt-rx.gt-covered .gt-band {stroke:var(--rx-ink);stroke-width:1.6}
+.gt-plot .gt-rx text {
+  font-size:11px;fill:#233846;font-weight:650;paint-order:stroke;stroke:#ffffffe6;stroke-width:2.4px;
+  pointer-events:none;stroke-linejoin:round
+}
 .gt-plot .gt-hit {fill:transparent;stroke:none}
 .gt-note {font-size:12px;color:var(--gt-hint);border-top:1px solid #e2ebe6;padding-top:7px;margin-top:3px}
-.gt-aside {display:grid;gap:8px;background:#f6f9f7}
+.gt-aside {display:grid;gap:8px;background:#f6f9f7;position:sticky;top:8px}
 .gt-nav {flex-wrap:nowrap;gap:4px}
 .gt-nav select {flex:1}
 .gt-view .gt-nav button {font-size:20px;line-height:1;padding:2px 9px 5px}
 .gt-aside>button {color:var(--green)}
-.gt-detail {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:56dvh;overflow:auto}
+.gt-detail {
+  display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:6px;
+  max-height:max(145px, calc(100dvh - 134px));overflow:auto
+}
 .gt-reading {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 5px;font-size:13px}
 .gt-reading strong {margin-left:auto;font-size:15px}
 .gt-detail h4 {margin:6px 0 1px;color:var(--gt-hint);font-size:13px}
 .gt-view .gt-prescription {
-  display:grid;justify-content:start;gap:2px;text-align:left;background:#fff7e5;border-color:#e6ce9e;color:#684820
+  display:grid;justify-content:start;gap:4px;text-align:left;background:#fff;border-color:#d1dfd8;
+  padding:7px 8px;color:var(--gt-ink)
 }
-.gt-prescription small {font-size:12px;font-weight:500}
+.gt-prescription small {font-size:12px;font-weight:500;color:var(--gt-hint)}
+.gt-prescription strong {font-weight:650}
 .gt-empty {text-align:center;padding:28px 8px;color:var(--gt-hint)}
 .gt-tip {
   position:absolute;z-index:2;pointer-events:none;white-space:pre-line;max-width:min(100%,265px);
@@ -72,7 +110,7 @@
 }
 @container glaucoma-trend (max-width:830px) {
   .gt-content {grid-template-columns:minmax(0,1fr)}
-  .gt-aside {grid-template-columns:minmax(0,210px) auto;justify-content:start}
+  .gt-aside {position:static;grid-template-columns:minmax(0,210px) auto;justify-content:start}
   .gt-detail {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-height:none}
   .gt-reading {gap:5px}
   .gt-detail h4 {margin:0}
