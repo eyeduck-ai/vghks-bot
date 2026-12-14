@@ -176,8 +176,8 @@ window.RetinaTimeline = (() => {
     const rangeButtons = box("tr-ranges"), edges = box("tr-edges");
     rangeButtons.setAttribute("role","group");
     rangeButtons.setAttribute("aria-label","趨勢圖顯示區間");
-    edges.setAttribute("role","group");
-    edges.setAttribute("aria-label","區間外另有 IVI");
+    notices.setAttribute("role","group");
+    notices.setAttribute("aria-label","區間外另有 IVI");
     for (const [months,label] of [[18,"18 個月"],[36,"3 年"],[60,"5 年"],[0,"全部"]]) {
       const button = action(label,()=>{
         const {start,end} = displayPeriod(months);
@@ -211,12 +211,12 @@ window.RetinaTimeline = (() => {
     const bar = box("rt-export"), flash = el("p","rt-alert");
     flash.setAttribute("role","alert");
     flash.hidden = true;
-    root.append(tools, flash, notices, timeline, chart);
+    root.append(tools, flash, timeline, chart);
     container.replaceChildren(root);
     let data, dates, records, soapById, history, examNames, columns, shown, pending = false, destroyed = false;
     let selection = byKind(), filter = {}, pages = new Map(), expanded = new Set();
     let allVisible = true, included = byKind(), removed = byKind();
-    let trend, settingsOpen = false, timelineDirty = false;
+    let trend, activeTip, settingsOpen = false, timelineDirty = false;
     const presentIds = byKind(), thumbnails = new Map();
     let mountedDays = new Map(), dayLayout, intervalByEye, eventById;
     const board = box("rt-board"), body = box("rt-scroll",board);
@@ -236,6 +236,7 @@ window.RetinaTimeline = (() => {
       tools.querySelector(".rt-settings-toggle").setAttribute("aria-expanded",String(open));
     }
     function dismissSettings(event) {
+      if (activeTip && !activeTip.parentElement.contains(event.target)) hideTip();
       if (settingsOpen && !tools.querySelector(".rt-settings").contains(event.target) &&
           !tools.querySelector(".rt-settings-toggle").contains(event.target)) setSettings(false);
     }
@@ -1018,7 +1019,7 @@ window.RetinaTimeline = (() => {
     }
     function renderTools() {
       const images = activePanel===timeline;
-      notices.hidden = !images;
+      hideTip();
       for (const [i,panel] of panels.entries()) {
         const selected = panel===activePanel;
         panel.hidden = !selected;
@@ -1082,6 +1083,8 @@ window.RetinaTimeline = (() => {
         const clear = action("×",()=>setRange("",""),"rt-range-clear","清除日期篩選");
         compact.append(box("rt-range-applied",el("span","",text),clear));
       }
+      // Share the same per-eye controls between the timeline toolbar and the graph.
+      (images ? compact : edges).append(notices);
       if (images) {
         const options = box("rt-row rt-options",add("acuity","VA"),add("injections","IVI"),
           add("first","距首針"),add("previous","距前針"));
@@ -1122,42 +1125,80 @@ window.RetinaTimeline = (() => {
         next?.focus({preventScroll:true});
       }
     }
+    function hideTip() {
+      if (!activeTip) return;
+      activeTip.hidden = true;
+      activeTip = null;
+      document.removeEventListener("keydown",dismissTip);
+    }
+    function dismissTip(event) {
+      if (event.key==="Escape") hideTip();
+    }
+    function injectionJump(before,side,item,total) {
+      const direction = before ? "before" : "after", eye = side || "unknown";
+      const target = before ? "延伸至前次" : "延伸至下次";
+      const summary = eyeName(side)+(before ? " · 區間前共 " : " · 區間後共 ")+total+(side ? " 針" : " 筆");
+      const drug = item.drug ? "IVI-"+item.drug : "藥物待核對";
+      const hint = el("span","rt-jump-action","點擊"+target);
+      const tip = el("span","rt-jump-tip");
+      tip.id = tabId+"-"+direction+"-"+eye;
+      tip.setAttribute("role","tooltip");
+      tip.hidden = true;
+      tip.append(el("strong","",summary),el("span","",item.date+" · "+drug+(item.warning ? " ⚠ 待核對" : "")),hint);
+      let preview = false;
+      const button = action("",event=>{
+        if (preview && event.detail) {
+          preview = false;
+          showTip(true);
+          return;
+        }
+        setRange(before ? item.date : filter.start,before ? filter.end : item.date,item.date);
+      });
+      button.dataset.direction = direction;
+      button.dataset.eye = eye;
+      button.setAttribute("aria-label",target+" IVI · "+eyeName(side));
+      button.setAttribute("aria-describedby",tip.id);
+      button.append(RetinaTrend.syringeIcon(),el("strong","",side || "?"));
+      if (item.warning) button.append(el("span","rt-jump-warning","⚠︎"));
+      const wrap = el("span","rt-jump");
+      wrap.append(button,tip);
+      function showTip(touch=false) {
+        hideTip();
+        hint.textContent = (touch ? "再點一下" : "點擊")+target;
+        activeTip = tip;
+        tip.hidden = false;
+        const rect = button.getBoundingClientRect(), bounds = root.getBoundingClientRect();
+        const center = rect.left+(rect.width-tip.offsetWidth)/2;
+        const left = Math.max(bounds.left,Math.min(center,bounds.right-tip.offsetWidth));
+        tip.style.left = left-rect.left+"px";
+        tip.classList.toggle("rt-above",rect.bottom+tip.offsetHeight+6>innerHeight && rect.top>tip.offsetHeight+6);
+        document.addEventListener("keydown",dismissTip);
+      }
+      // Touch devices need a preview before activation. A mouse click or keyboard press acts immediately.
+      button.onpointerdown = e=>{preview = e.pointerType==="touch" && tip.hidden;};
+      wrap.onpointerenter = e=>{if (e.pointerType!=="touch") showTip();};
+      wrap.onpointerleave = e=>{if (e.pointerType!=="touch" && activeTip===tip) hideTip();};
+      button.onfocus = ()=>showTip(preview);
+      button.onblur = ()=>{if (activeTip===tip) hideTip();};
+      return wrap;
+    }
     function renderNotices() {
       notices.replaceChildren();
-      edges.replaceChildren();
       if (!filter.start && !filter.end) return;
-      const alert = box("rt-row rt-alert",el("strong","","區間外另有 IVI"));
       const eyes = filter.eye==="all" ? [...sides,""] : [filter.eye];
       for (const before of [true,false]) {
         const limit = before ? filter.start : filter.end;
         if (!limit) continue;
-        const direction = before ? "before" : "after";
-        const group = box("tr-edge tr-"+direction);
+        const group = box(before ? "rt-before" : "rt-after");
         // The same sorted, non-excluded history drives injection numbers and both views.
         for (const side of eyes) {
           const items = history[side].filter(e=>before ? e.date<limit : e.date>limit);
           if (!items.length) continue;
           const item = before ? items.at(-1) : items[0];
-          const count = "共 "+items.length+(side ? " 針" : " 筆");
-          const drug = (item.drug ? " IVI-"+item.drug : " 藥物待核對")+(item.warning ? " ⚠" : "");
-          const title = (before ? "延伸至前次 " : "延伸至下次 ")+item.date+" · "+eyeName(side)+drug+
-            (before ? " · 區間前" : " · 區間後")+count;
-          const extend = ()=>setRange(before ? item.date : filter.start,before ? filter.end : item.date,item.date);
-          alert.append(action(title,extend));
-          const button = action("",extend,"",title);
-          button.dataset.direction = direction;
-          button.dataset.eye = side || "unknown";
-          button.append(el("strong",side ? "tr-"+side.toLowerCase() : "",side || eyeName(side)),
-            count+" · "+item.date+drug);
-          group.append(button);
+          group.append(injectionJump(before,side,item,items.length));
         }
-        if (!group.childElementCount) continue;
-        const label = el("strong","",before ? "← 區間前 IVI" : "區間後 IVI →");
-        if (before) group.prepend(label);
-        else group.append(label);
-        edges.append(group);
+        if (group.childElementCount) notices.append(group);
       }
-      if (edges.childElementCount) notices.append(alert);
     }
 
     // Default to the current view, including every carousel page. Keep explicit
@@ -1950,6 +1991,7 @@ window.RetinaTimeline = (() => {
       update,
       destroy() {
         destroyed = true;
+        hideTip();
         if (observer) observer.disconnect();
         trend?.destroy();
         document.removeEventListener("pointerdown",dismissSettings);

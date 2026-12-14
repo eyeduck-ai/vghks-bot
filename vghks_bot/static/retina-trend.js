@@ -125,6 +125,11 @@ window.RetinaTrend = (() => {
     return svg("path",{class:"tr-syringe","aria-hidden":"true",transform:"translate("+x+" "+y+")",
       d:"M-7 7L-3 3 M-4.7 1.3L2.3 -5.7L5.7 -2.3L-1.3 4.7Z M1.4 -6.6L6.6 -1.4 M4 -4L6.6 -6.6 M5.4 -7.8L7.8 -5.4 M-2 -.8L-.8 .4 M.1 -2.9L1.3 -1.7"});
   }
+  function syringeIcon() {
+    const icon=svg("svg",{width:16,height:16,viewBox:"-9 -9 18 18","aria-hidden":"true"});
+    icon.append(syringe(0,0));
+    return icon;
+  }
   function mount(panel,api) {
     let days = [], chosen, zoom = 1, coords = [], focusLine, hoverLine, log = false;
     let drawnWidth=0, targetDate;
@@ -491,5 +496,5 @@ window.RetinaTrend = (() => {
       panel.replaceChildren();
     }};
   }
-  return {mount};
+  return {mount,syringeIcon};
 })();

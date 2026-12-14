@@ -336,6 +336,10 @@ def expect_period(start, end, months, last):
     expect(end).to_have_value(last.isoformat())
 
 
+def previous_injection(frame):
+    return frame.locator('.tr-edges button[data-direction="before"][data-eye="OD"]')
+
+
 def check_display_range(page, frame, preview=None):
     from playwright.sync_api import expect
 
@@ -365,6 +369,8 @@ def check_display_range(page, frame, preview=None):
     expect(presets.get_by_role("button", name="18 個月")).to_have_attribute("aria-pressed", "true")
     expect(va).to_have_count(4)
     expect(injections).to_have_count(1)
+    previous_injection(frame).click()  # A mouse still extends in one click on touch-capable devices.
+    expect(injections).to_have_count(2)
     for title, months, count in (("3 年", 36, 1), ("5 年", 60, 2)):
         button = presets.get_by_role("button", name=title)
         button.click()
@@ -688,8 +694,11 @@ def check_layout(page, iframe, mode, preview):
     from playwright.sync_api import expect
 
     frame = page.frame_locator("#moduleFrame")
+    # Match the pointer type to the viewport without replacing the live workspace.
+    touch = page.context.new_cdp_session(page)
     sizes = []
     for width, height in ((1440, 900), (1280, 720), (1024, 768), (390, 844)):
+        touch.send("Emulation.setTouchEmulationEnabled", {"enabled": width == 390})
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("window.scrollTo(0, 0)")
         # Wait for the iframe's media-query change before reading its new viewport.
@@ -723,14 +732,30 @@ def check_layout(page, iframe, mode, preview):
         if width == 390:
             frame.get_by_role("tab", name="趨勢圖").click()
             presets = frame.get_by_role("group", name="趨勢圖顯示區間")
-            presets.get_by_role("button", name="18 個月").click()
-            edge = frame.locator('.tr-edges button[data-direction="before"][data-eye="OD"]')
+            recent = presets.get_by_role("button", name="18 個月")
+            recent.click()
+            edge = previous_injection(frame)
+            tip = frame.get_by_role("tooltip")
             expect(edge).to_be_visible()
+            expect(tip).to_be_hidden()
+            edge.tap()
+            expect(tip).to_be_visible()
+            for detail in ("OD", "區間前", "共 1 針", "IVI-V", "再點一下"):
+                expect(tip).to_contain_text(detail)
+            expect(tip).to_be_in_viewport(ratio=0.99)
+            expect(recent).to_have_attribute("aria-pressed", "true")
+            expect(frame.locator(".tr-plot .tr-ivi")).to_have_count(1)
             assert frame.locator(".rt-trends").evaluate("""el => el.scrollWidth <= el.clientWidth + 1 &&
                 document.documentElement.scrollWidth <= innerWidth + 1""")
             if preview:
                 page.screenshot(path=preview / f"ivi-{mode}-trend-{width}.png")
-            edge.click()
+            frame.locator(".rt-range-applied span").tap()
+            expect(tip).to_be_hidden()
+            edge.tap()
+            expect(tip).to_be_visible()
+            expect(recent).to_have_attribute("aria-pressed", "true")
+            edge.tap()
+            expect(tip).to_be_hidden()
             expect(frame.locator(".tr-plot .tr-ivi")).to_have_count(2)
             expect(frame.locator('.tr-plot .tr-point[data-metric="VA"]')).to_have_count(6)
             frame.get_by_role("tab", name="影像時間軸").click()
@@ -752,6 +777,7 @@ def check_layout(page, iframe, mode, preview):
             patient(frame, SECOND).click()
             expect(frame.locator("#r-patients")).to_be_hidden()
             expect(frame.locator("#r-patient")).to_contain_text(SECOND)
+    touch.detach()
     return sizes
 
 
@@ -826,7 +852,8 @@ def browser_test(preview):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge", headless=True)
         try:
-            context = browser.new_context(service_workers="block", viewport={"width": 1440, "height": 900})
+            context = browser.new_context(service_workers="block", has_touch=True,
+                                          viewport={"width": 1440, "height": 900})
             errors = []
 
             def local_only(route):

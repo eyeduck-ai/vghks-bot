@@ -90,6 +90,7 @@ def _open(page, supports_cst, fixture=None):
 
 
 def _ranges(page):
+    page.set_viewport_size({"width": 390, "height": 844})
     _load(page)
     recent, three, five = page.evaluate("[18,36,60].map(n=>RetinaTimeline.recent(n))")
     start, end = recent["start"], recent["end"]
@@ -100,6 +101,7 @@ def _ranges(page):
         (before, "OD", "E2"), (start, "OD", "V"), (end, "OS", "E8"),
     ]]
     days = [event["date"] for event in events]
+    events[3]["warning"] = "請核對眼別"
     events.append({"id": "excluded", "date": before, "eye": "OD", "drug": "V", "excluded": True})
     _mount(page, {"mrn": "RANGES", "start": oldest, "end": end, "events": events,
                   "dates": _dates((day, "0.8", OCT, 287) for day in days)})
@@ -111,6 +113,13 @@ def _ranges(page):
     edges = chart.locator(".tr-edges")
     prev = edges.locator('button[data-direction="before"][data-eye="OD"]')
     following = edges.locator('button[data-direction="after"][data-eye="OS"]')
+    tip = page.get_by_role("tooltip")
+
+    def check_tip(*parts):
+        expect(tip).to_be_visible()
+        for part in parts:
+            expect(tip).to_contain_text(part)
+        expect(tip).to_be_in_viewport(ratio=0.99)
 
     def check_period(label, period, n):
         expect(shortcuts.locator('[aria-pressed="true"]')).to_have_text(label)
@@ -122,16 +131,38 @@ def _ranges(page):
     check_period("18 個月", recent, 2)
     expect(chart.get_by_role("group", name="區間外另有 IVI")).to_be_visible()
     expect(edges.locator("button")).to_have_count(3)
-    for text in (before, "IVI-E2", "3 針"):
-        expect(prev).to_contain_text(text)
-    both = edges.locator('button[data-eye="OS"]')
-    expect(both).to_contain_text(five["start"])
-    expect(both).to_contain_text("1 針")
-    expect(edges.locator('button[data-eye="unknown"]')).to_contain_text("1 筆")
+    left = edges.locator('button[data-eye="OS"]')
+    unknown = edges.locator('button[data-eye="unknown"]')
+    for button, eye in ((prev, "OD"), (left, "OS"), (unknown, "?")):
+        expect(button).to_contain_text(eye)
+        expect(button.locator("svg").first).to_be_visible()
+        assert button.bounding_box()["width"] < 85
+    expect(prev).to_contain_text("⚠")
+    expect(edges).not_to_contain_text(before, use_inner_text=True)
+    expect(tip).to_be_hidden()
+    prev.hover()
+    check_tip("OD", "區間前", "共 3 針", "前次", before, "IVI-E2")
+    left.hover()
+    check_tip("OS", "共 1 針", five["start"], "IVI-V")
+    unknown.hover()
+    check_tip("待核對", "共 1 筆", oldest, "IVI-L")
+    shortcuts.hover()
+    expect(tip).to_be_hidden()
+    prev.press("Tab")
+    expect(left).to_be_focused()
+    check_tip("OS", five["start"])
+    page.keyboard.press("Escape")
+    expect(tip).to_be_hidden()
+    expect(left).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    check_tip("OD", before)
     eyes = page.locator(".rt-eyes")
+    eyes.get_by_text("OD", exact=True).focus()
+    expect(tip).to_be_hidden()
     eyes.get_by_text("OD", exact=True).click()
     expect(edges.locator("button")).to_have_count(1)
-    expect(prev).to_contain_text("3 針")
+    prev.hover()
+    check_tip("OD", "共 3 針")
     eyes.get_by_text("OU", exact=True).click()
     chart.get_by_title("放大時間軸").click()
     expect(chart.get_by_role("button", name="還原縮放")).to_be_enabled()
@@ -149,9 +180,11 @@ def _ranges(page):
     page.evaluate("([a,b])=>timeline.setRange(a,b)", [inner_start, inner_end])
     expect(chart.locator(".rt-blank")).to_be_visible()
     expect(shortcuts.locator('[aria-pressed="true"]')).to_have_count(0)
-    expect(prev).to_contain_text(start)
-    expect(following).to_contain_text(end)
-    expect(following).to_contain_text("IVI-E8")
+    prev.hover()
+    check_tip("OD", "區間前", "共 4 針", start)
+    following.hover()
+    check_tip("OS", "區間後", "共 1 針", "下次", end, "IVI-E8")
+    assert following.bounding_box()["width"] < 85
     following.click()
     expect(chart.get_by_label("趨勢圖日期")).to_have_value(end)
     expect(following).to_have_count(0)
@@ -342,7 +375,7 @@ def main():
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: date ranges, IVI edge navigation, Snellen and logMAR, CST, eye filters and report navigation")
+    print("PASS: date ranges, IVI edge tooltips and navigation, Snellen and logMAR, CST, eye filters and reports")
 
 
 if __name__ == "__main__":

@@ -51,10 +51,10 @@ def _fixture():
 def _mount(page, fixture=None):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for name in ("retina-shell.css", "retina.css", "retina-gallery.css"):
+    for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
-    page.add_script_tag(path=STATIC / "clinical-ui.js")
-    page.add_script_tag(path=STATIC / "retina.js")
+    for name in ("clinical-ui.js", "retina-trend.js", "retina.js"):
+        page.add_script_tag(path=STATIC / name)
     page.evaluate("""view => {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
@@ -109,7 +109,7 @@ def _columns(page, eyes=EYES):
     expect(page.locator('.rt-eyes [aria-pressed="true"]')).to_have_text(
         "OU" if len(eyes) == 2 else eyes[0])
     for eye in EYES:
-        expect(page.locator(".rt-notices button").filter(has_text=eye)).to_have_count(int(eye in eyes))
+        expect(page.locator(f'.rt-notices button[data-eye="{eye}"]')).to_have_count(int(eye in eyes))
     heads = page.locator(".rt-column-head[data-eye]")
     expect(heads).to_have_count(len(columns))
     for index, (name, _) in enumerate(columns):
@@ -767,10 +767,24 @@ def _visit_history(page):
     badge = tools.locator(".rt-ledger-badge")
     expect(badge).to_have_text("2")
     expect(badge).to_have_css("color", "rgb(255, 255, 255)")
-    expect(page.locator(".rt-notices")).to_contain_text("區間外另有 IVI")
-    expect(page.locator(".rt-notices")).not_to_contain_text(re.compile("待核對|資料缺漏"))
+    notices = tools.locator(".rt-notices")
+    expect(notices).to_have_attribute("aria-label", "區間外另有 IVI")
+    expect(notices).not_to_contain_text(re.compile("待核對|資料缺漏|延伸至|2024-|IVI-|針"), use_inner_text=True)
+    prior = notices.locator('button[data-direction="before"][data-eye="OS"]')
+    expect(prior).to_contain_text("OS", use_inner_text=True)
+    expect(prior.locator("svg").first).to_be_visible()
+    tip = page.get_by_role("tooltip")
+    expect(tip).to_be_hidden()
+    prior.focus()
+    expect(tip).to_be_visible()
+    expect(tip).to_contain_text("2024-02-15")
+    expect(tip).to_contain_text("IVI-E2")
+    page.keyboard.press("Escape")
+    expect(tip).to_be_hidden()
+    expect(prior).to_be_focused()
     tools.get_by_role("button", name="清除日期篩選").click()
-    expect(page.locator(".rt-notices")).to_be_empty()
+    expect(notices).to_be_hidden()
+    expect(notices.locator("button")).to_have_count(0)
     expect(page.locator('.rt-day[data-date="2024-02-01"]')).to_be_visible()
     issues = tools.get_by_role("button", name="資料缺漏與核對提示（2）", exact=True)
     for width in (1366, 1052, 390, 320):
@@ -855,8 +869,6 @@ def _review_decisions(page):
 
 def _incremental(page):
     _mount(page)
-    page.add_style_tag(path=STATIC / "retina-trend.css")
-    page.add_script_tag(path=STATIC / "retina-trend.js")
     latest = page.locator(".rt-day").first
     latest.locator('.rt-exam[data-eye="OD"] .rt-next').click()
     selected = latest.locator('.rt-exam[data-eye="OD"] input[data-kind=images]')
@@ -893,9 +905,14 @@ def _incremental(page):
     }""")
     old_day = page.locator('.rt-day[data-date="2024-02-17"]')
     expect(old_day).to_have_count(0)
-    prior = page.locator(".rt-notices button").filter(has_text="OD")
-    expect(prior).to_contain_text("延伸至前次 2024-02-17")
-    expect(prior).to_contain_text("IVI-E2 · 區間前共 2 針")
+    prior = page.locator('.rt-notices button[data-direction="before"][data-eye="OD"]')
+    tip = page.get_by_role("tooltip")
+    prior.hover()
+    expect(tip).to_be_visible()
+    for detail in ("OD 右眼", "區間前共 2 針", "2024-02-17", "IVI-E2", "點擊延伸至前次"):
+        expect(tip).to_contain_text(detail)
+    page.mouse.move(0, 0)
+    expect(tip).to_be_hidden()
     selected_items = _export(page)
     assert "old-va" not in selected_items["acuity"] and "earlier" not in selected_items["events"]
     expect(latest.locator('.rt-injection[data-eye="OD"] .rt-number')).to_have_text("#4")
@@ -903,8 +920,10 @@ def _incremental(page):
     expect(latest.locator('.rt-exam[data-eye="OD"] .rt-num')).to_contain_text("2 / 2")
     prior.click()
     expect(old_day).to_contain_text("VA 0.13")
-    expect(prior).to_contain_text("2024-02-01")
-    expect(prior).to_contain_text("IVI-V · 區間前共 1 針")
+    page.mouse.move(0, 0)
+    prior.hover()
+    for detail in ("2024-02-01", "IVI-V", "區間前共 1 針"):
+        expect(tip).to_contain_text(detail)
     expect(selected).not_to_be_checked()
     # Exercise viewport mounting, keyboard/pager state and offscreen selections.
     page.evaluate("""() => {
