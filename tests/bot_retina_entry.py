@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,8 @@ FIRST, SECOND = "00000001", "00000002"
 
 
 def prepare(app, folder):
+    from vghks_sdk.models import NumericHistoryReport
+
     from vghks_bot.retina_case import EXAMS, all_images
     from vghks_bot.retina_download import demo
     from vghks_bot.retina_download.archive import checkpoints, export_zip, filtered
@@ -42,6 +45,13 @@ def prepare(app, folder):
     job = Job(folder, [FIRST, SECOND, "DEMO3", "DEMO4"], connector=demo.connect)
     library = work.retina.library
     with demo.connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache:
+        # A broad VA index and cumulative SOAP can reach beyond the two recent visits.
+        old_va = demo._FOLLOWUP - timedelta(days=730)
+        old_ivi = demo._FOLLOWUP - timedelta(days=1460)
+        sdk.records.get_numeric_history = lambda mrn, query: NumericHistoryReport(
+            mrn, demo._tables(old_va, demo._FIRST, demo._FOLLOWUP))
+        sdk.records.get_soap = lambda case: replace(
+            demo._soap(case), subjective=f"s/p IVI-V OD {old_ivi:%Y%m%d}, {demo._FIRST:%Y%m%d}")
         rows = []
         for i, mrn in enumerate(job.mrns, 1):
             patient = Patient(job, sdk, cache, i, mrn)
@@ -248,7 +258,7 @@ def check_progressive(page, frame, queue, preview):
         response = route.fetch()
         body = response.json()
         body.update(partial=True, reviews=[cached])
-        older = min(body["dates"], key=lambda day: day["date"])
+        older = min((day for day in body["dates"] if day["reports"]), key=lambda day: day["date"])
         report = next(r for r in older["reports"] if r["name"] == "Microsonography")
         report["text"] = "合成報告文字"
         images = report["images"]
@@ -268,6 +278,7 @@ def check_progressive(page, frame, queue, preview):
     try:
         item.update(revision=1)
         expect(frame.locator("#r-partial")).to_be_visible()
+        expect(frame.locator(".rt-range-applied")).to_have_count(0)  # Keep the user's all-history choice.
         card = frame.locator('.rt-report:has(.rt-pages)').first
         turn = card.locator(".rt-next")
         turn.click()
@@ -316,6 +327,15 @@ def check_progressive(page, frame, queue, preview):
     modal.locator(".rt-close").click()
 
 
+def expect_period(start, end, months, last):
+    from playwright.sync_api import expect
+
+    year, month = divmod(last.year * 12 + last.month - 1 - months, 12)
+    first = date(year, month + 1, min(last.day, calendar.monthrange(year, month + 1)[1]))
+    expect(start).to_have_value(first.isoformat())
+    expect(end).to_have_value(last.isoformat())
+
+
 def check_display_range(page, frame, preview=None):
     from playwright.sync_api import expect
 
@@ -324,20 +344,42 @@ def check_display_range(page, frame, preview=None):
     indicator = frame.locator(".rt-range-applied")
     start = settings.locator('input[aria-label="開始日期"]')
     end = settings.locator('input[aria-label="結束日期"]')
+    last = date.fromisoformat(frame.locator(".rt-day").first.get_attribute("data-date"))
+    chart = frame.get_by_role("tab", name="趨勢圖")
+    timeline = frame.get_by_role("tab", name="影像時間軸")
+    presets = frame.get_by_role("group", name="趨勢圖顯示區間")
+    va = frame.locator('.tr-plot .tr-point[data-metric="VA"]')
+    injections = frame.locator(".tr-plot .tr-ivi")
+    expect(frame.locator(".rt-day")).to_have_count(2)
     expect(start).to_be_hidden()
-    expect(indicator).to_have_count(0)
-    toggle.click()
-    expect(start).to_have_value("")
-    expect(end).to_have_value("")
-    expect(settings.get_by_role("button", name="全部歷史")).to_have_attribute("aria-pressed", "true")
-    if preview:
-        page.screenshot(path=preview / "ivi-settings.png")
-    settings.get_by_role("button", name="近 18 個月").click()
+    expect_period(start, end, 18, last)
     expect(indicator).to_contain_text(f"已篩選 {start.input_value()} 至 {end.input_value()}")
     toggle.click()
-    frame.get_by_role("tab", name="趨勢圖").click()
+    expect(settings.get_by_role("button", name="近 18 個月")).to_have_attribute("aria-pressed", "true")
+    if preview:
+        page.screenshot(path=preview / "ivi-settings.png")
+    toggle.click()
+    chart.click()
     expect(indicator).to_be_visible()
     expect(start).to_be_hidden()
+    expect(presets.get_by_role("button", name="18 個月")).to_have_attribute("aria-pressed", "true")
+    expect(va).to_have_count(4)
+    expect(injections).to_have_count(1)
+    for title, months, count in (("3 年", 36, 1), ("5 年", 60, 2)):
+        button = presets.get_by_role("button", name=title)
+        button.click()
+        expect_period(start, end, months, last)
+        expect(va).to_have_count(6)
+        expect(injections).to_have_count(count)
+        timeline.click()
+        expect(frame.locator(".rt-day")).to_have_count(2 + count)
+        chart.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+    presets.get_by_role("button", name="全部", exact=True).click()
+    expect(indicator).to_have_count(0)
+    presets.get_by_role("button", name="18 個月").click()
+    expect(va).to_have_count(4)
+    expect(injections).to_have_count(1)
     toggle.click()
     expect(settings.get_by_role("button", name="近 18 個月")).to_have_attribute("aria-pressed", "true")
     settings.get_by_role("button", name="全部歷史").click()
@@ -346,9 +388,10 @@ def check_display_range(page, frame, preview=None):
     toggle.click()
     indicator.get_by_role("button", name="清除日期篩選").click()
     expect(indicator).to_have_count(0)
-    frame.get_by_role("tab", name="影像時間軸").click()
+    timeline.click()
     expect(start).to_have_value("")
     expect(end).to_have_value("")
+    expect(frame.locator(".rt-day")).to_have_count(4)
 
 
 def check_range_dialog(page, frame, queue, *, all_history=False):
@@ -371,19 +414,12 @@ def check_range_dialog(page, frame, queue, *, all_history=False):
             expect(end).to_have_value(initial[1])
         else:
             # An unfiltered view of all downloaded visits never implies a full-history crawl.
-            expect_period(18)
+            expect_period(start, end, 18, date.fromisoformat(end.get_attribute("max")))
             expect(dialog.locator("#r-range-warning")).to_be_hidden()
-
-    def expect_period(months):
-        last = date.fromisoformat(end.get_attribute("max"))
-        year, month = divmod(last.year * 12 + last.month - 1 - months, 12)
-        first = date(year, month + 1, min(last.day, calendar.monthrange(year, month + 1)[1]))
-        expect(start).to_have_value(first.isoformat())
-        expect(end).to_have_value(last.isoformat())
 
     def preset(name, months):
         dialog.get_by_role("button", name=name, exact=True).click()
-        expect_period(months)
+        expect_period(start, end, months, date.fromisoformat(end.get_attribute("max")))
 
     def unchanged():
         expect(visible_start).to_have_value(initial[0])
@@ -461,6 +497,7 @@ def check_background(page, frame, queue, preview):
     expect(action).to_have_text("繼續")
     expect(first).to_contain_text("已暫停")
     # The single-patient manual refresh publishes partial results without resuming the batch.
+    frame.get_by_role("button", name="清除日期篩選").click()
     check_range_dialog(page, frame, queue)
     expect(frame.locator("#r-progress")).to_be_visible()
     expect(action).to_be_disabled()
@@ -493,8 +530,9 @@ def check_background(page, frame, queue, preview):
         frame.locator("#r-range").get_by_role("button", name="近 3 年", exact=True).click()
         page.screenshot(path=preview / "ivi-range.png")
         frame.locator("#r-range-cancel").click()
-    period = queue.period
+    calls, reads, period = queue.calls.copy(), queue.reads.copy(), queue.period
     check_display_range(page, frame, preview)
+    assert (queue.calls, queue.reads) == (calls, reads)
     assert queue.period is period
     with page.expect_response(queue.url + "queue"):
         frame.locator("#r-today").click()
@@ -683,6 +721,19 @@ def check_layout(page, iframe, mode, preview):
         if preview and width in {1440, 390}:
             page.screenshot(path=preview / f"ivi-{mode}-{width}.png", full_page=width == 390)
         if width == 390:
+            frame.get_by_role("tab", name="趨勢圖").click()
+            presets = frame.get_by_role("group", name="趨勢圖顯示區間")
+            presets.get_by_role("button", name="18 個月").click()
+            edge = frame.locator('.tr-edges button[data-direction="before"][data-eye="OD"]')
+            expect(edge).to_be_visible()
+            assert frame.locator(".rt-trends").evaluate("""el => el.scrollWidth <= el.clientWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth + 1""")
+            if preview:
+                page.screenshot(path=preview / f"ivi-{mode}-trend-{width}.png")
+            edge.click()
+            expect(frame.locator(".tr-plot .tr-ivi")).to_have_count(2)
+            expect(frame.locator('.tr-plot .tr-point[data-metric="VA"]')).to_have_count(6)
+            frame.get_by_role("tab", name="影像時間軸").click()
             toggle = frame.locator(".rt-settings-toggle")
             toggle.click()
             settings = frame.locator(".rt-settings")

@@ -1,4 +1,5 @@
 """Run python tools/retina_trend_smoke.py with Playwright and Edge, using only synthetic data."""
+from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -7,17 +8,9 @@ STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
 OCT, COLOR, FAG = "Microsonography", "Fundus Color Photo Picture, eac", "FAG"
 
 
-def _fixture(supports_cst):
+def _dates(readings):
     dates = []
-    for day, va, exam, cst in [
-        ("2023-12-29", "0.9", None, None),  # Outside the chosen period.
-        ("2024-01-01", "0.5 c glasses", OCT, 312),
-        ("2024-01-08", "0.7", None, None),
-        ("2024-01-12", "CF", COLOR, None),
-        ("2024-01-16", "HM", FAG, None),
-        ("2024-01-21", "0.2", None, None),  # Folded in the timeline before opening.
-        ("2024-01-29", "0.8", OCT, 287),
-    ]:
+    for day, va, exam, cst in readings:
         acuity = [{"id": day + "-OD", "eye": "OD", "va": va, "vacc": ""}]
         if cst:
             acuity.append({"id": day + "-OS", "eye": "OS", "va": "0.4", "vacc": ""})
@@ -28,6 +21,19 @@ def _fixture(supports_cst):
             item = {"id": day + "-scan", "eye": "OD", "mime": "image/png", "metrics": metrics}
             reports.append({"id": day + "-report", "name": exam, "images": [item]})
         dates.append({"date": day, "acuity": acuity, "reports": reports})
+    return dates
+
+
+def _fixture(supports_cst):
+    dates = _dates([
+        ("2023-12-29", "0.9", None, None),  # Outside the chosen period.
+        ("2024-01-01", "0.5 c glasses", OCT, 312),
+        ("2024-01-08", "0.7", None, None),
+        ("2024-01-12", "CF", COLOR, None),
+        ("2024-01-16", "HM", FAG, None),
+        ("2024-01-21", "0.2", None, None),  # Folded in the timeline before opening.
+        ("2024-01-29", "0.8", OCT, 287),
+    ])
     event = {"date": "2024-01-08", "eye": "OD", "id": "test-ivi", "drug": "E8",
              "billing": "E2", "sources": ["SOAP"], "warning": "請核對眼別"}
     other = {"date": "2024-01-08", "eye": "OS", "id": "other-ivi", "drug": "V", "sources": ["SOAP"]}
@@ -35,13 +41,16 @@ def _fixture(supports_cst):
             "events": [event, other], "supports_cst": supports_cst}
 
 
-def _open(page, supports_cst, fixture=None):
+def _load(page):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
     for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
     for name in ("clinical-ui.js", "retina-trend.js", "retina.js"):
         page.add_script_tag(path=STATIC / name)
+
+
+def _mount(page, fixture):
     page.evaluate("""data => {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
@@ -50,13 +59,18 @@ def _open(page, supports_cst, fixture=None):
             ctx.fillText(row.date, 8, 20);
             report.images[0].url = canvas.toDataURL();
         }
-        RetinaTimeline.mount(document.querySelector("#r-content"), data);
-    }""", fixture or _fixture(supports_cst))
-    # Download boundaries in the source data must not hide older locally available visits.
-    expect(page.locator('.rt-day[data-date="2023-12-29"]')).to_be_visible()
-    expect(page.locator(".rt-range-applied")).to_have_count(0)
+        window.timeline = RetinaTimeline.mount(document.querySelector("#r-content"), data);
+    }""", fixture)
+
+
+def _open(page, supports_cst, fixture=None):
+    _load(page)
+    _mount(page, fixture or _fixture(supports_cst))
     settings = page.get_by_role("button", name="顯示設定", exact=True)
     settings.click()
+    page.get_by_role("button", name="全部歷史", exact=True).click()
+    expect(page.locator('.rt-day[data-date="2023-12-29"]')).to_be_visible()
+    expect(page.locator(".rt-range-applied")).to_have_count(0)
     page.get_by_label("開始日期", exact=True).fill("2024-01-01")
     page.get_by_label("結束日期", exact=True).fill("2024-01-31")
     settings.click()
@@ -73,6 +87,82 @@ def _open(page, supports_cst, fixture=None):
     panel = page.get_by_role("tabpanel", name="趨勢圖")
     expect(panel).to_be_visible()
     return panel
+
+
+def _ranges(page):
+    _load(page)
+    recent, three, five = page.evaluate("[18,36,60].map(n=>RetinaTimeline.recent(n))")
+    start, end = recent["start"], recent["end"]
+    before = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+    oldest = (date.fromisoformat(five["start"]) - timedelta(days=1)).isoformat()
+    events = [{"id": day, "date": day, "eye": eye, "drug": drug} for day, eye, drug in [
+        (oldest, "", "L"), (five["start"], "OU", "V"), (three["start"], "OD", "L"),
+        (before, "OD", "E2"), (start, "OD", "V"), (end, "OS", "E8"),
+    ]]
+    days = [event["date"] for event in events]
+    events.append({"id": "excluded", "date": before, "eye": "OD", "drug": "V", "excluded": True})
+    _mount(page, {"mrn": "RANGES", "start": oldest, "end": end, "events": events,
+                  "dates": _dates((day, "0.8", OCT, 287) for day in days)})
+    expect(page.locator(".rt-day")).to_have_count(2)
+    page.get_by_role("tab", name="趨勢圖").click()
+    chart = page.get_by_role("tabpanel", name="趨勢圖")
+    shortcuts = chart.get_by_role("group", name="趨勢圖顯示區間")
+    plot = chart.locator(".tr-plot")
+    edges = chart.locator(".tr-edges")
+    prev = edges.locator('button[data-direction="before"][data-eye="OD"]')
+    following = edges.locator('button[data-direction="after"][data-eye="OS"]')
+
+    def check_period(label, period, n):
+        expect(shortcuts.locator('[aria-pressed="true"]')).to_have_text(label)
+        assert page.evaluate("timeline.getRange()") == period
+        for selector in ('.tr-point[data-metric="VA"][data-eye="OD"]', '.tr-point[data-metric="CST"]',
+                         ".tr-exam", ".tr-ivi"):
+            assert plot.locator(selector).evaluate_all("ns=>ns.map(n=>n.dataset.date)") == days[-n:]
+
+    check_period("18 個月", recent, 2)
+    expect(chart.get_by_role("group", name="區間外另有 IVI")).to_be_visible()
+    expect(edges.locator("button")).to_have_count(3)
+    for text in (before, "IVI-E2", "3 針"):
+        expect(prev).to_contain_text(text)
+    both = edges.locator('button[data-eye="OS"]')
+    expect(both).to_contain_text(five["start"])
+    expect(both).to_contain_text("1 針")
+    expect(edges.locator('button[data-eye="unknown"]')).to_contain_text("1 筆")
+    eyes = page.locator(".rt-eyes")
+    eyes.get_by_text("OD", exact=True).click()
+    expect(edges.locator("button")).to_have_count(1)
+    expect(prev).to_contain_text("3 針")
+    eyes.get_by_text("OU", exact=True).click()
+    chart.get_by_title("放大時間軸").click()
+    expect(chart.get_by_role("button", name="還原縮放")).to_be_enabled()
+    for label, period, count in (("3 年", three, 4), ("5 年", five, 5),
+                                 ("全部", {"start": "", "end": ""}, 6), ("18 個月", recent, 2)):
+        shortcuts.get_by_role("button", name=label, exact=True).click()
+        check_period(label, period, count)
+        expect(chart.get_by_role("button", name="還原縮放")).to_be_disabled()
+        if label == "全部":
+            expect(edges).to_be_hidden()
+
+    # Both edges must work even without any points or a selected date in the custom interval.
+    inner_start = (date.fromisoformat(start) + timedelta(days=1)).isoformat()
+    inner_end = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+    page.evaluate("([a,b])=>timeline.setRange(a,b)", [inner_start, inner_end])
+    expect(chart.locator(".rt-blank")).to_be_visible()
+    expect(shortcuts.locator('[aria-pressed="true"]')).to_have_count(0)
+    expect(prev).to_contain_text(start)
+    expect(following).to_contain_text(end)
+    expect(following).to_contain_text("IVI-E8")
+    following.click()
+    expect(chart.get_by_label("趨勢圖日期")).to_have_value(end)
+    expect(following).to_have_count(0)
+    prev.press("Enter")
+    expect(chart.get_by_label("趨勢圖日期")).to_have_value(start)
+    check_period("18 個月", recent, 2)
+    prev.click()
+    expect(chart.get_by_label("趨勢圖日期")).to_have_value(before)
+    page.get_by_role("tab", name="影像時間軸").click()
+    expect(page.locator(".rt-day")).to_have_count(3)
+    expect(page.locator(f'.rt-day[data-date="{before}"]')).to_be_visible()
 
 
 def _verify(page):
@@ -98,8 +188,8 @@ def _verify(page):
     expect(va).to_have_count(3)
     expect(plot.locator('.tr-point[data-eye="OS"]')).to_have_count(0)
     positions = []
-    for date, value in (("01", "0.5"), ("08", "0.7"), ("29", "0.8")):
-        point = plot.locator(f'.tr-point[data-metric="VA"][data-eye="OD"][data-date="2024-01-{date}"]')
+    for day, value in (("01", "0.5"), ("08", "0.7"), ("29", "0.8")):
+        point = plot.locator(f'.tr-point[data-metric="VA"][data-eye="OD"][data-date="2024-01-{day}"]')
         expect(point).to_have_attribute("data-value", value)
         positions.append(point.evaluate(
             "node => {const r = node.getBoundingClientRect(); return r.left + r.width / 2}"))
@@ -248,10 +338,11 @@ def main():
             page.on("pageerror", lambda error: failures.append(str(error)))
             _verify(page)
             _scales(page)
+            _ranges(page)
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: Snellen and logMAR axes, low vision labels, CST reference, eye filters, report and IVI navigation")
+    print("PASS: date ranges, IVI edge navigation, Snellen and logMAR, CST, eye filters and report navigation")
 
 
 if __name__ == "__main__":

@@ -244,6 +244,9 @@ def _trend(page, preview):
     expect(timeline).to_have_attribute("aria-selected", "true")
     chart.click()
     expect(page.locator("#timeline")).to_be_hidden()
+    # The portable chart is limited to the selection, even for visits older than 18 months.
+    expect(page.get_by_role("group", name="趨勢圖顯示區間")).to_have_count(0)
+    expect(page.locator(".tr-edges button")).to_have_count(0)
     expect(page.locator(".tr-ivi")).to_have_count(6)
     expect(page.locator(".tr-exam")).to_have_count(3)
     expect(page.locator('.tr-point[data-metric="VA"]')).to_have_count(6)

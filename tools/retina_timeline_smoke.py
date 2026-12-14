@@ -885,14 +885,27 @@ def _incremental(page):
     page.get_by_role("tab", name="影像時間軸").click()
     expect(page.locator(".rt-day").last).to_contain_text("VA 0.32")
     assert page.evaluate("latest.isConnected && thumbnail.isConnected")
-    # Adding a previously missing older event must also update later IVI intervals.
+    # A late historical result updates IVI counts without widening the chosen display or export.
     page.evaluate("""() => {
+      caseView.dates.push({date:"2024-02-17",acuity:[{id:"old-va",eye:"OD",va:"0.13"}],reports:[]});
       caseView.events.push({id:"earlier",date:"2024-02-17",eye:"OD",drug:"E2"});
       timeline.update(caseView);
     }""")
+    old_day = page.locator('.rt-day[data-date="2024-02-17"]')
+    expect(old_day).to_have_count(0)
+    prior = page.locator(".rt-notices button").filter(has_text="OD")
+    expect(prior).to_contain_text("延伸至前次 2024-02-17")
+    expect(prior).to_contain_text("IVI-E2 · 區間前共 2 針")
+    selected_items = _export(page)
+    assert "old-va" not in selected_items["acuity"] and "earlier" not in selected_items["events"]
     expect(latest.locator('.rt-injection[data-eye="OD"] .rt-number')).to_have_text("#4")
     expect(selected).not_to_be_checked()
     expect(latest.locator('.rt-exam[data-eye="OD"] .rt-num')).to_contain_text("2 / 2")
+    prior.click()
+    expect(old_day).to_contain_text("VA 0.13")
+    expect(prior).to_contain_text("2024-02-01")
+    expect(prior).to_contain_text("IVI-V · 區間前共 1 針")
+    expect(selected).not_to_be_checked()
     # Exercise viewport mounting, keyboard/pager state and offscreen selections.
     page.evaluate("""() => {
       const report=caseView.dates[0].reports.find(r=>r.name==="Microsonography");

@@ -46,8 +46,9 @@ def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
             images[5].metrics = [cst("OD",301,true)];
         }
         const report = {id:"report", name, time:"09:37", images};
-        const data = {mrn:"DEMO", supports_cst, start:"2024-04-01", end:"2024-04-30", events:[],
-                      dates:[{date:"2024-04-25", reports:[report], acuity:[]}]};
+        const period = RetinaTimeline.recent();
+        const data = {mrn:"DEMO", supports_cst, ...period, events:[],
+                      dates:[{date:period.end, reports:[report], acuity:[]}]};
         window.scans = images;
         window.saved = [];
         RetinaTimeline.mount(document.querySelector("#r-content"), data, {

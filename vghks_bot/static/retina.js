@@ -34,6 +34,7 @@ window.RetinaTimeline = (() => {
     now.setUTCDate(Math.min(day, now.getUTCDate()));
     return { start: now.toISOString().slice(0,10), end };
   }
+  const displayPeriod = months => months ? recent(months) : {start:"",end:""};
   function el(tag, cls = "", text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -172,6 +173,19 @@ window.RetinaTimeline = (() => {
     root.setAttribute("aria-label", "IVI 分析");
     const tools = box("rt-tools"), notices = box("rt-notices"), timeline = box("rt-timeline");
     const chart = box("rt-trends");
+    const rangeButtons = box("tr-ranges"), edges = box("tr-edges");
+    rangeButtons.setAttribute("role","group");
+    rangeButtons.setAttribute("aria-label","趨勢圖顯示區間");
+    edges.setAttribute("role","group");
+    edges.setAttribute("aria-label","區間外另有 IVI");
+    for (const [months,label] of [[18,"18 個月"],[36,"3 年"],[60,"5 年"],[0,"全部"]]) {
+      const button = action(label,()=>{
+        const {start,end} = displayPeriod(months);
+        setRange(start,end);
+      });
+      button.dataset.months = months;
+      rangeButtons.append(button);
+    }
     const panels = [timeline,chart], tabs = box("rt-tabs");
     const tabId = "rt-"+(++instance);
     tabs.setAttribute("role","tablist");
@@ -384,8 +398,8 @@ window.RetinaTimeline = (() => {
         observer?.disconnect();
         board.replaceChildren();
         filter = {
-          // The downloaded range can be narrower than the accumulated local history.
-          start:"", end:"",
+          // Historical VA and injection evidence can predate the requested exam period.
+          ...recent(),
           eye:"all", desc:true, first:true, previous:true, origin:"", acuity:true, injections:true,
           hiddenDates:new Set(), collapsed:defaultFolds()
         };
@@ -428,6 +442,7 @@ window.RetinaTimeline = (() => {
       const active = (data.events || []).filter(event => !event.excluded && validDate(event.date)).sort(byDate);
       for (const event of active) at(event.date).events.push(event);
       history = Object.fromEntries(sides.map(side => [side, active.filter(event => forEye(event,side))]));
+      history[""] = active.filter(event=>!known(event.eye));
       eventById = new Map(active.map(item=>[item.id,item]));
       intervalByEye = Object.fromEntries(sides.map(side=>[side,indexIntervals(history[side])]));
       dates = [...records.values()].sort(byDate);
@@ -466,7 +481,7 @@ window.RetinaTimeline = (() => {
         events:filter.injections ? row.events.filter(eyeShown) : []
       };
     }
-    function setRange(start, end) {
+    function setRange(start, end, targetDate) {
       if (start && end && start > end) {
         tell("開始日不能晚於結束日。", true);
         renderTools();
@@ -474,6 +489,8 @@ window.RetinaTimeline = (() => {
       }
       filter.start = start;
       filter.end = end;
+      if (targetDate) filter.hiddenDates.delete(targetDate);
+      trend?.setPeriod(targetDate);
       tell("");
       render(true);
     }
@@ -989,6 +1006,7 @@ window.RetinaTimeline = (() => {
     function renderTrend() {
       if (trend) return trend.refresh();
       trend = window.RetinaTrend.mount(chart,{
+        rangeButtons, edges,
         rows:()=>dates.filter(row=>inRange(row.date) && !filter.hiddenDates.has(row.date)),
         eye:()=>filter.eye, supportsCst:data.supports_cst!==false,
         getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage,
@@ -1000,6 +1018,7 @@ window.RetinaTimeline = (() => {
     }
     function renderTools() {
       const images = activePanel===timeline;
+      notices.hidden = !images;
       for (const [i,panel] of panels.entries()) {
         const selected = panel===activePanel;
         panel.hidden = !selected;
@@ -1040,6 +1059,10 @@ window.RetinaTimeline = (() => {
       if (data.issues?.length)
         actions.append(action("",showIssues,"rt-data-info","資料缺漏與核對提示（"+data.issues.length+"）"));
       const period = recent();
+      for (const button of rangeButtons.children) {
+        const range = displayPeriod(Number(button.dataset.months));
+        button.setAttribute("aria-pressed",String(filter.start===range.start && filter.end===range.end));
+      }
       const recentOnly = action("近 18 個月",()=>setRange(period.start,period.end));
       const allDates = action("全部歷史",()=>setRange("",""));
       const limited = !!(filter.start || filter.end);
@@ -1101,25 +1124,40 @@ window.RetinaTimeline = (() => {
     }
     function renderNotices() {
       notices.replaceChildren();
+      edges.replaceChildren();
       if (!filter.start && !filter.end) return;
-      const outside = (data.events || []).filter(e=>eyeShown(e) && !e.excluded && validDate(e.date) && !inRange(e.date)).sort(byDate);
-      if (outside.length) {
-        const alert = box("rt-row rt-alert",el("strong","","區間外另有 IVI"));
-        for (const before of [true,false]) {
-          const items = outside.filter(e=>before ? e.date < filter.start : e.date > filter.end);
-          if (before) items.reverse();
-          const seen = new Set();
-          for (const item of items) {
-            const targets = item.eye === "OU" ? sides : [known(item.eye)];
-            if (targets.every(side=>seen.has(side))) continue;
-            targets.forEach(side=>seen.add(side));
-            const title = (before ? "延伸至前次 " : "延伸至下次 ") + item.date + " · " +
-              eyeName(item.eye) + (item.drug ? " IVI-"+item.drug : "") + (item.warning ? " ⚠" : "");
-            alert.append(action(title,()=>setRange(before?item.date:filter.start,before?filter.end:item.date)));
-          }
+      const alert = box("rt-row rt-alert",el("strong","","區間外另有 IVI"));
+      const eyes = filter.eye==="all" ? [...sides,""] : [filter.eye];
+      for (const before of [true,false]) {
+        const limit = before ? filter.start : filter.end;
+        if (!limit) continue;
+        const direction = before ? "before" : "after";
+        const group = box("tr-edge tr-"+direction);
+        // The same sorted, non-excluded history drives injection numbers and both views.
+        for (const side of eyes) {
+          const items = history[side].filter(e=>before ? e.date<limit : e.date>limit);
+          if (!items.length) continue;
+          const item = before ? items.at(-1) : items[0];
+          const count = "共 "+items.length+(side ? " 針" : " 筆");
+          const drug = (item.drug ? " IVI-"+item.drug : " 藥物待核對")+(item.warning ? " ⚠" : "");
+          const title = (before ? "延伸至前次 " : "延伸至下次 ")+item.date+" · "+eyeName(side)+drug+
+            (before ? " · 區間前" : " · 區間後")+count;
+          const extend = ()=>setRange(before ? item.date : filter.start,before ? filter.end : item.date,item.date);
+          alert.append(action(title,extend));
+          const button = action("",extend,"",title);
+          button.dataset.direction = direction;
+          button.dataset.eye = side || "unknown";
+          button.append(el("strong",side ? "tr-"+side.toLowerCase() : "",side || eyeName(side)),
+            count+" · "+item.date+drug);
+          group.append(button);
         }
-        notices.append(alert);
+        if (!group.childElementCount) continue;
+        const label = el("strong","",before ? "← 區間前 IVI" : "區間後 IVI →");
+        if (before) group.prepend(label);
+        else group.append(label);
+        edges.append(group);
       }
+      if (edges.childElementCount) notices.append(alert);
     }
 
     // Default to the current view, including every carousel page. Keep explicit

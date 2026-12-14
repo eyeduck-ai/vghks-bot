@@ -127,7 +127,7 @@ window.RetinaTrend = (() => {
   }
   function mount(panel,api) {
     let days = [], chosen, zoom = 1, coords = [], focusLine, hoverLine, log = false;
-    let drawnWidth=0;
+    let drawnWidth=0, targetDate;
     const flags = {VA:api.supportsVa!==false,CST:!!api.supportsCst};
     const measures = box("tr-measures");
     if (flags.VA && flags.CST) for (const kind of ["VA","CST"]) {
@@ -154,8 +154,9 @@ window.RetinaTrend = (() => {
     const caption = el("span","tr-caption");
     const minus = button("−",()=>resizeZoom(zoom/2),"縮小時間軸");
     const plus = button("＋",()=>resizeZoom(zoom*2),"放大時間軸");
-    const fit = button("全期",()=>resizeZoom(1),"顯示完整期間");
+    const fit = button(api.rangeButtons ? "還原縮放" : "全期",()=>resizeZoom(1),"顯示完整期間");
     const toolbar = box("tr-toolbar",measures,units,caption,box("tr-zoom",minus,fit,plus));
+    if (api.rangeButtons) toolbar.prepend(api.rangeButtons);
     const axis = svg("svg",{class:"tr-axis",width:68,"aria-hidden":"true"});
     const plot = svg("svg",{class:"tr-plot",role:"group","aria-label":"依實際日期排列的量測、IVI 與檢查"});
     const scroll = box("tr-scroll",plot);
@@ -173,8 +174,9 @@ window.RetinaTrend = (() => {
     const cstKey=el("span","","CST 空心為 OCR 候選，實心為已核對");
     if (api.supportsCst) legend.append(cstKey);
     const empty = box("rt-blank","目前眼別與日期範圍沒有可繪製的資料。");
-    const content = box("tr-content",box("tr-chart",stage,legend),aside);
-    panel.append(toolbar,content,empty);
+    const graph = box("tr-chart",stage,legend,empty);
+    if (api.edges) graph.prepend(api.edges);
+    panel.append(toolbar,box("tr-content",graph,aside));
     const titleOf = e=>(api.drugs[e.drug] || "藥物待核對")+" "+sideLabel(e.eye)+(e.warning?" ⚠":"");
     const vaText = v=>{
       if (v.value===null) return v.raw;
@@ -235,9 +237,11 @@ window.RetinaTrend = (() => {
     function refresh() {
       if (panel.hidden) return;
       days=visits(api,api.eye());
-      chosen=days.find(day=>day.date===chosen?.date) || (api.initialDay==="first" ? days[0] : days.at(-1));
+      const date=targetDate || chosen?.date;
+      chosen=days.find(day=>day.date===date) || (api.initialDay==="first" ? days[0] : days.at(-1));
+      targetDate=undefined;
       calendarPicker.replaceChildren(...days.map(day=>new Option(day.date,day.date)));
-      content.hidden=!days.length;
+      stage.hidden=legend.hidden=aside.hidden=!days.length;
       empty.hidden=!!days.length;
       caption.textContent=days.length ? days[0].date+" — "+days.at(-1).date+" · "+days.length+" 個日期" : "";
       if (!days.length) {
@@ -476,7 +480,12 @@ window.RetinaTrend = (() => {
     });
     observer.observe(scroll);
     refresh();
-    return {refresh,destroy() {
+    // A range change should fit the new period. Background updates keep the current zoom.
+    function setPeriod(date) {
+      zoom=1;
+      targetDate=date;
+    }
+    return {refresh,setPeriod,destroy() {
       observer.disconnect();
       panel.removeEventListener("keydown",navigate);
       panel.replaceChildren();
