@@ -179,7 +179,9 @@ class SheetManagementTests(unittest.TestCase):
         self.assertEqual(entries(sheet), [])
         self.assertEqual(sheet.get("protectedRanges", []), [])
         cols = header_columns(sheet)
-        self.assertTrue(all(sheet["column_widths"][cols[label]]["hiddenByUser"] for label in (EVENT_ID_HEADER, SYNC_ID_HEADER)))
+        self.assertNotIn(EVENT_ID_HEADER, cols)
+        self.assertTrue(sheet["column_widths"][cols[SYNC_ID_HEADER]]["hiddenByUser"])
+        self.assertFalse(sheet["column_widths"][cols["屈光數據"]]["hiddenByUser"])
 
     def test_new_month_keeps_conditional_rules_and_only_header_height_without_patients(self):
         source = self.client.book["sheets"][0]

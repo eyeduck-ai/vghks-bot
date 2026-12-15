@@ -38,7 +38,7 @@ ARCHIVE_HEADER_ROW = 5
 MONTH_HEADER, DATE_ROW, PATIENT_ROW = "MONTH_HEADER", "DATE_HEADER", "PATIENT"
 REQUIRED = (DATE_HEADER, "醫院", "病歷號", "姓名", "TEL", "GA", "側別", "診斷", "Grade", "術式",
             "IOL", "IOL Target", "IOL Final", "Axis", "Plan", "心得", "SN", "CDE", "Energy Time",
-            "Energy %", "屈光數據", EVENT_HEADER, SYNC_ID_HEADER)
+            "Energy %", "屈光數據", SYNC_ID_HEADER)
 _DYNAMIC = re.compile(r"\b(?:INDIRECT|OFFSET|IMPORTRANGE)\s*\(", re.I)
 
 
@@ -61,6 +61,8 @@ def _cell(row, index):
 
 
 def _text(row, columns, label):
+    if label == EVENT_HEADER and label not in columns:
+        return ""
     return cell_text(_cell(row, columns[label])).strip()
 
 
@@ -307,7 +309,7 @@ def _source(sheet, month):
             if uid or event or any(cell.get("userEnteredValue") for cell in row):
                 raise ValueError(f"{month}!{index + 1} 有無法分類的人工內容／識別碼，不能封存。")
         for label in (SYNC_ID_HEADER, EVENT_HEADER):
-            if _cell(row, columns[label]).get("userEnteredValue", {}).get("formulaValue"):
+            if label in columns and _cell(row, columns[label]).get("userEnteredValue", {}).get("formulaValue"):
                 raise ValueError("永久識別欄不能是公式。")
         kinds.append(DATE_ROW if kind == "day" else PATIENT_ROW if kind == "patient" else "")
         patients += kind == "patient"
@@ -605,6 +607,8 @@ def build_archive(book, months, today=None, transaction_id=None):
                     "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1}, "properties": wanted,
                     "fields": ",".join(wanted)}})
         for label in (EVENT_HEADER, SYNC_ID_HEADER, SOURCE_MONTH, ROW_TYPE):
+            if label not in cols:
+                continue
             col = cols[label]
             metadata[col]["hiddenByUser"] = True
             requests.append({"updateDimensionProperties": {"range": {"sheetId": target["properties"]["sheetId"],

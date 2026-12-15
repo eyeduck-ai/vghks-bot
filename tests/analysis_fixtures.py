@@ -487,9 +487,16 @@ class MemorySheets:
                 a, b = sheet(src["sheetId"]), sheet(dst["sheetId"])
                 extend(a, src["startRowIndex"])
                 extend(b, dst["rowIndex"])
-                row = copy.deepcopy(a["rows"][src["startRowIndex"]])
-                a["rows"][src["startRowIndex"]] = []
-                b["rows"][dst["rowIndex"]] = row
+                source = a["rows"][src["startRowIndex"]]
+                target = b["rows"][dst["rowIndex"]]
+                start, end = src.get("startColumnIndex", 0), src["endColumnIndex"]
+                offset = dst.get("columnIndex", 0)
+                while len(source) < end:
+                    source.append({})
+                while len(target) < offset + end - start:
+                    target.append({})
+                target[offset:offset + end - start] = copy.deepcopy(source[start:end])
+                source[start:end] = [{} for _ in range(end - start)]
             else:
                 raise AssertionError("Unsupported test request " + str(request))
         self.book = book

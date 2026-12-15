@@ -139,6 +139,11 @@ class StablePlannerTests(unittest.TestCase):
 
     def test_explicit_destination_moves_without_selecting_date_and_keeps_ids(self):
         client = setup_book()
+        # Existing legacy sheets still support native moves carrying both IDs.
+        target = copy.deepcopy(client.book["sheets"][0])
+        target["properties"].update(sheetId=701, title="202610")
+        target["rows"] = [target["rows"][0]]
+        client.book["sheets"].append(target)
         uid = uid_at(client.book["sheets"][0], 5)
         p = proposal()
         p.update(target_sync_id=uid, selected_fields=["iol"], destination={"date": "2026-10-09", "hospital": "聯醫"})
@@ -149,6 +154,55 @@ class StablePlannerTests(unittest.TestCase):
         row = next(e["row"] for e in entries(new) if e["kind"] == "patient")
         self.assertEqual((cell_text(row[0]), cell_text(row[22]), row[15]["note"]), ("08:15", "event-keep", "manual cell note"))
         self.assertEqual(len(scan_identities(client.book)["by_id"][uid]), 1)
+
+    def test_new_month_cannot_discard_an_unmigrated_binding_or_manual_note(self):
+        for content in (literal("event-keep"), {"note": "人工確認"}, {"userEnteredValue": {"formulaValue": '=""'}}):
+            with self.subTest(content=content):
+                client = setup_book()
+                source = client.book["sheets"][0]
+                source["rows"][5][22] = content
+                p = proposal()
+                p.update(target_sync_id=uid_at(source, 5), destination={"date": "2026-10-09", "hospital": "聯醫"})
+                before = client.read()
+                with self.assertRaisesRegex(ValueError, "CalendarEventId"):
+                    Planner(client.read(), client.key, [p]).build()
+                self.assertEqual(client.read(), before)
+
+    def test_native_move_maps_only_optional_event_column_and_preserves_trailing_manual_cells(self):
+        for legacy_source, legacy_target in ((False, False), (True, False), (False, True)):
+            with self.subTest(legacy_source=legacy_source, legacy_target=legacy_target):
+                client = setup_book()
+                source = client.book["sheets"][0]
+                source["rows"][5][22] = {}
+                source["rows"][0].append(literal("人工追蹤"))
+                source["rows"][5].append({"note": "人工註記", "userEnteredValue": {"formulaValue": "=2+3"}})
+                source["properties"]["gridProperties"]["columnCount"] += 1
+                if legacy_target:
+                    target = copy.deepcopy(source)
+                    target["properties"].update(sheetId=701, title="202610")
+                    target["rows"] = [target["rows"][0]]
+                    client.book["sheets"].append(target)
+                if not legacy_source:
+                    for row in source["rows"]:
+                        del row[22:23]
+                    del source["column_widths"][22]
+                    source["properties"]["gridProperties"]["columnCount"] -= 1
+                uid, manual = uid_at(source, 5), copy.deepcopy(source["rows"][5][-1])
+                p = proposal()
+                p.update(target_sync_id=uid, destination={"date": "2026-10-09", "hospital": "聯醫"})
+                self.execute(client, [p])
+                target = client.book["sheets"][-1]
+                cols = header_columns(target)
+                self.assertEqual(EVENT_ID_HEADER in cols, legacy_target)
+                row = next(e["row"] for e in entries(target) if e["kind"] == "patient")
+                self.assertEqual(cell_text(row[cols[SYNC_ID_HEADER]]), uid)
+                self.assertEqual(row[cols["人工追蹤"]], manual)
+                self.assertEqual(row[15]["note"], "manual cell note")
+                self.assertEqual(cell_text(row[0]), "08:15")
+                self.assertEqual(len(scan_identities(client.book)["by_id"][uid]), 1)
+                if legacy_target:
+                    self.assertFalse(cell_text(row[cols[EVENT_ID_HEADER]]))
+                self.assertNotIn(EVENT_ID_HEADER, header_columns(Planner(client.read(), client.key, []).new_month("202611")))
 
     def test_duplicate_same_day_hospital_requires_block_but_other_hospital_does_not(self):
         client = setup_book()
@@ -308,7 +362,8 @@ class FUDraftTests(unittest.TestCase):
         client.write(preview["requests"])
         sheet = next(s for s in client.book["sheets"] if s["properties"]["title"] == "FU")
         cols = header_columns(sheet)
-        for label in ("TEL", "Condition", "日期", "Plan", "心得", EVENT_ID_HEADER):
+        self.assertNotIn(EVENT_ID_HEADER, cols)
+        for label in ("TEL", "Condition", "日期", "Plan", "心得"):
             self.assertEqual(cell_text(sheet["rows"][1][cols[label]]), "")
         sheet["rows"][1][cols["Condition"]] = literal("manual details")
         sheet["rows"][1][cols["日期"]] = literal("2026/11/1")

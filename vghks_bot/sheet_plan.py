@@ -107,6 +107,54 @@ def occupied(row):
     return any(c.get("userEnteredValue") or c.get("note") or c.get("textFormatRuns") for c in row)
 
 
+def _without_event(cells, event_col):
+    """Omit exactly the legacy technical cell, including in ragged rows."""
+    return cells if event_col is None else cells[:event_col] + cells[event_col + 1:]
+
+
+def _event_column(sheet):
+    return header_columns(sheet).get(EVENT_ID_HEADER)
+
+
+def _project_cells(cells, source_event, target_event):
+    if source_event == target_event:
+        return cells
+    projected = _without_event(cells, source_event)
+    if target_event is not None and target_event < len(projected):
+        projected = projected[:target_event] + [{}] + projected[target_event:]
+    return projected
+
+
+def _month_rules(template, target, excluded):
+    """Map range boundaries around the omitted column without changing the source."""
+    rules = copy.deepcopy(template.get("conditionalFormats", []))
+    if excluded is None:
+        return rules
+    cols = header_columns(target)
+    for rule in rules:
+        # A copied two-ID alert would still inspect the old last column, which
+        # may now be a manual field or outside the new grid. Only rewrite the
+        # explicitly marked GAS system rule. Leave user formulas untouched.
+        condition = rule.get("booleanRule", {}).get("condition", {})
+        for value in condition.get("values", []):
+            if 'N("SURGERY_SYSTEM_CF_ORPHAN_ID")' in str(value.get("userEnteredValue", "")):
+                if SYNC_ID_HEADER not in cols:
+                    raise ValueError("請先準備刀表並補齊排程 ID，再建立新月份。")
+                mrn, name, uid = (column_name(cols[key]) for key in ("病歷號", "姓名", SYNC_ID_HEADER))
+                value["userEnteredValue"] = (
+                    f'=AND(LEN(TRIM(${mrn}2&""))=0,LEN(TRIM(${name}2&""))=0,'
+                    f'LEN(TRIM(${uid}2&""))>0,N("SURGERY_SYSTEM_CF_ORPHAN_ID")=0)')
+        ranges = []
+        for bounds in rule.get("ranges", []):
+            for key in ("startColumnIndex", "endColumnIndex"):
+                if bounds.get(key, 0) > excluded:
+                    bounds[key] -= 1
+            if bounds.get("startColumnIndex", 0) != bounds.get("endColumnIndex"):
+                ranges.append(bounds)
+        rule["ranges"] = ranges
+    return [rule for rule in rules if rule["ranges"]]
+
+
 def range_(sheet, row, start=0, end=None):
     return {"sheetId": sheet["properties"]["sheetId"], "startRowIndex": row, "endRowIndex": row + 1,
             "startColumnIndex": start, "endColumnIndex": end or sheet["properties"]["gridProperties"]["columnCount"]}
@@ -196,21 +244,22 @@ class Planner:
 
     def new_month(self, month):
         template = max(self.months, key=lambda s: s["properties"]["title"])
-        signature = self._signature(template)
-        if any(self._signature(sheet) != signature for sheet in self.months):
+        excluded = _event_column(template)
+        signature = self._schedule_layout(template)
+        if any(self._schedule_layout(sheet) != signature for sheet in self.months):
             raise ValueError("各月份欄位位置或人工欄位不同，請先對齊所有月表後再建立新月份。")
         used = {s["properties"]["sheetId"] for s in self.book["sheets"]}
         sid = secrets.randbelow(2**30) + 1
         while sid in used:
             sid = secrets.randbelow(2**30) + 1
-        width = template["properties"]["gridProperties"]["columnCount"]
+        width = template["properties"]["gridProperties"]["columnCount"] - int(excluded is not None)
         sheet = {"properties": {"sheetId": sid, "title": month,
                                "gridProperties": {"rowCount": max(1000, template["properties"]["gridProperties"]["rowCount"]),
                                                   "columnCount": width, "frozenRowCount": 1}},
-                 "rows": [copy.deepcopy(template["rows"][0])], "merges": []}
+                 "rows": [copy.deepcopy(_without_event(template["rows"][0], excluded))], "merges": []}
         self._header_widths[sid] = len(signature)
         self.requests.append({"addSheet": {"properties": copy.deepcopy(sheet["properties"])}})
-        widths = template.get("column_widths", [])
+        widths = _without_event(template.get("column_widths", []), excluded)
         sheet["column_widths"] = copy.deepcopy(widths)
         for col, dimensions in enumerate(widths):
             properties = {k: dimensions[k] for k in ("pixelSize", "hiddenByUser") if k in dimensions}
@@ -225,7 +274,7 @@ class Planner:
             self.requests.append({"updateDimensionProperties": {
                 "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
                 "properties": dimensions, "fields": "pixelSize"}})
-        rules = copy.deepcopy(template.get("conditionalFormats", []))
+        rules = _month_rules(template, sheet, excluded)
         if rules:
             sheet["conditionalFormats"] = rules
         has_source_reference = False
@@ -286,12 +335,8 @@ class Planner:
         next_group = next((e for e in groups if e["date"] and e["date"] > when), None)
         index = next_group["index"] if next_group else max(
             (i for i, r in enumerate(sheet["rows"]) if occupied(r)), default=0) + 1
-        template_sheet, template = next(((s, e["row"]) for s in self.months for e in entries(s)
-                         if e["kind"] == "day" and e["hospital"] == hospital), (sheet, []))
+        template = self._format_template(sheet, "day", hospital)
         width, cols = sheet["properties"]["gridProperties"]["columnCount"], columns(sheet)
-        # Use a template only when all headers align, including manual fields.
-        if self._signature(template_sheet) != self._signature(sheet):
-            template = []
         cells = [{k: copy.deepcopy(v) for k, v in cell_at(template, i).items()
                   if k in {"userEnteredFormat", "dataValidation"}} for i in range(width)]
         cells[cols["date"]]["userEnteredValue"] = {"numberValue": (date.fromisoformat(when) - date(1899, 12, 30)).days}
@@ -317,8 +362,7 @@ class Planner:
         return row, index
 
     def initialize_patient(self, sheet, row):
-        template = next((e["row"] for s in self.months for e in entries(s)
-                         if e["kind"] == "patient" and self._signature(s) == self._signature(sheet)), [])
+        template = self._format_template(sheet, "patient")
         width = sheet["properties"]["gridProperties"]["columnCount"]
         cells = [{k: copy.deepcopy(v) for k, v in cell_at(template, i).items()
                   if k in {"userEnteredFormat", "dataValidation"}} for i in range(width)]
@@ -342,25 +386,49 @@ class Planner:
         labels.extend([""] * max(0, width - len(labels)))
         return labels
 
-    def _signature(self, sheet):
-        return self.header_signature(sheet, self._header_widths.get(sheet["properties"]["sheetId"], 0))
+    def _schedule_layout(self, sheet):
+        labels = self.header_signature(sheet, self._header_widths.get(sheet["properties"]["sheetId"], 0))
+        return _without_event(labels, _event_column(sheet))
+
+    def _format_template(self, sheet, kind, hospital=None):
+        layout = self._schedule_layout(sheet)
+        for source in self.months:
+            if self._schedule_layout(source) != layout:
+                continue
+            for entry in entries(source):
+                if entry["kind"] == kind and (not hospital or entry["hospital"] == hospital):
+                    return _project_cells(entry["row"], _event_column(source), _event_column(sheet))
+        return []
 
     def move(self, source_sheet, source_row, target_sheet, header):
-        # PASTE_NORMAL preserves every manual/technical cell. Never attempt a
-        # partial remap when column positions drift between month templates.
-        if self._signature(source_sheet) != self._signature(target_sheet):
+        # Only the optional legacy column may differ. Keep native cut/paste for
+        # every clinical and manual field, including unlabelled columns.
+        source_event, target_event = _event_column(source_sheet), _event_column(target_sheet)
+        if (self._schedule_layout(source_sheet) != self._schedule_layout(target_sheet)
+                or source_event is not None and target_event is not None and source_event != target_event):
             raise ValueError("來源與目的月份欄位位置或人工欄位不同，請先對齊欄位後再搬移。")
+        if source_event is not None and target_event is None and occupied([cell_at(source_row, source_event)]):
+            raise ValueError("來源列仍有 CalendarEventId 或註記，請先完成日曆綁定移轉再搬移。")
         destination, _ = self.patient_slot(target_sheet, header)
         source_index, target_index = row_location(source_sheet, source_row), row_location(target_sheet, destination)
-        width = source_sheet["properties"]["gridProperties"]["columnCount"]
+        source_width = source_sheet["properties"]["gridProperties"]["columnCount"]
+        width = source_width + int(target_event is not None) - int(source_event is not None)
         if width > target_sheet["properties"]["gridProperties"]["columnCount"]:
             extra = width - target_sheet["properties"]["gridProperties"]["columnCount"]
             self.requests.append({"appendDimension": {"sheetId": target_sheet["properties"]["sheetId"],
                                                       "dimension": "COLUMNS", "length": extra}})
             target_sheet["properties"]["gridProperties"]["columnCount"] = width
-        self.requests.append({"cutPaste": {"source": range_(source_sheet, source_index, end=width),
-            "destination": {"sheetId": target_sheet["properties"]["sheetId"], "rowIndex": target_index, "columnIndex": 0},
-            "pasteType": "PASTE_NORMAL"}})
+        ranges = [(0, source_width, 0)]
+        if source_event != target_event:
+            split = source_event if source_event is not None else target_event
+            ranges = [(0, split, 0), (split + int(source_event is not None), source_width,
+                                     split + int(target_event is not None))]
+            source_row[:] = _project_cells(source_row, source_event, target_event)
+        for start, end, dest in ranges:
+            if start < end:
+                self.requests.append({"cutPaste": {"source": range_(source_sheet, source_index, start, end),
+                    "destination": {"sheetId": target_sheet["properties"]["sheetId"], "rowIndex": target_index,
+                                    "columnIndex": dest}, "pasteType": "PASTE_NORMAL"}})
         self.requests.append({"deleteDimension": {"range": {"sheetId": source_sheet["properties"]["sheetId"],
             "dimension": "ROWS", "startIndex": source_index, "endIndex": source_index + 1}}})
         target_sheet["rows"][target_index] = source_row
@@ -526,8 +594,7 @@ class Planner:
                 "can_apply": bool(self.watched) and all(i["status"] == "ready" for i in self.items)}
 
 
-FU_HEADERS = ("病歷號", "姓名", "TEL", "醫院", "Tag", "Condition", "日期", "Plan", "心得",
-              EVENT_ID_HEADER, SYNC_ID_HEADER)
+FU_HEADERS = ("病歷號", "姓名", "TEL", "醫院", "Tag", "Condition", "日期", "Plan", "心得", SYNC_ID_HEADER)
 
 
 class FUPlanner:
@@ -562,7 +629,7 @@ class FUPlanner:
                                   "fields": "userEnteredValue"}})
             self.structures.append("建立 FU 追蹤分頁")
         cols = header_columns(sheet)
-        missing = set(FU_HEADERS[:-2]) - set(cols)
+        missing = set(FU_HEADERS[:-1]) - set(cols)
         if missing:
             raise ValueError("FU 缺少欄位：" + "、".join(sorted(missing)))
         return sheet, ensure_identity_columns(sheet, self.requests)

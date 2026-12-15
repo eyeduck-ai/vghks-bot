@@ -54,10 +54,10 @@ METADATA_KEY = "vghks.sheet.management"
 STANDARD_HEADERS = (
     "日期／報到時間", "醫院", "病歷號", "姓名", "TEL", "GA", "側別", "診斷", "Grade", "術式",
     "IOL", "IOL Target", "IOL Final", "Axis", "Plan", "心得", "", "SN", "CDE", "Energy Time",
-    "Energy %", "屈光數據", EVENT_ID_HEADER, SYNC_ID_HEADER,
+    "Energy %", "屈光數據", SYNC_ID_HEADER,
 )
 STANDARD_WIDTHS = (115, 58, 76, 72, 96, 42, 46, 160, 82, 180, 96, 80, 76, 52, 260, 260,
-                   65, 65, 65, 90, 72, 180, 120, 120)
+                   65, 65, 65, 90, 72, 180, 120)
 PUBLIC_PLAN_FIELDS = {
     "id", "action", "params", "status", "spreadsheet_id", "created_at", "updated_at", "applied_at",
     "message", "changes", "issues", "stale", "phase", "can_apply", "can_finalize", "request_count",
@@ -200,7 +200,7 @@ def _standard_month(book, month):
     requests = [{"addSheet": {"properties": copy.deepcopy(sheet["properties"])}},
                 {"updateCells": {"range": range_(sheet, 0), "rows": [{"values": copy.deepcopy(sheet["rows"][0])}], "fields": CELL_FIELDS}}]
     for col, width in enumerate(STANDARD_WIDTHS):
-        dimensions = {"pixelSize": width, "hiddenByUser": col >= len(STANDARD_HEADERS) - 2}
+        dimensions = {"pixelSize": width, "hiddenByUser": STANDARD_HEADERS[col] == SYNC_ID_HEADER}
         sheet["column_widths"].append(dimensions)
         requests.append({"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1},
                         "properties": copy.deepcopy(dimensions), "fields": "pixelSize,hiddenByUser"}})
