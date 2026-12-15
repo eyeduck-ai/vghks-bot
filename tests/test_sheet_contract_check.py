@@ -89,7 +89,9 @@ class SheetContractTests(unittest.TestCase):
         self.assertNotIn("example.invalid", packed)
         self.assertNotIn(SHEET_ID, packed)
         self.assertNotRegex(packed, r"!\d+", "matching patient row references leaked")
-        for column in report["sheet"]["tabs"][0]["technical_columns"]:
+        technical = report["sheet"]["tabs"][0]["technical_columns"]
+        self.assertEqual([column["name"] for column in technical], ["ScheduleSyncId"])
+        for column in technical:
             self.assertFalse(column["existing"])
             self.assertTrue(column["needs_add"])
             self.assertTrue(column["hidden_planned"])

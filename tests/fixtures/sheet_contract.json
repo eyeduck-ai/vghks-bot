@@ -23,7 +23,6 @@
     "Energy Time",
     "Energy %",
     "屈光數據",
-    "CalendarEventId",
     "ScheduleSyncId"
   ],
   "fu_headers": [
@@ -36,11 +35,9 @@
     "日期",
     "Plan",
     "心得",
-    "CalendarEventId",
     "ScheduleSyncId"
   ],
   "system_headers": [
-    "CalendarEventId",
     "ScheduleSyncId"
   ],
   "hospitals": [
@@ -215,7 +212,6 @@
         "Energy Time",
         "Energy %",
         "屈光數據",
-        "CalendarEventId",
         "ScheduleSyncId"
       ],
       "rules": [

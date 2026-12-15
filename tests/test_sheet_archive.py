@@ -78,6 +78,37 @@ class ArchiveTests(unittest.TestCase):
         client.write(plan["requests"])
         return plan, client
 
+    def test_schedule_only_archive_and_legacy_backfill_preserve_all_identities(self):
+        for legacy_first in (False, True):
+            with self.subTest(legacy_first=legacy_first):
+                original = prepared()
+                earlier = prepared("202608", 102)
+                original["sheets"].extend(earlier["sheets"])
+                current = original["sheets"][int(legacy_first)]
+                for row in current["rows"]:
+                    del row[22:23]
+                del current["column_widths"][22]
+                current["properties"]["gridProperties"]["columnCount"] -= 1
+                original["all_sheet_properties"] = [copy.deepcopy(s["properties"]) for s in original["sheets"]]
+                identities = set(scan_identities(original)["by_id"])
+                plan, client = self.stage(original)
+                archive = client.book["sheets"][-1]
+                cols = sheet_headers(archive, 5)
+                self.assertEqual("CalendarEventId" in cols, legacy_first)
+                self.assertTrue(archive["column_widths"][cols["ScheduleSyncId"]]["hiddenByUser"])
+                self.assertEqual(verify_archive(plan, client.read()), "verified")
+                client.write(build_archive_delete(plan, client.read())["requests"])
+                plan, client = self.stage(client.read(), ["202608"])
+                self.assertEqual(verify_archive(plan, client.read()), "verified")
+                client.write(build_archive_delete(plan, client.read())["requests"])
+                self.assertEqual(set(scan_identities(client.read())["by_id"]), identities)
+                archive = client.book["sheets"][0]
+                cols = sheet_headers(archive, 5)
+                events = [cell_text(row[cols["CalendarEventId"]]) for row in archive["rows"][6:]
+                          if len(row) > cols["CalendarEventId"] and cell_text(row[cols["CalendarEventId"]])]
+                legacy_id = 101 if legacy_first else 102
+                self.assertEqual(events, [f"event-{legacy_id}-{index}" for index in (2, 5, 8)])
+
     def test_copy_requests_keep_source_and_native_patient_contents(self):
         original = prepared()
         original["sheets"][0]["rows"][2][10] = {"userEnteredValue": {"formulaValue": '="SN60WF"'},

@@ -163,6 +163,8 @@ def technical_columns(before, after):
     for label in labels:
         current = next((item for item in old if item["name"] == label), None)
         planned = next((item for item in new if item["name"] == label), None)
+        if label == EVENT_ID_HEADER and not current and not planned:
+            continue
         result.append({"name": label, "existing": current is not None,
                        "existing_column": current["column"] if current else None,
                        "hidden_existing": current["hidden"] if current else None,
@@ -176,8 +178,8 @@ def header_diagnostic(sheet):
     labels = [item["name"] for item in sheet_headers(sheet)]
     known = set(labels)
     duplicated = sorted(label for label, count in Counter(labels).items() if count > 1 and label != "其他欄位")
-    main_required = set(HEADERS.values()) if kind == "month" else set(FU_HEADERS[:-2]) if kind == "fu" else set()
-    monitor_required = {"病歷號", "姓名", SYNC_ID_HEADER, EVENT_ID_HEADER}
+    main_required = set(HEADERS.values()) if kind == "month" else set(FU_HEADERS[:-1]) if kind == "fu" else set()
+    monitor_required = {"病歷號", "姓名", SYNC_ID_HEADER}
     monitor_required.add("日期／報到時間" if kind == "month" else "日期" if kind == "fu" else "ArchiveRowType")
     if kind is None:
         main_required, monitor_required = set(STATE_HEADERS), set(STATE_HEADERS)

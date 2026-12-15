@@ -79,7 +79,8 @@ class ManualFUTests(unittest.TestCase):
         cols, row = header_columns(sheet), sheet["rows"][1]
         self.assertEqual([cell_text(row[cols[label]]) for label in ("病歷號", "姓名", "醫院", "Tag")],
                          ["0000003", "合成追蹤患者", "高榮", "FU"])
-        for label in ("TEL", "Condition", "日期", "Plan", "心得", "CalendarEventId"):
+        self.assertNotIn("CalendarEventId", cols)
+        for label in ("TEL", "Condition", "日期", "Plan", "心得"):
             self.assertFalse(cell_text(row[cols[label]]))
         state = preview["sync_states"][preview["items"][0]["sync_id"]]
         self.assertEqual(state["kind"], "fu")
@@ -217,7 +218,7 @@ class ManualFUTests(unittest.TestCase):
         self.assertIn("病人不符", preview["items"][0]["reason"])
 
     def test_existing_unbound_fu_is_adopted_without_overwriting_manual_fields(self):
-        headers = [literal(label) for label in FU_HEADERS[:-1]]
+        headers = [literal(label) for label in (*FU_HEADERS[:-1], "CalendarEventId")]
         row = [literal(value) for value in ("3", "人工姓名", "0900-000-000", "聯醫", "FU", "人工條件", "2026/12/1", "人工計畫", "人工心得", "existing-event")]
         book = {"properties": {"timeZone": "Asia/Taipei"}, "developerMetadata": [], "sheets": [{
             "properties": {"sheetId": 12, "title": "All", "gridProperties": {"rowCount": 100, "columnCount": 10}},

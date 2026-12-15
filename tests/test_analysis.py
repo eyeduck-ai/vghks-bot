@@ -425,13 +425,16 @@ class SheetPlannerTests(unittest.TestCase):
             client.write(preview["requests"])
         self.assertEqual(fingerprint(client.read()), snapshot)
 
-    def test_reschedule_requires_matching_event_then_moves_complete_row(self):
+    def test_reschedule_requires_matching_schedule_then_moves_complete_row(self):
         p = proposal(date="2026-10-09")
-        preview = Planner(book_fixture(), MemorySheets.key, [p]).build()
+        book = book_fixture()
+        for row in book["sheets"][0]["rows"]:
+            del row[22:23]  # Simulate a workbook migrated to local event bindings.
+        preview = Planner(book, MemorySheets.key, [p]).build()
         self.assertFalse(preview["can_apply"])
         self.assertEqual(preview["items"][0]["status"], "conflict")
         p["target"] = "202609!6"
-        client, preview = self.execute([p])
+        client, preview = self.execute([p], book)
         old = client.book["sheets"][0]
         self.assertFalse(
             any(
@@ -444,7 +447,9 @@ class SheetPlannerTests(unittest.TestCase):
         new = client.book["sheets"][1]
         row = next(e["row"] for e in entries(new) if e["kind"] == "patient")
         self.assertEqual(cell_text(row[0]), "08:15")
-        self.assertEqual(cell_text(row[22]), "event-keep")
+        self.assertEqual(cell_text(new["rows"][0][22]), "ScheduleSyncId")
+        self.assertEqual(cell_text(row[22]), preview["items"][0]["sync_id"])
+        self.assertNotIn("CalendarEventId", [cell_text(cell) for cell in new["rows"][0]])
         self.assertEqual(row[15]["note"], "manual cell note")
 
     def test_same_month_moves_in_both_directions_and_final_positions_after_inserts(self):

@@ -69,12 +69,19 @@ def check_contract(parsing, formatting):
     if main_cols != monitor_cols or set(HOSPITALS) != set(formatting["hospitals"]) or DAY_MARKER != formatting["header_marker"]:
         raise ValueError("Field or hospital contract differs")
     columns(sheet)
+    # Legacy fixtures include a day marker with a conflicting CalendarEventId.
+    legacy_labels = list(formatting["monthly_headers"])
+    if "CalendarEventId" not in legacy_labels:
+        legacy_labels.append("CalendarEventId")
+    legacy_cols = header_columns(fixture_sheet(legacy_labels))
     for index, case in enumerate(parsing["row_cases"]):
         values = {"日期／報到時間": case["date"], "病歷號": case["marker"],
                   "醫院": case["hospital"], "CalendarEventId": case.get("event", "")}
-        row = [literal(values.get(label, "")) for label in formatting["monthly_headers"]]
+        row = [literal(values.get(label, "")) for label in legacy_labels]
         mapping = {"DATE_HEADER": "day", "HYBRID_CONFLICT": "invalid_header", "PATIENT": "patient", "BLANK": "blank"}
-        if monthly_row(row, main_cols)["kind"] != mapping[case["kind"]]:
+        if monthly_row(row, legacy_cols)["kind"] != mapping[case["kind"]]:
+            raise ValueError(f"Legacy row contract case {index} differs")
+        if not case.get("event") and monthly_row(row[:len(formatting["monthly_headers"])], main_cols)["kind"] != mapping[case["kind"]]:
             raise ValueError(f"Row contract case {index} differs")
         count += 1
     recognized = {"TIME": "日期／報到時間", "DIAGNOSIS": "診斷", "EVENT_ID": "CalendarEventId"}

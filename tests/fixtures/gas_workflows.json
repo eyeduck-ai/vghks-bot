@@ -7,6 +7,7 @@
       "rows": [
         [
           "ScheduleSyncId",
+          "CalendarEventId",
           "人工備註",
           "日期／報到時間",
           "醫院",
@@ -29,8 +30,7 @@
           "CDE",
           "Energy Time",
           "Energy %",
-          "屈光數據",
-          "CalendarEventId"
+          "屈光數據"
         ]
       ]
     },
@@ -62,8 +62,7 @@
           "CDE",
           "Energy Time",
           "Energy %",
-          "屈光數據",
-          "CalendarEventId"
+          "屈光數據"
         ],
         [
           "00000000000000000000000000000001",
@@ -138,26 +137,7 @@
           "08:30",
           "",
           "TEST001",
-          "合成甲",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "synthetic-original-event"
+          "合成甲"
         ]
       ]
     }
@@ -169,6 +149,7 @@
       "rows": [
         [
           "ScheduleSyncId",
+          "CalendarEventId",
           "人工備註",
           "日期／報到時間",
           "醫院",
@@ -191,8 +172,7 @@
           "CDE",
           "Energy Time",
           "Energy %",
-          "屈光數據",
-          "CalendarEventId"
+          "屈光數據"
         ]
       ]
     },
@@ -224,8 +204,7 @@
           "CDE",
           "Energy Time",
           "Energy %",
-          "屈光數據",
-          "CalendarEventId"
+          "屈光數據"
         ],
         [
           "00000000000000000000000000000001",
@@ -332,8 +311,7 @@
           "CDE",
           "Energy Time",
           "Energy %",
-          "屈光數據",
-          "CalendarEventId"
+          "屈光數據"
         ],
         [
           "00000000000000000000000000000009",
@@ -396,32 +374,13 @@
           "08:30",
           "聯醫",
           "TEST001",
-          "合成甲",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "synthetic-original-event"
+          "合成甲"
         ]
       ]
     }
   ],
   "patient_sync_id": "00000000000000000000000000000007",
-  "patient_event_id": "synthetic-original-event",
+  "patient_event_id": "",
   "creation_date": "2026-11-16",
   "creation_hospital": "聯醫",
   "moved_date": "2026-12-07",

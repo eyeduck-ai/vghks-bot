@@ -242,12 +242,13 @@ class BlockContractTests(unittest.TestCase):
         self.assertTrue(preview["can_apply"])
         self.assertEqual(preview["items"][0]["action"], "move")
         created = planner.book["sheets"][-1]
-        self.assertEqual(created["rows"][0], source["rows"][0])
+        expected_header = source["rows"][0][:22] + source["rows"][0][23:]
+        self.assertEqual(created["rows"][0], expected_header)
         header_request = next(request["updateCells"] for request in preview["requests"]
                               if "updateCells" in request
                               and request["updateCells"]["range"]["sheetId"] == created["properties"]["sheetId"]
                               and request["updateCells"]["range"]["startRowIndex"] == 0)
-        self.assertEqual(header_request["rows"][0]["values"], [native_cell(cell) for cell in source["rows"][0]])
+        self.assertEqual(header_request["rows"][0]["values"], [native_cell(cell) for cell in expected_header])
         for request in preview["requests"]:
             for row in request.get("updateCells", {}).get("rows", []):
                 for cell in row["values"]:
@@ -275,6 +276,7 @@ class BlockContractTests(unittest.TestCase):
         source["rows"][5].extend([{}, {}, literal("keep unnamed manual data")])
         source["properties"]["gridProperties"]["columnCount"] += 3
         expected_signature = Planner.header_signature(source)
+        expected_signature.remove(EVENT_ID_HEADER)
         draft = proposal()
         draft["target_sync_id"] = entries(source)[3]["sync_id"]
         draft["destination"] = {"date": "2026-10-12", "hospital": "高榮"}
@@ -285,7 +287,7 @@ class BlockContractTests(unittest.TestCase):
         self.assertEqual(Planner.header_signature(created), expected_signature)
         moved = next(entry for entry in entries(created) if entry["kind"] == "patient")
         self.assertEqual(moved["row"][-1], literal("keep unnamed manual data"))
-        self.assertEqual(planner._signature(planner.book["sheets"][0]), expected_signature)
+        self.assertEqual(planner._schedule_layout(planner.book["sheets"][0]), expected_signature)
 
     def test_new_month_ignores_format_only_and_empty_string_tail_columns(self):
         book = plan_identity_setup(source_book())["book"]
