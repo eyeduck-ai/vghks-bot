@@ -43,7 +43,7 @@ class ViewerHandler(Handler):
         elif url.path in {*WORKSPACE_ASSETS, "/favicon.svg", "/app-design.css", "/retina-workspace.js",
                           "/api/bootstrap", "/api/analysis/asset", "/local-session.js", "/clinical-ui.js", "/clinical-ui.css",
                           "/retina.js", "/retina-shell.js", "/retina-export.js", "/retina.css", "/retina-gallery.css",
-                          "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
+                          "/clinical-image-viewer.js", "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
                           "/retina-paper.css", "/retina-shell.css", "/retina-trend.css", "/retina-trend.js"}:
             super().do_GET()
         else:

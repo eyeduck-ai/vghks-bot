@@ -2,10 +2,13 @@
 (async () => {
   const $ = selector => document.querySelector(selector);
   const frame = $("#moduleFrame"), summary = $("#toolRunSummary"), exit = $("#exit");
+  const retina = $("#retinaFrame"), toggle = $("#switchAnalysis");
+  const tools = {glaucoma:frame,retina};
+  let active = "glaucoma";
   const openers = [$("#openArchive"), $("#chooseZip")];
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
-  WorkspaceSidebar($, () => "glaucoma", {compactOnNarrow:true});
+  WorkspaceSidebar($, () => active, {compactOnNarrow:true});
   let current, busy = false, timer;
 
   async function api(path, values) {
@@ -27,16 +30,47 @@
   }
   function controls(disabled) {
     busy = disabled;
-    for (const control of [...openers, exit, $("#toolEditSetup")]) control.disabled = disabled;
-    frame.inert = disabled;
+    for (const control of [...openers, toggle, exit, $("#toolEditSetup")]) control.disabled = disabled;
+    frame.inert = retina.inert = disabled;
   }
+  function showTool(name) {
+    if (!current || (name==="retina" && !current.retina_count)) return;
+    active = name;
+    const ivi = active === "retina";
+    const title = tools[name].title;
+    // Keep both documents and their independent patient, zoom, drafts and page
+    // positions alive. Switch only the visible panel and the file-comparison UI.
+    for (const [key,panel] of Object.entries(tools)) {
+      const selected = key===active, nav = document.querySelector('[data-tool="'+key+'"]');
+      panel.hidden = !selected;
+      nav.classList.toggle("active",selected);
+      if (selected) nav.setAttribute("aria-current","page"); else nav.removeAttribute("aria-current");
+    }
+    if (ivi && !retina.hasAttribute("src")) retina.src = "/tools?module=retina";
+    FileCompare.visibility(ivi ? "retina" : "module");
+    $("#toolWorkspaceLabel").textContent = title;
+    document.title = title+" · VGHKS-bot 離線版";
+    $("#toolSelectedCount").textContent = (ivi ? current.retina_count : current.count)+" 位病人";
+    summary.textContent = ivi ? "原檔唯讀 · 核對變更僅保留到結束程式" :
+      (current.demo ? "合成示範" : "本機 ZIP") + " · 唯讀" +
+      (current.partial ? " · " + current.partial + " 位有缺漏或已略過" : "");
+    toggle.textContent = ivi ? "切換至青光眼分析" : "切換至 IVI 分析";
+    toggle.setAttribute("aria-controls",ivi ? frame.id : retina.id);
+  }
+  // The parent has already established the local session for both modules.
+  window.OfflineWorkspace = {
+    takeLaunchToken:()=>"",
+    ready() {},
+    update() {},
+    closed:message=>close(message)
+  };
   function show(data) {
     const changed = current?.context !== data.context;
     current = data;
     $(".app-version").textContent = "離線版 " + data.version;
-    $("#toolSelectedCount").textContent = data.count + " 位病人";
-    summary.textContent = (data.demo ? "合成示範" : "本機 ZIP") + " · 唯讀" +
-      (data.partial ? " · " + data.partial + " 位有缺漏或已略過" : "");
+    $('[data-tool="retina"]').hidden = toggle.hidden = !data.retina_count;
+    for (const control of openers) control.hidden = !!data.retina_count;
+    showTool(active);
     if (!changed) return;
     FileCompare.context(data.account, "");
     UtilityDock.context(data.account);
@@ -59,8 +93,16 @@
       summary.textContent += " · " + e.message;
     } finally {controls(false);}
   };
-  $("#toolEditSetup").onclick = () => frame.contentDocument?.getElementById("r-name")?.click();
-  $('[data-tool="glaucoma"]').onclick = () => frame.focus();
+  $("#toolEditSetup").onclick = () => tools[active].contentDocument?.getElementById("r-name")?.click();
+  for (const key of Object.keys(tools)) {
+    $('[data-tool="'+key+'"]').onclick = () => {
+      if (busy) return;
+      showTool(key);
+      if (matchMedia("(max-width:780px)").matches && !$("#featureSidebar").hidden) $("#sidebarCollapse").click();
+      tools[active].focus();
+    };
+  }
+  toggle.onclick = () => showTool(active==="glaucoma" ? "retina" : "glaucoma");
   exit.onclick = async () => {
     if (busy) return;
     controls(true);
@@ -69,7 +111,7 @@
   };
   window.addEventListener("message",event => {
     if (event.origin !== location.origin || event.source !== frame.contentWindow || !current) return;
-    if (event.data?.type === "bot:compare-open") FileCompare.open();
+    if (event.data?.type === "bot:compare-open") {if (active === "glaucoma") FileCompare.open();}
     else FileCompare.receive(event,frame,current.account);
   });
   try {

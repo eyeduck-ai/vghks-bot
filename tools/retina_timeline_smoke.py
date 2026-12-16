@@ -54,6 +54,7 @@ def _mount(page, fixture=None):
     for name in ("retina-shell.css", "retina.css", "retina-gallery.css"):
         page.add_style_tag(path=STATIC / name)
     page.add_script_tag(path=STATIC / "clinical-ui.js")
+    page.add_script_tag(path=STATIC / "clinical-image-viewer.js")
     page.add_script_tag(path=STATIC / "retina.js")
     page.evaluate("""view => {
         const canvas = document.createElement("canvas");
@@ -475,20 +476,47 @@ def _toggle_headers(page):
         page.locator(".rt-navigate select").select_option(index=index + 1)
         column = page.locator(".rt-column").nth(index)
         width = column.bounding_box()["width"]
-        head.click()
+        assert head.bounding_box()["width"] == width
+        if index == 0:
+            check = column.locator(".rt-column-check")
+            was_checked = check.is_checked()
+            column.locator(".rt-column-pick").click(position={"x": 3, "y": 6})
+            assert check.is_checked() != was_checked
+            expect(head).to_have_attribute("aria-expanded", "true")
+            check.click()
+        # A click on the empty top edge should have the same effect as the text.
+        column.click(position={"x": width - 4, "y": 4})
         expect(heads).to_have_count(5)
         expect(head).to_have_attribute("aria-expanded", "false")
+        expect(head).to_be_focused()
         expect(head).to_have_attribute("data-eye", eye)
         assert column.bounding_box()["width"] < width
         expect(column.locator(".rt-column-check:enabled:visible")).to_have_count(0)
         for day in DAYS:
             row = page.locator(f'.rt-day[data-date="{day}"]')
             expect(row.locator(".rt-exam[data-eye]")).to_have_count(4)
-        head.click()
+        if index == 0:
+            page.locator(".rt-open-column").first.click()
+        else:
+            head.press("Space")
         expect(head).to_have_attribute("aria-expanded", "true")
+        expect(head).to_be_focused()
         expect(column.locator(".rt-column-check:enabled:visible")).to_have_count(1)
         _columns(page)
     page.locator(".rt-navigate select").select_option(index=1)
+
+
+def _narrow_headers(page):
+    viewport = page.locator(".rt-head-viewport")
+    viewport.evaluate("el=>window.scrollBy(0,el.getBoundingClientRect().top + 100)")
+    assert abs(viewport.bounding_box()["y"]) < 1
+    head = viewport.locator(".rt-column-head").first
+    head.press("Enter")
+    expect(head).to_have_attribute("aria-expanded", "false")
+    head.click(position={"x": 3, "y": 3})
+    expect(head).to_have_attribute("aria-expanded", "true")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+    page.evaluate("window.scrollTo(0,0)")
 
 
 def _wheel_and_shortcuts(page):
@@ -995,6 +1023,7 @@ def main():
             _columns(page)
             _injection_layout(page, narrow=True)
             narrow = _scroll(page)
+            _narrow_headers(page)
             _eye(page, "OS")
             _eye(page, "OU")
             _shared_scans(page)

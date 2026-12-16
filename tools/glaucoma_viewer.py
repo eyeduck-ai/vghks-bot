@@ -1,4 +1,4 @@
-"""Local-only glaucoma review with an optional workstation-specific archive."""
+"""Local ophthalmology preview using only explicitly configured archives or synthetic data."""
 from __future__ import annotations
 
 import argparse
@@ -17,24 +17,31 @@ from vghks_bot.glaucoma_offline import ASSETS, Offline, ViewerServer  # noqa: E4
 from vghks_bot.server import STATIC  # noqa: E402
 
 
-def demo_path(temp):
+def demo_path(temp, *, glaucoma=True):
     if getattr(sys, "frozen", False):
-        return Path(sys._MEIPASS) / "Glaucoma-DEMO.zip"
+        return Path(sys._MEIPASS) / ("Glaucoma-DEMO.zip" if glaucoma else "Retina-DEMO.zip")
     from tools.retina_downloader import sample
 
-    return sample(temp, glaucoma=True)
+    return sample(Path(temp) / ("glaucoma" if glaucoma else "retina"), glaucoma=glaucoma)
 
 
-def default_archive(folder):
+def default_archives(folder):
     """Read only the explicit workstation setting, never scan for patient data."""
     config = folder / "Glaucoma-Viewer.local.json"
     try:
         settings = json.loads(config.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
-        return None
-    if not isinstance(settings, dict) or not isinstance(settings.get("archive"), str):
+        return None, None
+    if not isinstance(settings, dict):
         raise ValueError("無效的本機檢閱設定。")
-    path = Path(settings["archive"])
+    return (_zip_path(folder, settings.get("archive")),
+            _zip_path(folder, settings["retina_archive"]) if "retina_archive" in settings else None)
+
+
+def _zip_path(folder, value):
+    if not isinstance(value, str):
+        raise ValueError("無效的本機檢閱設定。")
+    path = Path(value)
     if (path.suffix.lower() != ".zip" or path.drive.startswith("\\\\")
             or (path.anchor and not path.is_absolute()) or ":" in str(path)[len(path.drive):]):
         raise ValueError("請指定本機 ZIP。")
@@ -56,7 +63,10 @@ def self_test(app):
         document.close()
     members = app.archive.members
     ok = app.archive.demo and len(members) == 2 and all(
-        (STATIC / name).is_file() for name in ["glaucoma-workspace.html", "glaucoma.html", *(s[1:] for s in ASSETS)])
+        (STATIC / name).is_file() for name in ["glaucoma-workspace.html", "glaucoma.html", "retina.html", *(s[1:] for s in ASSETS)])
+    ok &= app.retina_count == 4 and app.retina.library.path is None
+    for mrn in app.retina.library.members():
+        ok &= bool(app.retina.handle("read", {"mrn": mrn, "lazy_records": True})["dates"])
     ok &= preview_pdf(stream.getvalue()).startswith(b"\x89PNG\r\n\x1a\n")
     for member in members:
         mrn = member["mrn"]
@@ -77,7 +87,7 @@ def self_test(app):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="青光眼分析單機檢閱器")
+    parser = argparse.ArgumentParser(description="青光眼與 IVI 分析單機檢閱器")
     parser.add_argument("archive", nargs="?", type=Path, help="下載器匯出的 ZIP，省略時依本機設定或開啟合成示範")
     parser.add_argument("--demo", action="store_true", help="略過本機設定，開啟合成示範")
     parser.add_argument("--self-test", action="store_true", help="執行合成資料自測")
@@ -86,16 +96,18 @@ def main():
     try:
         with TemporaryDirectory() as temp:
             folder = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-            path = None if args.self_test or args.demo else args.archive or default_archive(folder)
-            if path is None:
-                path = demo_path(temp)
-            app = Offline(path)
+            path, retina_path = args.archive, None
+            if not (args.self_test or args.demo or path):
+                path, retina_path = default_archives(folder)
+            if args.self_test or args.demo or path is None:
+                path, retina_path = demo_path(temp), demo_path(temp, glaucoma=False)
+            app = Offline(path, retina_path=retina_path)
             try:
                 if args.self_test:
                     return self_test(app)
                 with ViewerServer(app) as server:
                     url = server.origin + "/#" + app.launch_token
-                    print(f"青光眼分析單機檢閱器 {__version__}　僅供本機檢閱，請勿轉傳網址。")
+                    print(f"眼科分析單機檢閱器 {__version__}　僅供本機檢閱，請勿轉傳網址。")
                     print(url, flush=True)
                     if not args.no_browser:
                         webbrowser.open(url)

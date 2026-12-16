@@ -276,7 +276,7 @@
   }
   function decorateAsset(item,mrn) {
     item.url=LocalSession.resourceURL(base + "/analysis/asset?" + new URLSearchParams({
-      retina:"1",id:item.asset,mrn}));
+      retina:"1",id:item.asset,mrn,...(config.retina_count ? {context} : {})}));
   }
   function decorate(view) {
     let images = 0, eyes = 0, values = 0;
@@ -367,7 +367,7 @@
         bind();
         return decorate(next);
       },
-      analyze: config.read_only ? undefined : async () => {
+      analyze: config.read_only && !config.retina_count ? undefined : async () => {
         bind();
         if (working || uploading) throw new Error("請先等候目前作業完成。");
         await start("analyze",{mrn});
@@ -663,6 +663,7 @@
     ClinicalUI.configurePatientNames(config.patient_name_profile);
     csrf = config.csrf; context = config.context || "";
     $("#r-close").hidden = !standalone || !!outer;
+    if (standalone && config.retina_count) $("#r-import").hidden = true;
     outer?.ready();
     await listing(requestedFocus);
     document.body.classList.remove("tool-starting");

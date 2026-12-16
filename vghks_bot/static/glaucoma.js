@@ -238,7 +238,7 @@
       trend?.destroy(); trend = course = null;
       rowCache.clear(); timeline.replaceChildren(); graph.replaceChildren();
       $("#g-issues").textContent = $("#r-summary").textContent = "";
-      $("#g-latest").disabled = true; $("#r-name").disabled = !mrn;
+      $("#g-history").disabled = $("#g-latest").disabled = true; $("#r-name").disabled = !mrn;
       $("#g-toolbar").hidden = filters.hidden = true;
       $("#g-filter").setAttribute("aria-expanded","false");
       FileCompare.context(account,mrn,ClinicalUI.patientName(people.get(mrn)?.name));
@@ -249,6 +249,7 @@
       view = views.get(mrn);
       view.collapsed ??= new Set();
       view.closed ??= new Set();
+      view.expanded ??= new Set();
       for (const input of all("#g-kinds input")) input.checked = input.value==="images" ? view.images : !view.hidden.has(input.value);
       filters.elements.start.value = view.start; filters.elements.end.value = view.end;
       progress(); load(true);
@@ -267,7 +268,7 @@
       if (ticket !== generation || current !== result.mrn) return;
       revision = token; course = result;
       $("#g-toolbar").hidden = false;
-      $("#g-latest").disabled = !course.dates.some(day => day.visits.length);
+      $("#g-history").disabled = $("#g-latest").disabled = !course.dates.some(day => day.visits.length);
       $("#g-issues").textContent = course.issues.join(" ");
       if (busy) busy.remove();
       render();
@@ -303,7 +304,16 @@
     render();
     if (date) rowCache.get(date)?.node.scrollIntoView({block:"start"});
   }
-  for (const control of all("[data-view]")) control.onclick = () => switchMode(control.dataset.view);
+  const tabs = all("#g-toolbar [data-view]");
+  for (const tab of tabs) {
+    tab.onclick = () => switchMode(tab.dataset.view);
+    tab.onkeydown = event => {
+      if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key) || event.altKey || event.ctrlKey) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1) : tabs.find(t=>t!==tab);
+      next.click(); next.focus();
+    };
+  }
   for (const control of all("[data-eye]")) control.onclick = () => {view.eye = control.dataset.eye; render();};
   $("#g-sort").onclick = () => {view.ascending = !view.ascending; render();};
   $("#g-filter").onclick = () => {
@@ -363,39 +373,70 @@
   function toggle(set,key) {
     if (!set.delete(key)) set.add(key);
   }
+  function headerCheck(...args) {
+    const label = el("label",null,"g-header-check");
+    label.append(check(...args));
+    return label;
+  }
+  function jumpToExam(date,col) {
+    if (view.collapsed.delete(col)) render();
+    const cell = rowCache.get(date)?.node.querySelector('[data-column="'+col+'"]');
+    const target = cell?.querySelector(".g-fold-report");
+    if (!target) return;
+    target.style.scrollMarginTop = timeline.querySelector(".g-columns").offsetHeight+6+"px";
+    target.scrollIntoView({block:"start",inline:"nearest"});
+    target.focus({preventScroll:true});
+  }
+  const restoreDates = button("展開所有日期",()=>{
+    view.folded.clear();
+    render();
+    timeline.querySelector(".g-date")?.focus({preventScroll:true});
+  });
+  restoreDates.id = "g-restore-dates";
+  $("#g-restore").after(restoreDates);
   $("#g-restore").onclick = () => {view.collapsed.clear(); render();};
   function render() {
     const data = filtered(), chart = view.mode === "trend";
     $("#r-summary").textContent = course.dates.length ? course.dates.length + " 日 · " +
       course.dates.reduce((n,d) => n+d.reports.length,0)+" 份報告 · "+course.medications.length+" 筆處方" : "";
-    for (const btn of all("#g-toolbar [data-view]")) btn.setAttribute("aria-pressed",String(btn.dataset.view===view.mode));
+    for (const tab of tabs) {
+      const active = tab.dataset.view===view.mode;
+      tab.setAttribute("aria-selected",String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
     for (const btn of all("#g-toolbar [data-eye]")) btn.setAttribute("aria-pressed",String(btn.dataset.eye===view.eye));
     $("#g-scope").textContent = view.start || view.end ? (view.start||"最早")+" ～ "+(view.end||"最近") : "全部已存日期";
     $("#g-sort").textContent = view.ascending ? "舊到新 ↑" : "新到舊 ↓";
     $("#g-sort").hidden = $("#g-kinds").hidden = timeline.hidden = chart;
     graph.hidden = !chart;
     $("#g-output").hidden = chart;
+    // Report selections are also editable from a trend marker.
+    const columns = Object.keys(kinds).filter(kind => !view.hidden.has(kind));
+    const expanded = columns.filter(col=>!view.collapsed.has(col));
+    const dates = data.dates.filter(d => !view.images || d.reports.some(r => expanded.includes(r.kind)));
+    picks = GlaucomaExport.selection(course,{dates,medications:data.medications},view);
     if (chart) {
       if (trend) trend.update(data);
       else trend = GlaucomaTrend.mount(graph,data,{report:openReport,soap:openSoap,day:date=>switchMode("timeline",date)},view.trend);
       return;
     }
-    const columns = Object.keys(kinds).filter(kind => !view.hidden.has(kind));
-    const expanded = columns.filter(col=>!view.collapsed.has(col));
-    const dates = data.dates.filter(d => !view.images || d.reports.some(r => expanded.includes(r.kind)));
-    const reports = dates.filter(day=>!view.folded.has(day)).flatMap(day=>day.reports.filter(r=>expanded.includes(r.kind)));
-    const expand = $("#g-expand"), closed = reports.some(r=>view.closed.has(r.id));
-    expand.textContent = closed ? "全部報告展開" : "全部報告收合";
+    const reports = dates.filter(day=>!view.folded.has(day.date)).flatMap(day=>day.reports)
+      .filter(r=>expanded.includes(r.kind) && (r.images.length>1 || view.closed.has(r.id)));
+    const expand = $("#g-expand");
+    const allOpen = reports.length && reports.every(r=>view.expanded.has(r.id) && !view.closed.has(r.id));
+    expand.textContent = allOpen ? "全部報告收合" : "全部報告展開";
     expand.disabled = !reports.length;
     expand.onclick = () => {
       for (const report of reports) {
-        if (closed) view.closed.delete(report.id); else view.closed.add(report.id);
+        view.closed.delete(report.id);
+        if (allOpen) view.expanded.delete(report.id);
+        else if (report.images.length>1) view.expanded.add(report.id);
       }
       render();
     };
     $("#g-restore").hidden = expanded.length===columns.length;
+    restoreDates.hidden = !view.folded.size;
     $("#g-scope").textContent += " · "+(view.images?"有報告 ":"")+dates.length+" 個日期";
-    picks = GlaucomaExport.selection(course,{dates,medications:data.medications},view);
     timeline.querySelector(".g-empty")?.remove();
     const key = columns.map(col=>view.collapsed.has(col) ? "-"+col : col).join("|");
     let head = timeline.querySelector(".g-columns");
@@ -410,12 +451,14 @@
           toggle(view.collapsed,col); render();
           timeline.querySelector('[data-fold="'+col+'"]')?.focus({preventScroll:true});
         },"g-fold-column");
-        label.append(el("span",small ? kinds[col] : columnTitle(col)));
+        const caption = el("span",kinds[col]);
+        if (!small && col==="oct") caption.append(el("small"," · Microsonography"));
+        label.append(caption);
         label.dataset.fold = col; label.title = title;
         label.setAttribute("aria-label",title);
         label.setAttribute("aria-expanded",String(!small));
         const cell = el("div",null,"g-column");
-        if (!small) cell.append(check("選取展開日期的 "+kinds[col]+" 影像","col",col));
+        if (!small) cell.append(headerCheck("選取展開日期的 "+kinds[col]+" 影像","col",col));
         cell.append(label); head.append(cell);
       }
       timeline.prepend(head);
@@ -433,7 +476,7 @@
     for (const day of view.ascending ? dates : [...dates].reverse()) {
       const meds = GlaucomaTrend.issued(data.medications.filter(m => m.date === day.date));
       const folded = view.folded.has(day.date);
-      const signature = JSON.stringify([day,meds,folded,key,day.reports.map(r=>view.closed.has(r.id))]);
+      const signature = JSON.stringify([day,meds,folded,key,day.reports.map(r=>[view.closed.has(r.id),view.expanded.has(r.id)])]);
       let cached = rowCache.get(day.date);
       if (cached?.signature !== signature) {
         // New measurements and prescriptions can arrive after the attachments.
@@ -441,7 +484,7 @@
         const tiles = new Map();
         function picture(report) {
           const key = report.id;
-          const stamp = JSON.stringify([report,view.closed.has(report.id)]);
+          const stamp = JSON.stringify([report,view.closed.has(report.id),view.expanded.has(report.id)]);
           const old = cached?.tiles.get(key);
           const entry = old?.stamp === stamp ? old : {stamp,node:tile(report)};
           tiles.set(key,entry);
@@ -459,21 +502,32 @@
     syncPicks();
   }
 
-  function columnTitle(col) {
-    return col === "oct" ? "OCT · Microsonography" : kinds[col];
-  }
   function dayRow(day,meds,folded,columns,picture) {
     const section = el("article",null,"g-day"), grid = el("div",null,"g-grid");
     section.dataset.date = day.date;
     const info = el("div",null,"g-info");
     const toggle = button((folded ? "▸  " : "▾  ")+day.date, () => {
+      const top = section.getBoundingClientRect().top;
       if (folded) view.folded.delete(day.date); else view.folded.add(day.date);
-      render(); rowCache.get(day.date).node.querySelector(".g-date").focus({preventScroll:true});
+      render();
+      const next = rowCache.get(day.date).node;
+      window.scrollBy(0,next.getBoundingClientRect().top-top);
+      next.querySelector(".g-date").focus({preventScroll:true});
     },"g-date");
     toggle.setAttribute("aria-expanded",String(!folded));
     if (!folded) info.append(check("選取 "+day.date+" 可見項目","day",day.date));
     info.append(toggle);
     if (folded) {section.append(info); return section;}
+    const links = el("div",null,"g-shortcuts");
+    for (const col of columns) {
+      if (!day.reports.some(report=>report.kind===col)) continue;
+      const link = button(kinds[col],()=>jumpToExam(day.date,col));
+      link.title = (view.collapsed.has(col) ? "展開並跳至 " : "跳至 ")+day.date+" "+kinds[col];
+      link.setAttribute("aria-label",link.title);
+      link.classList.toggle("g-closed",view.collapsed.has(col));
+      links.append(link);
+    }
+    if (links.childElementCount) info.append(links);
     for (const eye of ["OD","OS","OU",""]) {
       const readings = day.measurements.filter(m => m.side === eye);
       if (!readings.length) continue;
@@ -507,7 +561,11 @@
       if (view.collapsed.has(col)) {
         cell.classList.add("g-mini");
         const n = day.reports.filter(r=>r.kind===col).length;
-        if (n) cell.append(button(kinds[col]+" · "+n,()=>{view.collapsed.delete(col);render();}));
+        if (n) {
+          const open = button(kinds[col]+" · "+n,()=>jumpToExam(day.date,col));
+          open.title = "展開 "+kinds[col]+" 欄並跳至 "+day.date;
+          cell.append(open);
+        }
         grid.append(cell); continue;
       }
       for (const report of day.reports.filter(r => r.kind === col)) cell.append(picture(report));
@@ -532,29 +590,37 @@
   }
 
   function tile(report) {
-    const root = el("div",null,"g-tile"), pager = el("div",null,"g-pager");
+    const root = el("div",null,"g-tile");
     const files = report.images, title = [report.time,kinds[report.kind]].filter(Boolean).join(" ");
-    const closed = view.closed.has(report.id);
+    const prefix = report.date+" "+title+" ";
+    const closed = view.closed.has(report.id), full = view.expanded.has(report.id);
+    function change(set,selector) {
+      toggle(set,report.id); render();
+      rowCache.get(report.date)?.tiles.get(report.id)?.node.querySelector(selector)?.focus({preventScroll:true});
+    }
     const bar = el("div",null,"g-report-bar");
-    const fold = button("",()=>{
-      toggle(view.closed,report.id); render();
-      rowCache.get(report.date)?.tiles.get(report.id)?.node.querySelector(".g-fold-report")?.focus({preventScroll:true});
-    },"g-fold-report");
+    const fold = button("",()=>change(view.closed,".g-fold-report"),"g-fold-report");
     fold.setAttribute("aria-expanded",String(!closed));
     fold.title = (closed?"展開 ":"收合 ")+report.date+" "+title;
     fold.setAttribute("aria-label",fold.title);
     fold.append(el("strong",title),el("small",files.length ? files.length+" 份附件" : "報告"));
-    if (files.length) bar.append(check("選取 "+report.date+" "+title+" 整份報告","report",report.id));
+    if (files.length) bar.append(headerCheck("選取 "+report.date+" "+title+" 整份報告","report",report.id));
     bar.append(fold); root.append(bar);
     if (closed) return root;
-    const currentFile = files.length>1 && check("選取 "+report.date+" "+title+" 目前這張");
-    const main = button("",()=>openReport(report,files[index]?.digest),"g-photo");
-    const label = el("span");
-    let index = Math.max(0,files.findIndex(file => file.digest === view.pages.get(report.id)));
-    function paint() {
+    function expandButton() {
+      const caption = full ? "收合本份" : "展開本份";
+      const expand = button(caption,()=>change(view.expanded,".g-expand-report"),"g-expand-report");
+      expand.setAttribute("aria-label",prefix+caption);
+      expand.setAttribute("aria-expanded",String(full));
+      return expand;
+    }
+    function photo(index,nav) {
       const file = files[index];
+      const frame = el("div",null,"g-frame"), pager = el("div",null,"g-pager");
+      const main = button("",()=>openReport(report,file?.digest),"g-photo");
+      const number = "第 "+(index+1)+" 張";
       main.title = report.name;
-      main.setAttribute("aria-label","開啟 "+report.date+" "+title+" 報告");
+      main.setAttribute("aria-label","開啟 "+prefix+(file ? number : "報告"));
       if (!file) main.textContent = report.text ? "查看文字報告" : report.complete ? "未提供影像" : "報告尚未齊全";
       else {
         const img = el("img");
@@ -563,29 +629,44 @@
         img.src = asset(report,file,true);
         main.replaceChildren(img);
       }
-      if (currentFile) {
-        currentFile.pickGroup = ["file",report.id,file.digest];
-        picks.sync(currentFile);
+      if (files.length>1) {
+        const label = el("label",null,"g-image-pick");
+        const input = check("選取 "+prefix+number,"file",report.id,file.digest);
+        picks.sync(input);
+        label.append(input,nav ? "勾選" : number);
+        pager.append(label);
       }
-      label.textContent = [file?.mime==="application/pdf" && "PDF 首頁",
-        file && (index+1)+" / "+files.length,
-        !report.complete && "未齊"].filter(Boolean).join(" · ");
+      if (nav) {
+        const steps = el("div",null,"rt g-steps");
+        steps.append(nav);
+        pager.append(steps,expandButton());
+      }
+      const status = [file?.mime==="application/pdf" && "PDF 首頁",!report.complete && "未齊"].filter(Boolean);
+      if (status.length) pager.append(el("span",status.join(" · ")));
+      frame.append(main,pager);
+      return frame;
     }
-    function turn(step) {
-      index = (index + files.length + step) % files.length;
-      view.pages.set(report.id,files[index].digest); paint();
+    if (files.length < 2) root.append(photo(0));
+    else if (full) {
+      const controls = el("div",null,"g-pager");
+      controls.append(el("span","共 "+files.length+" 張"),expandButton());
+      const grid = el("div",null,"g-sheets");
+      files.forEach((file,index)=>grid.append(photo(index)));
+      root.append(controls,grid);
+    } else {
+      const panel = el("div"), page = files.findIndex(file=>file.digest===view.pages.get(report.id));
+      ClinicalImageViewer.pager(files,Math.max(0,page),prefix,(index,nav)=>{
+        view.pages.set(report.id,files[index].digest);
+        panel.replaceChildren(photo(index,nav));
+      });
+      root.append(panel);
     }
-    if (files.length > 1) {
-      const prev = button("‹",()=>turn(-1)), next = button("›",()=>turn(1));
-      prev.setAttribute("aria-label","上一張"); next.setAttribute("aria-label","下一張");
-      pager.append(prev,currentFile,label,next);
-    } else if (!report.complete || files[0]?.mime==="application/pdf") pager.append(label);
-    paint(); root.append(main,pager);
     return root;
   }
 
   function openSource(title) {
     ++modalTicket;
+    gallery?.dispose(); gallery = null;
     body.replaceChildren();
     $("#g-title").textContent = title;
     source.showModal();
@@ -593,48 +674,141 @@
     return modalTicket;
   }
   source.onclose = () => {
+    if (source.open) return;
     ++modalTicket;
     gallery?.dispose(); gallery = null;
     body.replaceChildren();
     if (pending && current && !loading) load();
   };
-  async function openSoap(id, rxPeriod = "") {
-    const visit = course.dates.flatMap(d=>d.visits).find(v=>v.id===id);
-    if (!visit) return;
-    const ticket = openSource("SOAP · "+visit.section+" "+visit.case_no);
+  async function loadSoap(visit,ticket,target,rxPeriod = "") {
     const busy = ClinicalUI.loading("讀取病歷");
-    body.append(busy);
+    target.append(busy);
     try {
-      const record = await api("soap",{mrn:current,visit_id:id,updated_at:visit.updated_at});
-      if (ticket !== modalTicket || record.mrn !== current || record.id !== id) return;
-      $("#g-title").textContent = record.date+" · "+record.section+" SOAP · "+record.case_no+
+      const record = await api("soap",{mrn:current,visit_id:visit.id,updated_at:visit.updated_at});
+      if (!source.open || ticket !== modalTicket || record.mrn !== current || record.id !== visit.id) return;
+      if (target === body) $("#g-title").textContent = record.date+" · "+record.section+" SOAP · "+record.case_no+
         (rxPeriod ? " · "+rxPeriod : "");
-      body.replaceChildren(SOAPView.create(record));
+      target.replaceChildren(SOAPView.create(record));
     } catch (e) {
-      if (ticket === modalTicket) {body.textContent = e.message; pending = true;}
+      if (ticket === modalTicket) {target.textContent = e.message; pending = true;}
     } finally {busy.dispose();}
   }
+  function openSoap(id, rxPeriod = "") {
+    const visit = course.dates.flatMap(d=>d.visits).find(v=>v.id===id);
+    if (visit) loadSoap(visit,openSource("SOAP · "+visit.section+" "+visit.case_no),body,rxPeriod);
+  }
+  $("#g-history").onclick = () => {
+    const ticket = openSource("歷次眼科 SOAP");
+    const history = el("div",null,"rt-history");
+    for (const day of [...course.dates].reverse()) {
+      if (!day.visits.length) continue;
+      const row = el("details",null,"rt-visit"), label = el("summary");
+      const tags = el("span",null,"rt-visit-labels"), notes = el("div",null,"rt-visit-content");
+      tags.append(el("span","SOAP "+day.visits.length+" 筆"));
+      label.append(el("strong",day.date),tags);
+      row.append(label,notes);
+      row.ontoggle = async () => {
+        if (!row.open || notes.hasChildNodes()) return;
+        // Load the requested date only. Same-day visits retain separate identities.
+        for (const visit of day.visits) {
+          if (!source.open || ticket !== modalTicket) return;
+          const note = el("div",null,"rt-visit-note"), content = el("div");
+          note.append(el("h4",visit.section+" · "+visit.case_no),content);
+          notes.append(note);
+          await loadSoap(visit,ticket,content);
+        }
+      };
+      history.append(row);
+    }
+    body.append(history);
+  };
   $("#g-latest").onclick = () => openSoap(course.dates.flatMap(d=>d.visits).at(-1).id);
 
+  async function pdfPreview(img,url,edit,signal) {
+    // Draw one authorized page at a time. A PDF plugin would capture the
+    // report's arrow keys and require different zoom controls.
+    const pageURL = n => {
+      const page = new URL(url,location.href);
+      page.searchParams.set("page",n);
+      return page.href;
+    };
+    const controls = el("span",null,"g-pdf-pages");
+    edit.append(controls);
+    img.src = pageURL(1);
+    try {
+      const response = await fetch(pageURL(0),{redirect:"error",cache:"no-store",signal});
+      if (!response.ok) throw new Error();
+      const {pages} = await response.json();
+      if (signal.aborted || !img.isConnected) return;
+      if (!Number.isSafeInteger(pages) || pages < 1) throw new Error();
+      let page = 1;
+      const label = el("span"), prev = button("上一頁",()=>show(page-1),"attachment-control");
+      const next = button("下一頁",()=>show(page+1),"attachment-control");
+      label.setAttribute("aria-live","polite");
+      function show(n) {
+        if (page !== n) {
+          img.src = pageURL(n);
+          img.parentElement.scrollTop = img.parentElement.scrollLeft = 0;
+        }
+        page = n;
+        label.textContent = "PDF "+page+" / "+pages;
+        prev.disabled = page===1;
+        next.disabled = page===pages;
+      }
+      controls.append(label);
+      if (pages > 1) controls.append(prev,next);
+      show(1);
+    } catch {
+      if (!signal.aborted) controls.textContent = "無法取得頁數，請開啟 PDF 原檔";
+    }
+  }
   function openReport(report,initialDigest) {
-    openSource(report.date+" · "+report.name);
+    const title = report.date+" · "+report.name;
+    openSource(title);
     const feedback = el("div",null,"g-note");
     feedback.setAttribute("role","status");
     if (!report.complete) feedback.textContent = "報告尚未齊全，請核對原始資料。";
-    body.append(feedback);
-    if (report.images.length) {
-      gallery = ReportGallery.create({identity:{mrn:current,account,glaucoma:{cohort,context:config.context}},urlFor:file=>asset(report,file),
-        initialDigest});
-      body.append(gallery.element);
-      gallery.update({order:report,assets:report.images});
+    const text = el("pre",report.text,"g-text");
+    if (!report.images.length) {
+      if (!report.text && report.complete) feedback.textContent = "此報告沒有可檢視的附件或文字。";
+      body.append(feedback,text);
+      return;
     }
+    const extra = [feedback];
     if (report.text) {
-      const text = el("pre",report.text,"g-text");
-      if (report.images.length) {
-        const details = el("details");
-        details.append(el("summary","文字報告"),text); body.append(details);
-      } else body.append(text);
-    } else if (!report.images.length && report.complete) feedback.textContent = "此報告沒有可檢視的附件或文字。";
+      const details = el("details");
+      details.append(el("summary","文字報告"),text);
+      extra.push(details);
+    }
+    const viewer = ClinicalImageViewer.create(source);
+    let pdf;
+    gallery = {dispose() {pdf?.abort(); viewer.dispose();}};
+    const page = report.images.findIndex(file=>file.digest===initialDigest);
+    viewer.pages(report.images,Math.max(0,page),title+" ",(file,index)=>{
+      pdf?.abort();
+      const url = asset(report,file), name = title+" 第 "+(index+1)+" 張";
+      const img = el("img"), edit = el("div",null,"rt-image-edit");
+      img.alt = name;
+      img.decoding = "async";
+      img.onerror = ()=>{img.alt = "無法預覽此附件，請開啟原檔。";};
+      img.onload = ()=>{img.alt = name;};
+      const link = el("a","新視窗開啟","attachment-control");
+      link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer";
+      edit.append(ClinicalUI.comparisonChoice({
+        account,mrn:current,glaucoma:{cohort,context:config.context},reportId:report.id,
+        digest:file.digest,mime:file.mime,name:report.name,source:"醫囑報告",
+        date:report.date,fileIndex:index+1,fileCount:report.images.length
+      }),ClinicalUI.assetTools({url,asset:file,name,image:img}),link);
+      const pick = el("label",null,"rt-check");
+      const input = check("勾選 "+name,"file",report.id,file.digest);
+      picks.sync(input);
+      pick.append(input,"納入報告");
+      viewer.preview(img,edit,pick,...extra);
+      if (file.mime === "application/pdf") {
+        pdf = new AbortController();
+        pdfPreview(img,url,edit,pdf.signal);
+      } else img.src = url;
+    });
   }
   $("#g-close").onclick = () => source.close();
 

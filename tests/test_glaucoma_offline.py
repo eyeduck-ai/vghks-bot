@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
-from tools.glaucoma_viewer import default_archive
+from tools.glaucoma_viewer import default_archives
 from tools.retina_downloader import DEMO_MRNS, sample
 from vghks_bot.glaucoma_offline import Offline, ViewerServer
 from vghks_bot.retina_download.job import Job, glaucoma_roster
@@ -38,12 +38,15 @@ class RosterTests(unittest.TestCase):
         connector.assert_not_called()
 
 
-class StandaloneTests(unittest.TestCase):
+class LocalFixture:
+    with_retina = False
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.data = sample(self.folder, glaucoma=True)
         self.picker = Mock(return_value=self.data)
-        self.app = self.enterContext(closing(Offline(self.data, picker=self.picker)))
+        self.retina = sample(self.folder / "retina") if self.with_retina else None
+        self.app = self.enterContext(closing(Offline(self.data, picker=self.picker, retina_path=self.retina)))
         self.server = self.enterContext(ViewerServer(self.app))
         thread = threading.Thread(target=self.server.serve_forever, args=(.03,), daemon=True)
         thread.start()
@@ -67,16 +70,18 @@ class StandaloneTests(unittest.TestCase):
             data = response.read()
             return json.loads(data) if response.getheader("Content-Type").startswith("application/json") else data
 
+
+class StandaloneTests(LocalFixture, unittest.TestCase):
     def test_local_default_is_explicit_and_never_scans(self):
-        self.assertIsNone(default_archive(self.folder))
+        self.assertEqual(default_archives(self.folder), (None, None))
         config = self.folder / "Glaucoma-Viewer.local.json"
         for ref in (self.data, self.data.relative_to(self.folder)):
             config.write_text(json.dumps({"archive": str(ref)}), encoding="utf-8-sig")
-            self.assertEqual(default_archive(self.folder), self.data)
+            self.assertEqual(default_archives(self.folder), (self.data, None))
         for settings in (None, {}, {"archive": 1}, {"archive": "wrong.txt"}, {"archive": "bad:stream.zip"}):
             config.write_text(json.dumps(settings), encoding="utf-8")
             with self.assertRaises(ValueError):
-                default_archive(self.folder)
+                default_archives(self.folder)
 
     def test_pdf_pages_require_authorized_attachment_and_session(self):
         from io import BytesIO
@@ -141,3 +146,49 @@ class StandaloneTests(unittest.TestCase):
         self.assertNotEqual(self.request("/api/open", {})["context"], original)
         self.request(url, status=404)
         self.request(self.base + "soap", note, status=409)
+
+
+class JointViewerTests(LocalFixture, unittest.TestCase):
+    with_retina = True
+
+    def test_separate_manifests_and_session_only_ivi_edits(self):
+        from vghks_bot.retina_case import all_images
+
+        config = self.folder / "Glaucoma-Viewer.local.json"
+        config.write_text(json.dumps({"archive": str(self.data), "retina_archive": str(self.retina)}), "utf-8")
+        self.assertEqual(default_archives(self.folder), (self.data, self.retina))
+        self.assertEqual(self.request("/api/bootstrap")["retina_count"], 4)
+        self.assertIn(b"retina.js", self.request("/tools?module=retina"))
+        self.assertIn(b"ClinicalImageViewer", self.request("/clinical-image-viewer.js"))
+        base = "/api/analysis/retina/"
+        self.assertEqual(len(self.request(base + "list", {})["stored"]), 4)
+        self.assertEqual(len(self.request(self.base + "status", self.scope)["members"]), 2)
+        self.request(self.base + "read", {**self.scope, "mrn": "DEMO3"}, status=400)
+        values = {"mrn": "DEMO3", "lazy_records": True}
+        view = self.request(base + "read", values)
+        img = next(iter(all_images(view)))
+        params = {"retina": "1", "mrn": "DEMO3", "id": img["asset"], "context": self.app.context}
+        url = "/api/analysis/asset?" + urlencode(params)
+        self.assertTrue(self.request(url))
+        self.request(url, headers={}, status=401)
+        self.request(url + "&glaucoma=1", status=404)
+        self.request(url + "&context=wrong", status=404)
+        self.request(self.app.base + "/analysis/asset?" + urlencode(params), status=404)
+        self.request(base + "read", values, headers={**self.headers, "X-Database-Context": "wrong"}, status=409)
+        self.request(base + "read", values, headers={**self.headers, "X-CSRF-Token": "wrong"}, status=403)
+        for action in ("import", "queue", "refresh", "reviews", "access"):
+            self.request(base + action, values, status=404)
+        self.request("/api/open", {}, status=404)
+        self.picker.assert_not_called()
+        changed = self.request(base + "save", {**values, "version": view["version"],
+                               "change": {"kind": "image", "eye": "OD", "id": img["id"]}})
+        self.assertNotEqual(changed["version"], view["version"])
+        self.assertIsNone(self.app.retina.library.path)
+        with closing(Offline(self.data, retina_path=self.retina)) as fresh:
+            self.assertEqual(fresh.retina.library.read("DEMO3")["version"], view["version"])
+        self.assertFalse(list(self.folder.rglob("retina.sqlite3")))
+
+    def test_wrong_archive_type_cannot_mix_patients(self):
+        with self.assertRaises(ValueError):
+            Offline(self.data, retina_path=self.data)
+        self.assertEqual(len(self.request(self.base + "status", self.scope)["members"]), 2)

@@ -23,7 +23,7 @@ UNSTAGED_PUBLIC_ASSETS = (
     "entry-layout.css",
     "review-archive.js",
     "retina.html", "retina.js", "retina.css", "retina-gallery.css", "retina-shell.js", "retina-shell.css",
-    "clinical-time-window.js", "clinical-time-window.css", "clinical-export.js", "glaucoma-export.js", "glaucoma-paper.css",
+    "clinical-image-viewer.js", "clinical-time-window.js", "clinical-time-window.css", "clinical-export.js", "glaucoma-export.js", "glaucoma-paper.css",
     "retina-export.js", "retina-paper.css", "retina-trend.js", "retina-trend.css",
     "retina-workspace.html", "retina-workspace.js",
     "workspace-content.css", "workspace-shell.css", "workspace-sidebar.js",

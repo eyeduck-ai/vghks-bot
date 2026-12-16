@@ -1,4 +1,4 @@
-"""Read-only local workspace over a single verified glaucoma archive."""
+"""Local preview of verified glaucoma and optional IVI archives. No hospital connection."""
 from __future__ import annotations
 
 import secrets
@@ -10,13 +10,16 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__
 from .downloads import filename as download_filename
 from .glaucoma_archive import GlaucomaArchive
+from .retina_workbench import RetinaWorkbench
 from .server import STATIC, WORKSPACE_ASSETS, Handler, LocalServer
 from .settings import today
 
 ASSETS = frozenset({
     *WORKSPACE_ASSETS, "/favicon.svg", "/app-design.css", "/local-session.js",
     "/clinical-ui.js", "/clinical-ui.css", "/file-compare.js", "/file-compare.css",
-    "/utility-dock.js", "/utility-dock.css", "/report-gallery.js", "/report-gallery.css",
+    "/utility-dock.js", "/utility-dock.css", "/clinical-image-viewer.js",
+    "/retina.js", "/retina-shell.js", "/retina-export.js", "/retina.css", "/retina-gallery.css",
+    "/retina-paper.css", "/retina-trend.css", "/retina-trend.js",
     "/soap-view.js", "/retina-shell.css", "/glaucoma.js", "/glaucoma.css",
     "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
     "/glaucoma-export.js", "/glaucoma-paper.css",
@@ -59,14 +62,27 @@ def pick_archive():
 
 
 class Offline:
-    def __init__(self, path, *, picker=pick_archive):
+    def __init__(self, path, *, picker=pick_archive, retina_path=None):
         self.picker = picker
         self.stopped = threading.Event()
         self.lock = threading.RLock()
         self.switching = threading.Lock()
         self.launch_token, self.session_token, self.csrf_token = (secrets.token_urlsafe(32) for _ in range(3))
-        self.archive = None
+        self.archive = self.retina = None
+        self.retina_count = 0
         self.replace(path)
+        if retina_path is not None:
+            try:
+                self.retina = RetinaWorkbench(None)
+                library = self.retina.library
+                members = library.import_zip(retina_path)
+                self.retina_count = len(members)
+                # Quick laterality only. CST recognition stays an explicit user action.
+                for mrn in members:
+                    library.analyze(mrn, ocr=False, progress=lambda *_: None, cancel=self.stopped)
+            except Exception:
+                self.close()
+                raise
 
     def replace(self, path):
         new = GlaucomaArchive(path)
@@ -88,12 +104,16 @@ class Offline:
         return {"version": __version__, "account": self.account, "cohort": self.cohort,
                 "context": self.context, "csrf": self.csrf_token, "read_only": True, "online": False,
                 "today": today().isoformat(), "count": len(self.archive.members), "demo": self.archive.demo,
+                "retina_count": self.retina_count,
                 "partial": sum(p["status"] != "completed" for p in self.archive.members)}
 
     def close(self):
         with self.lock:
             self.stopped.set()
             self.archive.close()
+        if self.retina:
+            self.retina.stop(wait=True)
+            self.retina.library.close()
 
 
 class ViewerHandler(Handler):
@@ -109,6 +129,14 @@ class ViewerHandler(Handler):
         if path == "/glaucoma-workspace.js":
             return self.reply(200, (STATIC / path[1:]).read_bytes(), mime="text/javascript; charset=utf-8")
         if path in ASSETS:
+            return super().do_GET()
+        if path == "/tools" and url.query == "module=retina" and app.retina:
+            return self.reply(200, (STATIC / "retina.html").read_bytes(), mime="text/html; charset=utf-8",
+                              same_origin_frame=True)
+        if path == "/api/analysis/asset":
+            if (not app.retina or params.get("retina") != "1" or "glaucoma" in params
+                    or params.get("context") != app.context):
+                return self.reply(404, {})
             return super().do_GET()
         if path == "/tools" and params.get("module") == "glaucoma":
             page = (STATIC / "glaucoma.html").read_bytes().replace(b"<body>", b'<body class="tool-embedded tool-starting">')
@@ -136,6 +164,8 @@ class ViewerHandler(Handler):
         if path == "/api/session":
             return self.establish_session(app, values)
         if path == "/api/open":
+            if app.retina:
+                return self.reply(404, {})
             if values or not app.switching.acquire(blocking=False):
                 raise ValueError("請使用檔案選擇視窗，每次只開啟一份 ZIP。")
             try:
@@ -156,6 +186,11 @@ class ViewerHandler(Handler):
                 self.reply(200, {"ok": True})
                 app.stopped.set()
                 return
+            if app.retina and path.startswith("/api/analysis/retina/"):
+                action = path.removeprefix("/api/analysis/retina/")
+                if action not in {"list", "status", "read", "records", "save", "analyze", "stop"} or values.get("cohort"):
+                    return self.reply(404, {})
+                return self.reply(200, app.retina.handle(action, values))
             base = app.base + "/analysis/glaucoma/"
             if not path.startswith(base) or values.get("cohort_id") != app.cohort:
                 return self.reply(404, {})

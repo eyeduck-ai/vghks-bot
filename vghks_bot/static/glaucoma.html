@@ -6,7 +6,8 @@
 <title>青光眼分析 · VGHKS</title>
 <link rel="stylesheet" href="/clinical-ui.css">
 <link rel="stylesheet" href="/retina-shell.css">
-<link rel="stylesheet" href="/report-gallery.css">
+<link rel="stylesheet" href="/retina.css">
+<link rel="stylesheet" href="/retina-gallery.css">
 <link rel="stylesheet" href="/glaucoma.css">
 <link rel="stylesheet" href="/clinical-time-window.css">
 <link rel="stylesheet" href="/glaucoma-trend.css">
@@ -14,7 +15,7 @@
 <script defer src="/clinical-ui.js"></script>
 <script defer src="/soap-view.js"></script>
 <script defer src="/file-compare.js"></script>
-<script defer src="/report-gallery.js"></script>
+<script defer src="/clinical-image-viewer.js"></script>
 <script defer src="/clinical-time-window.js"></script>
 <script defer src="/clinical-export.js"></script>
 <script defer src="/glaucoma-trend.js"></script>
@@ -49,21 +50,24 @@
    </div>
    <span id="r-summary"></span><span id="r-partial" role="status" hidden></span>
    <div class="r-group">
+    <button id="g-history" aria-haspopup="dialog" disabled>歷次病歷</button>
     <button id="g-latest" disabled>最新 SOAP</button>
     <button id="r-refresh" aria-haspopup="dialog" hidden>依區間補抓</button>
    </div>
   </header>
   <main>
    <div id="r-alert" class="problem" role="alert" hidden></div>
-   <div id="g-toolbar" hidden>
-    <div class="g-switch" aria-label="分析畫面" role="group">
-     <button data-view="timeline" aria-controls="g-timeline">影像時間軸</button>
-     <button data-view="trend" aria-controls="g-trend">趨勢圖</button>
+   <div id="g-toolbar" class="rt" hidden>
+    <div class="rt-tabs" aria-label="青光眼分析檢視" role="tablist">
+     <button role="tab" class="rt-images-tab" id="g-timeline-tab" data-view="timeline" aria-controls="g-timeline">影像時間軸</button>
+     <button role="tab" class="rt-chart-tab" id="g-trend-tab" data-view="trend" aria-controls="g-trend">趨勢圖</button>
     </div>
-    <div class="g-switch" role="group" aria-label="眼別">
-     <button data-eye="OU">雙眼</button><button data-eye="OD">OD</button><button data-eye="OS">OS</button>
+    <div class="rt-eyes" role="group" aria-label="篩選眼別">
+     <button data-eye="OD" title="OD 右眼" aria-label="OD 右眼">OD</button>
+     <button data-eye="OS" title="OS 左眼" aria-label="OS 左眼">OS</button>
+     <button data-eye="OU" title="OU 雙眼" aria-label="OU 雙眼">OU</button>
     </div>
-    <button id="g-filter" aria-expanded="false" aria-controls="g-filters">顯示設定</button>
+    <button id="g-filter" class="rt-settings-toggle" aria-expanded="false" aria-controls="g-filters">顯示設定</button>
     <button id="g-sort" title="切換日期排序">新到舊 ↓</button>
     <span id="g-scope"></span>
    </div>
@@ -79,7 +83,7 @@
     </div>
    </form>
    <div id="g-output" hidden>
-    <button id="g-expand">全部報告收合</button>
+    <button id="g-expand">全部報告展開</button>
     <button id="g-restore" hidden>展開所有欄</button>
     <div id="g-choices">
      <span id="g-count" role="status"></span>
@@ -89,15 +93,17 @@
     </div>
    </div>
    <div id="g-issues" role="status"></div>
-   <section id="g-timeline" aria-label="影像時間軸"></section>
-   <section id="g-trend" aria-label="趨勢圖" hidden></section>
+   <section id="g-timeline" role="tabpanel" tabindex="0" aria-labelledby="g-timeline-tab"></section>
+   <section id="g-trend" role="tabpanel" tabindex="0" aria-labelledby="g-trend-tab" hidden></section>
   </main>
  </div>
 </div>
-<dialog id="g-source" aria-labelledby="g-title">
- <header><h2 id="g-title"></h2><button id="g-close" aria-label="關閉">×</button></header>
- <div id="g-body"></div>
-</dialog>
+<div class="rt">
+ <dialog id="g-source" class="rt-modal" aria-labelledby="g-title">
+  <header class="rt-row rt-apart rt-dialog-head"><h3 id="g-title"></h3><button id="g-close" class="rt-close" aria-label="關閉">×</button></header>
+  <div id="g-body" class="rt-body"></div>
+ </dialog>
+</div>
 <dialog id="r-range" aria-labelledby="r-range-title">
  <form>
   <fieldset>

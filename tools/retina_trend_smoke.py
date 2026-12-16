@@ -40,7 +40,7 @@ def _open(page, supports_cst, fixture=None):
                      '<main><div id="r-content"></div></main></html>')
     for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
-    for name in ("clinical-ui.js", "clinical-time-window.js", "retina-trend.js", "retina.js"):
+    for name in ("clinical-ui.js", "clinical-time-window.js", "retina-trend.js", "clinical-image-viewer.js", "retina.js"):
         page.add_script_tag(path=STATIC / name)
     page.evaluate("""data => {
         const canvas = document.createElement("canvas");

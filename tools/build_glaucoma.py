@@ -18,6 +18,7 @@ from tools.build_exe import notices, pdf_flags, write_windows_version  # noqa: E
 from tools.exe_profiles import EXCLUDED_MODULES  # noqa: E402
 from tools.retina_downloader import sample  # noqa: E402
 from tools.versioning import build_version  # noqa: E402
+from vghks_bot.biometry import BIOMETRY_VARIANT_FILE  # noqa: E402
 from vghks_bot.glaucoma_offline import ASSETS  # noqa: E402
 from vghks_bot.retina_download import demo  # noqa: E402
 from vghks_bot.server import STATIC  # noqa: E402
@@ -30,7 +31,7 @@ def build(which, release, directory):
     name = "VGHKS-Glaucoma-" + which.capitalize()
     filename = name + ".exe"
     version = directory / "windows-version.txt"
-    write_windows_version(version, "lite", filename, release)
+    write_windows_version(version, "full" if which == "viewer" else "lite", filename, release)
     license_file = notices(directory / "notices") / "THIRD_PARTY_NOTICES.txt"
     command = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--noupx", "--onefile", "--console",
@@ -53,8 +54,13 @@ def build(which, release, directory):
             archive = sample(directory / "synthetic", glaucoma=True)
         data = directory / "Glaucoma-DEMO.zip"
         archive.replace(data)
-        command.extend([*pdf_flags("lite"), "--add-data", f"{data};.", "--collect-data", "vghks_sheet_core"])
-        for item in sorted({*ASSETS, "/glaucoma.html", "/glaucoma-workspace.html"}):
+        retina = directory / "Retina-DEMO.zip"
+        sample(directory / "synthetic-retina").replace(retina)
+        marker = directory / BIOMETRY_VARIANT_FILE
+        marker.write_bytes(b"full\n")
+        command.extend([*pdf_flags("full"), "--add-data", f"{data};.", "--add-data", f"{retina};.",
+                        "--add-data", f"{marker};vghks_bot", "--collect-data", "vghks_sheet_core"])
+        for item in sorted({*ASSETS, "/glaucoma.html", "/glaucoma-workspace.html", "/retina.html"}):
             command.extend(["--add-data", f"{STATIC / item[1:]};vghks_bot/static"])
     print(f"Building {filename}", flush=True)
     env = {**os.environ, "PYINSTALLER_CONFIG_DIR": str(BUILD / "cache")}
