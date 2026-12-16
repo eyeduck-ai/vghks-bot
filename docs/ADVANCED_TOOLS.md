@@ -71,6 +71,14 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 快速判讀 | `ClinicalUI` 提供姓名、病歷號、年齡和比例元件。低頻選項收進設定，警示用數字或可存取圖示。參考 `progress.js` 區分等待、部分完成、無資料及失敗。只更新變動列，延遲回應須比對目前帳號、病人、條件與請求序號。 |
 | 開啟來源 | 沿用 `report-gallery.js`、`file-compare.js`、`soap-view.js`。單欄圖片不可裁切，放大後仍能切換同份報告。關閉詳細來源後回原列，保留捲動、篩選、勾選和未儲存草稿。外部文字用 `textContent`。 |
 
+### IVI 與青光眼共用的檢閱流程
+
+`ClinicalUI.patientFacts` 依既有成員欄位顯示複製病歷號、年齡與性別。換人重建，輪詢未變時保留焦點。時間軸依眼別和展開欄位判斷有報告的日期，收合整欄與收合單份分開記錄。勾選覆寫以原始項目識別保存，手動選取即使暫時隱藏仍須列在摘要。
+
+- `clinical-time-window.js` 以 UTC 日數記錄兩張圖的可見區間。首開主畫面依末筆回推 18 個曆月，輸出頁首開全期。時間滑軌只平移或縮放本機圖表，與補抓範圍、影像時間軸篩選及輸出勾選分開。
+- `clinical-export.js` 共用核對摘要、遮蔽、PDF 逐頁傳輸、像素再編碼和單檔 HTML 序列化。各工具先依選取建立病程，只帶允許的數值、標記與影像。預設顯示相對週數，姓名、病歷號、SOAP、附件網址和工作區憑證均不寫入。圖內印字需使用者自行核對與遮蔽。
+- `retina_workbench.pdf_asset` 在各工具核對授權與附件歸屬後才共用。青光眼單機版以資料包識別碼和報告參照核對記憶體內的附件。主程式另核對目前資料庫、帳號、清單、病人與內容雜湊。
+
 ## IVI 整合經驗
 
 這組驗收故事保留從獨立原型到主程式的關鍵決策。新工具可換掉檢查種類與領域規則，重用操作節奏。
@@ -91,6 +99,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 - `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。三類檢查各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。眼別篩選限量測及處方，無須推論或人工核對影像眼別。
 - `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。每列僅產生一筆處方，`mechanisms` 與 `ingredients` 按位置配對。複方可由任一成分篩出，不展開成兩筆事件。口服 Acetazolamide 同時核對藥名與途徑，不填眼別。就診、量測、報告和處方分別保留各自的日期。操作及品項見[依藥物機轉看處方](USER_GUIDE.md#依藥物機轉看處方)。
+- 慢箋期數保留明印與 SDK 推估的差異，雙倍包裝不能從單次用量猜測。同次同品同眼的明確補開另記期間，原始列全部保留。時間軸只列開立當日，趨勢圖僅在繪圖時連接同品同途徑且眼別明確或口服、重疊或相隔至多七天的已知期間。各次來源的點選範圍、實際處方起迄與當日涵蓋判斷獨立。
 - 主程式及單機版共用 `project_measurements`，保留原始讀數，明確的戴鏡註記另存為 `correction`。只有 SDK 能核實可對齊、且警告限於非 VA／IOP 眼科表格時，檢閱時才略過該來源的數值警告。下載包、原表及共用快取的完整性維持原判定。
 
 獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。青光眼下載與分析只檢查 PRQ 權限，保留病歷調閱原因確認，不呼叫事審服務。新匯出省略 `reviews` 資料及計數，檢閱舊包時忽略事審缺漏。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
@@ -109,7 +118,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
 | 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
-| 青光眼研究下載與檢閱 | 核對執行時名單、跨批續抓、下載缺漏、ZIP 格式與檔案完整性、舊網址失效、示範和唯讀開啟。 | `test_glaucoma_download.py`、`test_glaucoma_archive.py`、`test_glaucoma_offline.py`、`glaucoma_research_ui.py` |
+| 青光眼研究下載與檢閱 | 核對執行時名單、跨批續抓、下載缺漏、ZIP 格式與檔案完整性、舊網址失效、本機預設開啟、示範、唯讀檢閱和研討報告。 | `test_glaucoma_download.py`、`test_glaucoma_archive.py`、`test_glaucoma_offline.py`、`glaucoma_research_ui.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 
 設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。

@@ -387,7 +387,7 @@ window.RetinaTimeline = (() => {
           // The downloaded range can be narrower than the accumulated local history.
           start:"", end:"",
           eye:"all", desc:true, first:true, previous:true, origin:"", acuity:true, injections:true,
-          hiddenDates:new Set(), collapsed:defaultFolds()
+          reportsOnly:false, closedReports:new Set(), hiddenDates:new Set(), collapsed:defaultFolds()
         };
         tell("");
       }
@@ -459,7 +459,8 @@ window.RetinaTimeline = (() => {
         return images.length || !report.images.length ? [{...report,images}] : [];
       });
       const reports = available.filter(report=>!filter.collapsed.has(report.key));
-      const images = [...new Map(reports.flatMap(r=>r.images.map(i=>[i.id,i]))).values()];
+      const images = [...new Map(reports.filter(r=>!filter.closedReports.has(r.id))
+        .flatMap(r=>r.images.map(i=>[i.id,i]))).values()];
       return {
         date:row.date, reports, images, available, soap:row.soap || [], folded:filter.hiddenDates.has(row.date),
         acuity:filter.acuity ? row.acuity.filter(eyeShown) : [],
@@ -1064,19 +1065,21 @@ window.RetinaTimeline = (() => {
           add("first","距首針"),add("previous","距前針"));
         const originBar = box("rt-row",field("基準日",origin));
         if (filter.origin) originBar.append(action("清除基準",()=>{filter.origin="";render();}));
-        settings.append(options,originBar);
+        settings.append(add("reportsOnly","只看有報告的日期"),options,originBar);
         order.append(action(filter.desc ? "新到舊" : "舊到新",()=>{filter.desc=!filter.desc;render();}));
-        compact.append(el("span","rt-sub",shown.length+" 個日期"));
+        compact.append(el("span","rt-sub",(filter.reportsOnly ? "有報告 " : "")+shown.length+" 個日期"));
         if (columns.some(c=>c.collapsed)) compact.append(action("展開所有欄",()=>{
           filter.collapsed.clear();
           render(true);
         }));
-        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports).filter(report=>report.images.length>1);
-        const allOpen = reports.length && reports.every(report=>expanded.has(report.id));
+        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports)
+          .filter(report=>report.images.length>1 || filter.closedReports.has(report.id));
+        const allOpen = reports.length && reports.every(report=>expanded.has(report.id) && !filter.closedReports.has(report.id));
         const expand = action(allOpen ? "全部報告收合" : "全部報告展開",()=>{
           for (const report of reports) {
+            filter.closedReports.delete(report.id);
             if (allOpen) expanded.delete(report.id);
-            else expanded.add(report.id);
+            else if (report.images.length>1) expanded.add(report.id);
           }
           render();
         });
@@ -1525,14 +1528,24 @@ window.RetinaTimeline = (() => {
     }
     function gallery(row,report,side) {
       const card = box("rt-report");
-      const values = getReportCst(report,side);
-      if (values.length) card.append(reportCst(row,report,side,values));
       const items = report.images;
       const count = items.length;
       const title = row.date+" "+report.name+" "+(side === "Color" ? "" : eyeName(side)+" ");
       // Each eye keeps its own position, but both follow the report's expansion state.
       const key = JSON.stringify([report.id,side,side === "Color" ? filter.eye : ""]);
       card.dataset.key = key;
+      const closed = filter.closedReports.has(report.id), name = examLabels.get(report.name) || report.name;
+      const fold = action(name+(count ? " · "+count+" 份附件" : " 報告"),()=>{
+        if (closed) filter.closedReports.delete(report.id); else filter.closedReports.add(report.id);
+        render();
+        const next = [...timeline.querySelectorAll(".rt-report")].find(node=>node.dataset.key===key);
+        next?.querySelector(".rt-fold-report")?.focus({preventScroll:true});
+      },"rt-fold-report",(closed?"展開 ":"收合 ")+title+"報告");
+      fold.setAttribute("aria-expanded",String(!closed));
+      card.append(fold);
+      if (closed) return card;
+      const values = getReportCst(report,side);
+      if (values.length) card.append(reportCst(row,report,side,values));
       const full = expanded.has(report.id);
       if (count === 1) card.append(photo(row,report,side,items[0],0));
       if (count > 1) {
@@ -1759,7 +1772,7 @@ window.RetinaTimeline = (() => {
         check.className = "rt-column-check";
         check.title = label+" · 選取或取消所有展開日期的影像，含輪播內其他頁";
         column.imageIds = [...new Set(shown.filter(row=>!row.folded)
-          .flatMap(row=>row.reports.filter(report=>report.key===column.key)
+          .flatMap(row=>row.reports.filter(report=>report.key===column.key && !filter.closedReports.has(report.id))
             .flatMap(report=>report.images.map(image=>image.id))))];
         check.onchange = ()=>{
           for (const id of column.imageIds) choose("images",id,check.checked);
@@ -1787,7 +1800,7 @@ window.RetinaTimeline = (() => {
           return span && [span.number,filter.first && reference(span.first),filter.previous && reference(span.previous)];
         })
       ]),row.available.map(r=>r.key),row.reports.map(r=>[
-        r.id,r.key,r.text,r.has_history,r.allImages,expanded.has(r.id)
+        r.id,r.key,r.text,r.has_history,r.allImages,expanded.has(r.id),filter.closedReports.has(r.id)
       ])]);
     }
     function reconcileDays() {
@@ -1893,7 +1906,8 @@ window.RetinaTimeline = (() => {
       const left = reset ? 0 : body.scrollLeft;
       const rows = dates.filter(row=>inRange(row.date));
       columns = makeColumns(rows);
-      shown = rows.map(visibleRow).filter(row=>row.acuity.length || row.events.length || row.available.length || row.soap.length);
+      shown = rows.map(visibleRow).filter(row=>filter.reportsOnly ? row.reports.length :
+        row.acuity.length || row.events.length || row.available.length || row.soap.length);
       if (filter.desc) shown.reverse();
       renderTools();
       renderNotices();

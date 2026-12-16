@@ -218,7 +218,9 @@ class GlaucomaArchive:
             _download_issues(patient, unrelated, issues)
             _reports(patient, verified, days, issues, self._assets)
             status = "partial" if issues else "completed"
-        self.members.append({"mrn": mrn, "name": patient.get("name") or f"個案 {slot:02}",
+        demographics = {key: patient[key] for key in ("birthday", "age", "sex")
+                        if type(patient.get(key)) in (str, int)}
+        self.members.append({"mrn": mrn, "name": patient.get("name") or f"個案 {slot:02}", **demographics,
                              "status": status, "data_revision": revision})
         drugs.sort(key=lambda row: (row["start"], row["drug"], row["eye"]))
         self._courses[mrn] = encoded({"mrn": mrn, "dates": [days[d] for d in sorted(days)],

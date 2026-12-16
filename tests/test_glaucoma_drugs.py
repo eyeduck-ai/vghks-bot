@@ -41,8 +41,60 @@ class GlaucomaDrugTests(unittest.TestCase):
             "drug": "Azarga", "name": "Azarga Eye Drops 5ml", "row_index": 1,
             "mechanisms": ["beta", "cai"], "ingredients": ["Timolol", "Brinzolamide"], "oral": False,
             "eye": "OU", "frequency": "QPM", "days": 28, "chronic": True,
-            "start": DAY, "end": "2026-12-14",
+            "start": DAY, "end": "2026-12-14", "months": 3, "estimated": True,
         })
+
+    def test_duration_uses_printed_count_or_valid_sdk_estimate_only(self):
+        period = {"start_date": DAY, "end_date": "2026-11-16"}
+        estimate = {"estimated_cycles": 2, "estimated_cycle_days": 28}
+        for info, expected in [
+            ({"printed_months": 2}, 2), ({"printed_period_count": 2}, 2),
+            ({"printed_dispense_count": 2}, 2), (estimate, 2),
+            ({}, None), ({"printed_months": 2, "printed_period_count": 3}, None),
+            ({"printed_months": True}, None), ({"estimated_cycles": 2}, None),
+            ({**estimate, "estimated_cycles": 3}, None), ({**estimate, "end_date": "bad"}, None),
+        ]:
+            with self.subTest(info=info):
+                item, = medications({"chronic_prescription_periods": [{**period, **info}], "medications": [
+                    {"name": "Cosopt", "route": "OU", "prescription_type": "chronic", "days": "28",
+                     "chronic_period_index": 0}
+                ]}, DAY)
+                self.assertEqual(item.get("months"), expected)
+                self.assertEqual(bool(item.get("estimated")), info == estimate)
+
+    def test_x2_requires_package_quantity_and_does_not_extend_the_interval(self):
+        data = mixed_record()["soap_structure"]
+        row = data["medications"][1]
+        for dose, total, unit, expected in [
+            ("X2", "0002", "BOT", True), ("×２", "", "BOT", True), ("", "2.00", "BOX", True),
+            ("X1", "0002", "BOT", False), ("X2", "0001", "BOT", False), ("2", "2", "DROP", False),
+        ]:
+            with self.subTest(dose=dose, total=total):
+                row.update(dose=dose, total_quantity=total, unit=unit)
+                item = medications(data, DAY)[1]
+                self.assertEqual(bool(item.get("double")), expected)
+                self.assertEqual((item["months"], item["end"]), (3, "2026-12-14"))
+        row.update(name="Acetazolamide", dose="X2", route="PO", unit="TAB")
+        self.assertNotIn("double", medications(data, DAY)[1])
+
+    def test_same_visit_supplement_retains_both_periods_and_source_rows(self):
+        data = mixed_record()["soap_structure"]
+        add, chronic = data["medications"]
+        add.update(name=chronic["name"], frequency=chronic["frequency"], unit="BOT", dose="X1")
+        before = copy.deepcopy(data)
+        extra, base = medications(data, DAY)
+        self.assertEqual(base["extra"], {"start": DAY, "end": "2026-09-27"})
+        self.assertTrue(extra["supplement"])
+        self.assertEqual((extra["row_index"], base["row_index"], base["end"]), (0, 1, "2026-12-14"))
+        self.assertEqual(data, before)
+        data["medications"] = [chronic, {**add, "days": ""}]
+        self.assertEqual(medications(data, DAY)[0]["extra"], {"start": DAY, "end": ""})
+        for change in ({"route": "OS"}, {"name": "Azopt"}, {"dose": "X2"}, {"total_quantity": "2"},
+                       {"frequency": "BID"}, {"days": "100"}, {"prescription_type": ""}):
+            data["medications"] = [chronic, {**add, **change}]
+            self.assertFalse(any("extra" in m or "supplement" in m for m in medications(data, DAY)))
+        data["medications"] = [chronic, add, add]
+        self.assertFalse(any("extra" in m or "supplement" in m for m in medications(data, DAY)))
 
     def test_legacy_linkage_is_computed_locally_without_mutation(self):
         record = mixed_record()

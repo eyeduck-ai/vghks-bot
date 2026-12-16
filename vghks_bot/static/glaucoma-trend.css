@@ -32,7 +32,10 @@
 .gt-chart,.gt-aside {min-width:0;padding:10px;border-radius:7px;border:1px solid var(--gt-edge);background:white}
 .gt-toolbar,.gt-legend,.gt-nav,.gt-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .gt-toolbar {padding-bottom:10px;gap:6px 10px}
-.gt-legend {font-size:12px;gap:4px 10px;color:var(--gt-hint);margin-right:auto}
+.gt-legend {font-size:12px;gap:4px 10px;color:var(--gt-hint)}
+.gt-measures,.gt-measures label {display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.gt-measures {gap:10px;font-weight:600;font-size:13px}
+.gt-measures input {margin:0;width:15px;height:15px;accent-color:var(--green);cursor:pointer}
 .gt-group {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:#edf3ef}
 .gt-view .gt-group button {min-height:27px;min-width:28px;border:0;background:transparent;padding:2px 7px}
 .gt-view .gt-group button[aria-pressed=true] {color:white;background:var(--green)}
@@ -77,7 +80,10 @@
 .gt-report rect,.gt-raw rect {fill:#eef5f1;stroke:#abc8b9}
 .gt-report path {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .gt-plot .gt-raw text {font-weight:700;fill:currentColor;font-size:11px}
-.gt-rx .gt-band {fill:var(--rx-fill);stroke:var(--rx-line);stroke-width:1}
+.gt-plot .gt-band {fill:var(--rx-fill);stroke:var(--rx-line);stroke-width:1}
+.gt-run {pointer-events:none}
+.gt-rx .gt-part {fill:transparent}
+.gt-rx.gt-covered .gt-part {fill:#163c481c;stroke:#254a5070}
 .gt-rx.gt-covered .gt-band {stroke:var(--rx-ink);stroke-width:1.6}
 .gt-plot .gt-rx text {
   font-size:11px;fill:#233846;font-weight:650;paint-order:stroke;stroke:#ffffffe6;stroke-width:2.4px;

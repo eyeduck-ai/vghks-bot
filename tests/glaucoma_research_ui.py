@@ -171,8 +171,11 @@ def viewer(page, preview):
         expect(find(selector)).to_be_hidden()
     expect(find(".g-columns span")).to_have_text(["日期與量測", "OCT · Microsonography", "VF", "Color"])
     expect(find(".g-day")).to_have_count(2)
-    # The first visit's chronic prescription covers the follow-up as well.
-    expect(find(".g-day").first.locator(".g-rx").filter(has_text="Alphagan P")).to_have_count(1)
+    # Only the issuing encounter carries the card, even when coverage extends to follow-up.
+    expect(find(".g-day").first.locator(".g-rx").filter(has_text="Alphagan P")).to_have_count(0)
+    expect(find(".g-day").last.locator(".g-rx").filter(has_text="Alphagan P")).to_contain_text("2M")
+    expect(find(".g-day").first.locator(".g-rx").filter(has_text="Cosopt")).to_contain_text("3M")
+    expect(find(".g-meds").filter(has_text="處方期間")).to_have_count(0)
     vf = find(".g-cell[data-column=vf]")
     expect(vf).to_have_count(2)
     # Each date has two separate VF reports, both with two images.
@@ -274,8 +277,22 @@ def main():
             with app_page(browser, folder, downloader, "--demo") as page:
                 archive = download(page, folder, args.preview_dir)
             before = hashlib.sha256(archive.read_bytes()).digest()
-            with app_page(browser, folder, reader, archive) as page:
+            setting = folder / "Glaucoma-Viewer.local.json"
+            setting.write_text(json.dumps({"archive": str(archive.relative_to(folder))}), encoding="utf-8")
+            with app_page(browser, folder, reader) as page:
                 viewer(page, args.preview_dir)
+                find = page.frame_locator("#moduleFrame").locator
+                find("[data-view=timeline]").click()
+                find("#g-clear").click()
+                find(".g-report-bar input").first.check()
+                find("#g-export").click()
+                proof = find(".r-proof")
+                proof.locator("input[type=checkbox]").check()
+                with page.expect_download() as event:
+                    proof.get_by_text("下載單檔網頁").click()
+                content = event.value.path().read_text(encoding="utf-8")
+                assert "data:image/png;base64," in content and "/analysis/asset" not in content
+            setting.unlink()
             assert hashlib.sha256(archive.read_bytes()).digest() == before
             with app_page(browser, folder, reader) as page:
                 expect(page.locator("#toolRunSummary")).to_have_text("合成示範 · 唯讀")

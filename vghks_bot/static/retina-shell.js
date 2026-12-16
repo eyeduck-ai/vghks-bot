@@ -6,7 +6,8 @@
   const standalone = !/^[0-9a-f]{32}$/.test(account);
   const outer = standalone && window.parent !== window ? window.parent.OfflineWorkspace : null;
   const base = standalone ? "/api" : "/api/accounts/" + account;
-  const picker = $("#r-patient"), file = $("#r-zip"), access = $("#r-access");
+  const picker = $("#r-name"), file = $("#r-zip"), access = $("#r-access");
+  const showFacts = ClinicalUI.patientFacts($("#r-facts"));
   const layout = $("#r-layout"), rail = $("#r-patients"), toggle = $("#r-toggle");
   const rows = $("#r-rows"), search = $("#r-search");
   const handoff = $("#r-handoff"), clearSelection = $("#r-clear-selection");
@@ -65,8 +66,8 @@
   compact.onchange = () => setCollapsed(compact.matches);
 
   function markCurrent() {
-    $("#r-name").textContent = names.get(picker.value) || "";
-    $("#r-mrn").textContent = picker.value || "尚無病人";
+    picker.textContent = picker.value ? names.get(picker.value) || "定位病人" : "尚無病人";
+    showFacts({...people?.demographics?.[picker.value], mrn:picker.value});
     for (const item of rows.querySelectorAll("button")) {
       item.setAttribute("aria-current", String(item.dataset.patientMrn === picker.value));
     }

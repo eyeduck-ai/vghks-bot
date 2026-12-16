@@ -59,7 +59,7 @@
       summary.textContent += " · " + e.message;
     } finally {controls(false);}
   };
-  $("#toolEditSetup").onclick = () => frame.contentDocument?.getElementById("r-patient")?.click();
+  $("#toolEditSetup").onclick = () => frame.contentDocument?.getElementById("r-name")?.click();
   $('[data-tool="glaucoma"]').onclick = () => frame.focus();
   exit.onclick = async () => {
     if (busy) return;

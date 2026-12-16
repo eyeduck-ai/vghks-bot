@@ -53,7 +53,9 @@ class ArchiveTests(unittest.TestCase):
         self.first = patient(self.root, 1)
 
     def export(self, *others):
-        return export_zip(self.root, self.root, [self.first, *others], [VF, "Microsonography"],
+        # Consecutive subtests can share the same Windows clock tick.
+        destination = Path(self.enterContext(TemporaryDirectory(dir=self.root)))
+        return export_zip(destination, self.root, [self.first, *others], [VF, "Microsonography"],
                           demo=True, schema=GLAUCOMA_SCHEMA)
 
     def test_portable_view_reuses_measurements_and_links_notes_and_files_without_extracting(self):
@@ -89,6 +91,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(before, set(self.root.rglob("*")))
         with self.assertRaises(ValueError):
             archive.read("DEMO1")
+
+    def test_optional_patient_fields_stay_in_the_header_and_do_not_carry_over(self):
+        self.first.update(name="合成病人", birthday="1962-03-01", sex="女", age=63, phone="private")
+        with closing(GlaucomaArchive(self.export(patient(self.root, 2)))) as archive:
+            first, second = archive.members
+            self.assertEqual((first["name"], first["birthday"], first["sex"], first["age"]),
+                             ("合成病人", "1962-03-01", "女", 63))
+            self.assertNotIn("phone", first)
+            for field in ("age", "birthday", "sex"):
+                self.assertNotIn(field, second)
+                self.assertNotIn(field, archive.read("DEMO1"))
 
     def test_bound_to_member_report_visit_and_version_even_with_identical_bytes(self):
         with closing(GlaucomaArchive(self.export(patient(self.root, 2)))) as archive:

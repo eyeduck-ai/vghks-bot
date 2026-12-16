@@ -12,6 +12,7 @@ STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
 def _mount(page):
     page.goto("http://retina.test/")
     page.add_style_tag(path=STATIC / "retina-shell.css")
+    page.add_script_tag(path=STATIC / "clinical-export.js")
     page.add_script_tag(path=STATIC / "retina-export.js")
     page.evaluate("""async () => {
         // The first masked PNG must span several base64 chunks.
@@ -296,6 +297,7 @@ def _course(page, preview):
     page.set_viewport_size({"width": 1200, "height": 855})
     page.goto("http://retina.test/")
     page.add_style_tag(path=STATIC / "retina-shell.css")
+    page.add_script_tag(path=STATIC / "clinical-export.js")
     page.add_script_tag(path=STATIC / "retina-export.js")
     count = page.evaluate("""async () => {
         let seed = 42;
@@ -453,6 +455,10 @@ def main():
                     pdf_requests.append(url.rsplit("=", 1)[-1])
                 if url == "http://retina.test/":
                     request.fulfill(content_type="text/html", body="<!doctype html><title>Demo</title>")
+                elif url == "http://retina.test/clinical-time-window.css":
+                    request.fulfill(content_type="text/css", path=STATIC / "clinical-time-window.css")
+                elif url == "http://retina.test/clinical-time-window.js":
+                    request.fulfill(content_type="text/javascript", path=STATIC / "clinical-time-window.js")
                 elif url == "http://retina.test/retina-paper.css":
                     request.fulfill(content_type="text/css", path=STATIC / "retina-paper.css")
                 elif url == "http://retina.test/retina-trend.css":

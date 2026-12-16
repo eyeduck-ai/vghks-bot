@@ -552,6 +552,11 @@ def _selection(page):
     checkbox = first.locator('input[data-kind="images"]')
     key = checkbox.get_attribute("data-item")
     checkbox.check()
+    first.locator(".rt-fold-report").click()
+    expect(photo).to_have_count(0)
+    expect(first.locator(".rt-fold-report")).to_have_attribute("aria-expanded", "false")
+    first.locator(".rt-fold-report").click()
+    expect(checkbox).to_be_checked()
     first.get_by_role("button", name=re.compile("下一張")).click()
     expect(checkbox).not_to_be_checked()
     assert photo.get_attribute("src") != before
@@ -855,6 +860,8 @@ def _review_decisions(page):
 
 def _incremental(page):
     _mount(page)
+    page.add_style_tag(path=STATIC / "clinical-time-window.css")
+    page.add_script_tag(path=STATIC / "clinical-time-window.js")
     page.add_style_tag(path=STATIC / "retina-trend.css")
     page.add_script_tag(path=STATIC / "retina-trend.js")
     latest = page.locator(".rt-day").first

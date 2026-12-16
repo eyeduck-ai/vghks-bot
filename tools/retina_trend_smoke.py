@@ -38,9 +38,9 @@ def _fixture(supports_cst):
 def _open(page, supports_cst, fixture=None):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "retina-trend.css"):
+    for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
-    for name in ("clinical-ui.js", "retina-trend.js", "retina.js"):
+    for name in ("clinical-ui.js", "clinical-time-window.js", "retina-trend.js", "retina.js"):
         page.add_script_tag(path=STATIC / name)
     page.evaluate("""data => {
         const canvas = document.createElement("canvas");
@@ -180,6 +180,10 @@ def _verify(page):
     expect(panel.locator('.tr-point[data-metric="VA"]')).to_have_count(5)
     expect(panel.locator('[data-metric="CST"]')).to_have_count(0)
     expect(panel).not_to_contain_text("CST")
+    panel.get_by_role("checkbox", name="VA", exact=True).uncheck()
+    expect(panel.locator(".tr-point")).to_have_count(0)
+    expect(panel.locator(".tr-ivi")).to_have_count(2)
+    panel.get_by_role("checkbox", name="VA", exact=True).check()
     panel.get_by_role("button", name="logMAR", exact=True).click()
     expect(panel.locator('.tr-point[data-value="0.30"]')).to_have_count(1)
     expect(plot.locator(".tr-reference")).to_have_count(0)
@@ -230,6 +234,29 @@ def _scales(page):
     expect(panel.locator(".tr-reference")).to_have_count(0)
 
 
+def _long_course(page):
+    page.set_viewport_size({"width": 1320, "height": 840})
+    view = _fixture(False)
+    view["dates"].append({"date": "2026-08-31", "reports": [],
+                          "acuity": [{"id": "latest", "eye": "OD", "va": "0.6", "vacc": ""}]})
+    panel = _open(page, False, view)
+    page.get_by_role("button", name="顯示設定", exact=True).click()
+    page.get_by_role("button", name="全部歷史", exact=True).click()
+    page.get_by_role("button", name="顯示設定", exact=True).click()
+    dates = panel.locator(".ctw-range")
+    expect(dates).to_have_text("2025-02-28 – 2026-08-31")
+    panel.get_by_title("顯示完整期間").click()
+    expect(dates).to_have_text("2023-12-29 – 2026-08-31")
+    panel.get_by_title("顯示最近 18 個月").click()
+    panel.get_by_label("平移顯示區間").press("Home")
+    expect(dates).to_contain_text("2023-12-29")
+    page.get_by_role("tab", name="影像時間軸").click()
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(dates).to_contain_text("2023-12-29")
+    panel.get_by_label("趨勢圖日期").select_option("2026-08-31")
+    expect(dates).to_have_text("2025-02-28 – 2026-08-31")
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge", headless=True)
@@ -248,6 +275,7 @@ def main():
             page.on("pageerror", lambda error: failures.append(str(error)))
             _verify(page)
             _scales(page)
+            _long_course(page)
             assert not failures, failures
         finally:
             browser.close()

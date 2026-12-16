@@ -65,10 +65,12 @@ button:disabled{opacity:.52;cursor:default}
 #r-header{background:white;border-bottom:1px solid #ceded5;padding:7px 12px}
 /* The workspace displays the title. Keep a heading for readers inside the frame. */
 #r-header h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
-#r-patient{display:inline-flex;flex-wrap:wrap;align-items:center;gap:1px 8px;text-align:left;padding:4px 8px;background:#edf5f1;border-color:#c1d7cb;color:#154d38;max-width:100%;overflow-wrap:anywhere}
-#r-patient:hover{background:#dfede6;border-color:#6c9981}
-#r-name:empty{display:none}
-#r-mrn{font-variant-numeric:tabular-nums;font-weight:600}
+#r-patient,#r-facts{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%;overflow-wrap:anywhere}
+#r-name{font-weight:700;text-align:left;padding:4px 8px;background:#edf5f1;border-color:#c1d7cb;color:#154d38;max-width:100%}
+#r-name:hover{background:#dfede6;border-color:#6c9981}
+#r-facts{font-size:13px;color:#52665c;font-variant-numeric:tabular-nums}
+#r-facts [role=status]{color:#154d38}
+#r-facts [role=status]:empty,#r-facts:empty{display:none}
 #r-header .r-group{margin-left:auto}
 #r-summary{color:#52665c;font-size:13px}
 #r-partial{background:#fff2d7;color:#794609;padding:2px 7px;font-size:12px;font-weight:600;border-radius:4px}

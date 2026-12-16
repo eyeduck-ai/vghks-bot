@@ -95,6 +95,18 @@ class GlaucomaQueueTests(unittest.TestCase):
     def reports(self):
         return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
 
+    def test_header_facts_are_limited_to_local_cohort_fields(self):
+        store = self.analysis.store
+        group = store.document("analysis_cohorts", self.scope["cohort_id"])
+        group["members"][0].update(name="合成病人", birthday="1962-03-01", sex="女", age=63, phone="private")
+        store.save_document("analysis_cohorts", group)
+        previous = EyeSDK.calls.copy()
+        person, = self.queue.status(self.scope)["members"]
+        self.assertEqual((person["name"], person["birthday"], person["sex"], person["age"]),
+                         ("合成病人", "1962-03-01", "女", 63))
+        self.assertNotIn("phone", person)
+        self.assertEqual(EyeSDK.calls, previous)
+
     def test_glaucoma_batch_read_and_refresh_do_not_query_approvals(self):
         with patch.object(self.sdk, "reviews") as reviews, patch.object(
                 self.sdk.auth, "check", wraps=self.sdk.auth.check) as check:

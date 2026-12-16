@@ -61,6 +61,84 @@ def fixture():
     return Synthetic
 
 
+def check_report(page, find, preview):
+    """Select one VF file, pressure, and prescriptions. Reopen with no server or identity."""
+    from playwright.sync_api import expect
+
+    vf = find(".g-cell[data-column=vf]").first
+    find("[data-fold=oct]").click()
+    expect(find("[data-column=oct] .g-photo")).to_have_count(0)
+    expect(find("[data-column=vf] .g-photo")).to_have_count(4)
+    find("#g-restore").click()
+    vf.locator(".g-fold-report").click()
+    expect(vf.locator(".g-photo")).to_have_count(0)
+    expect(find("[data-column=vf] .g-photo")).to_have_count(3)
+    find("#g-expand").click()
+    expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+    find("#g-expand").click()
+    expect(find(".g-photo")).to_have_count(0)
+    find("#g-expand").click()
+    find("#g-clear").click()
+    expect(find("#g-export")).to_be_disabled()
+    find(".g-columns .g-column").nth(1).locator("input").check()
+    expect(find("#g-count")).to_have_text("已選 8 項")
+    find("#g-clear").click()
+    vf.locator(".g-pager input").check()
+    assert vf.locator(".g-report-bar input").evaluate("node=>node.indeterminate")
+    vf.locator(".g-fold-report").click()
+    expect(find("#g-count")).to_contain_text("含隱藏 1")
+    find(".g-value input").first.check()
+    find(".g-meds input").last.check()
+    find(".g-meds input").first.check()
+    expect(find("#g-count")).to_contain_text("已選 4 項")
+    first = find(".g-day").first.get_attribute("data-date")
+    find("#g-export").click()
+    proof = find(".r-proof")
+    expect(proof.locator("summary")).to_contain_text("含隱藏 1")
+    proof.get_by_text("遮蔽影像", exact=True).click()
+    expect(proof.locator("p[role=status]")).to_contain_text("拖曳")
+    with page.expect_download() as result:
+        proof.get_by_text("下載單檔網頁").click()
+    download = result.value
+    assert download.suggested_filename == "Glaucoma-course.html"
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "report.html"
+        download.save_as(path)
+        html = path.read_text(encoding="utf-8")
+        assert all(s not in html for s in [first, "合成病歷", "/analysis/asset", "合成病人", "report_id="])
+        report = page.context.browser.new_page(service_workers="block")
+        errors = []
+        report.on("pageerror", lambda exc: errors.append(str(exc)))
+        report.route("http**://**/*", lambda route: (errors.append("network"), route.abort()))
+        try:
+            report.goto(path.as_uri())
+            expect(report.locator("article")).to_have_count(2)
+            expect(report.locator("figure img")).to_have_count(1)
+            expect(report.locator("figure figcaption")).to_contain_text("VF")
+            selected = report.locator("#course").evaluate("node=>JSON.parse(node.textContent)")
+            assert len(selected["medications"]) == 2
+            assert sum(len(day["measurements"]) for day in selected["dates"]) == 1
+            assert all("visit_id" not in med and "name" not in med for med in selected["medications"])
+            report.get_by_text("趨勢圖", exact=True).click()
+            expect(report.locator(".gt-point")).to_have_count(1)
+            expect(report.locator(".gt-rx")).to_have_count(2)
+            expect(report.locator(".gt-report")).to_have_count(1)
+            expect(report.locator(".ctw-range")).to_contain_text("週")
+            assert "2000-" not in report.locator("body").inner_text()
+            report.locator(".gt-report").click()
+            expect(report.locator("dialog")).to_be_visible()
+            assert report.locator("dialog img").evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
+            report.keyboard.press("Escape")
+            if preview:
+                report.screenshot(path=preview / "glaucoma-report.png")
+            assert not errors, errors
+        finally:
+            report.close()
+    vf.locator(".g-fold-report").click()
+    find("#g-all").click()
+    expect(find("#g-count")).to_have_text("已選 44 項")
+
+
 def browser_test(preview):
     from playwright.sync_api import expect, sync_playwright
 
@@ -143,6 +221,7 @@ def browser_test(preview):
             expect(find('[data-column="oct"] .g-pager').first).to_contain_text("2 / 2")
             find('.g-cell[data-column=oct] .g-photo img').first.evaluate("img => img.decode()")
             screenshot("timeline")
+            check_report(page, find, preview)
             find("#g-filter").click()
             first_day = find(".g-day").first.get_attribute("data-date")
             find('#g-filters [name="start"]').fill(first_day)
@@ -164,7 +243,10 @@ def browser_test(preview):
             expect(find(".report-gallery-tile")).to_have_count(2)
             expect(find(".report-gallery-original")).to_be_visible()
             page.keyboard.press("Escape")
-            find('.gt-rx[data-drug="Azarga"]').click()
+            azarga = find('.gt-rx[data-drug="Azarga"]')
+            start, end = azarga.get_attribute("data-start"), azarga.get_attribute("data-end")
+            azarga.click()
+            expect(find("#g-title")).to_contain_text(f"{start} 至 {end}")
             expect(find("#g-body .soap-view")).to_contain_text("合成病歷 "+FIRST+" / 1")
             expect(find("#g-body .soap-view")).to_contain_text("慢性處方箋")
             find("#g-close").click()

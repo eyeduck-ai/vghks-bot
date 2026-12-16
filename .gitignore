@@ -27,6 +27,7 @@ Retina-*.zip
 **/Glaucoma-data/
 **/Glaucoma-demo/
 glaucoma-patients.txt
+Glaucoma-Viewer.local.json
 VGHKS-Glaucoma-*.exe
 Glaucoma-*.zip
 *.sqlite

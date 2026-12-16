@@ -101,7 +101,7 @@ class GlaucomaQueue(EyeAnalysisQueue):
                     status = "running"
                 elif mrn in pending:
                     status = "paused" if queue["state"] == "paused" else "queued"
-                rows.append({**{key: member.get(key, "") for key in ("mrn", "name", "age", "sex")},
+                rows.append({**{key: member.get(key, "") for key in ("mrn", "name", "age", "birthday", "sex")},
                              "ready": recent and coverage["complete"] and mrn not in active,
                              "attempted": recent or cleared,
                              "cache_cleared": cleared, "active_run_id": active.get(mrn, ""),

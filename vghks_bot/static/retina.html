@@ -8,9 +8,12 @@
 <link rel="stylesheet" href="/retina-shell.css">
 <link rel="stylesheet" href="/retina.css">
 <link rel="stylesheet" href="/retina-gallery.css">
+<link rel="stylesheet" href="/clinical-time-window.css">
 <link rel="stylesheet" href="/retina-trend.css">
 <script defer src="/local-session.js"></script>
 <script defer src="/clinical-ui.js"></script>
+<script defer src="/clinical-time-window.js"></script>
+<script defer src="/clinical-export.js"></script>
 <script defer src="/retina-trend.js"></script>
 <script defer src="/retina.js"></script>
 <script defer src="/retina-export.js"></script>
@@ -49,9 +52,10 @@
 <div class="patient-workspace-main">
 <header id="r-header">
  <h1>IVI 分析</h1>
- <button id="r-patient" type="button" title="切換病人" aria-controls="r-patients" disabled>
-  <strong id="r-name"></strong><span id="r-mrn">讀取中…</span>
- </button>
+ <div id="r-patient">
+  <button id="r-name" type="button" title="定位目前病人" aria-controls="r-patients" disabled>讀取中…</button>
+  <span id="r-facts"></span>
+ </div>
  <span id="r-summary"></span>
  <span id="r-partial" role="status" hidden>部分資料</span>
  <div class="r-group">

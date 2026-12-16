@@ -521,13 +521,15 @@ class RetinaWorkspaceTests(TestCase):
         self.assertEqual(restored["metrics_status"], "ok")
 
     def test_transfer_requires_explicit_account_membership_even_if_local_chart_is_visible(self):
-        members = [{"mrn": "000001", "account_id": "mine"}, {"mrn": "000002", "account_id": "other"},
+        members = [{"mrn": "000001", "account_id": "mine", "birthday": "1950-03-01", "sex": "女", "age": 65},
+                   {"mrn": "000002", "account_id": "other", "age": 71},
                    {"mrn": "000003"}, {"mrn": "000004", "account_id": ""}]
         store = SimpleNamespace(document=Mock(return_value={"members": members}))
         app = SimpleNamespace(entered=False, account_id="mine", analysis=SimpleNamespace(store=store))
         work = RetinaWorkbench(self.folder, app)
         info = work.handle("list", {"cohort": "test"})
         self.assertEqual(info["cohort"], ["000001", "000003", "000004"])
+        self.assertEqual(info["demographics"], {"000001": {"birthday": "1950-03-01", "sex": "女", "age": 65}})
         self.assertEqual(info["handoff_mrns"], ["000001"])
         self.assertEqual(work.handle("list", {})["handoff_mrns"], [])
         self.assertEqual(RetinaWorkbench(self.folder).handle("list", {})["handoff_mrns"], [])

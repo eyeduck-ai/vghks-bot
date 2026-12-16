@@ -139,6 +139,11 @@ class Handler(BaseHTTPRequestHandler):
             "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
             "/analysis.js": ("analysis.js", "text/javascript; charset=utf-8"),
             "/retina.js": ("retina.js", "text/javascript; charset=utf-8"),
+            "/clinical-export.js": ("clinical-export.js", "text/javascript; charset=utf-8"),
+            "/clinical-time-window.js": ("clinical-time-window.js", "text/javascript; charset=utf-8"),
+            "/clinical-time-window.css": ("clinical-time-window.css", "text/css; charset=utf-8"),
+            "/glaucoma-export.js": ("glaucoma-export.js", "text/javascript; charset=utf-8"),
+            "/glaucoma-paper.css": ("glaucoma-paper.css", "text/css; charset=utf-8"),
             "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),
             "/glaucoma.css": ("glaucoma.css", "text/css; charset=utf-8"),
             "/glaucoma-trend.js": ("glaucoma-trend.js", "text/javascript; charset=utf-8"),
@@ -204,12 +209,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200, content, mime=mime)
                     return
                 if params.get("glaucoma") == "1":
-                    from .glaucoma import asset, preview_pdf
+                    from .glaucoma import asset
 
                     file, mime = asset(app, params)
-                    if params.get("preview") == "1" and mime == "application/pdf":
-                        self.reply(200, preview_pdf(file), mime="image/png")
-                        return
+                    if mime == "application/pdf" and ("page" in params or params.get("preview") == "1"):
+                        return self.glaucoma_pdf_reply(file, params.get("page", "1"))
                 else:
                     file, mime = app.analysis.store.asset(params.get("id", ""))
                 self.asset_reply(file, mime, filename=download_filename(params.get("name", "附件"), mime),
@@ -226,6 +230,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "無法讀取此紀錄，原檔已保留。"})
         else:
             self.reply(404, {"error": "找不到此頁面。"})
+
+    def glaucoma_pdf_reply(self, file, page):
+        from .retina_workbench import pdf_asset
+
+        try:
+            content, mime = pdf_asset(file, page)
+        except (ValueError, OSError):
+            return self.reply(400, {"error": "無法顯示 PDF 頁面。"})
+        if mime == "application/vnd.vghks.pdf-pages":
+            return self.pdf_pages_reply(content, mime)
+        return self.reply(200, content, mime=mime)
 
     def pdf_pages_reply(self, pages, mime):
         # HTTP/1.0 ends at EOF. The client validates the frame count/lengths

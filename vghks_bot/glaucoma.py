@@ -301,21 +301,9 @@ def asset(app, params):
 
 def preview_pdf(path):
     """Show the first page without loading a PDF viewer into every timeline cell."""
-    from pypdfium2 import PdfDocument, PdfiumError
+    from .retina_workbench import pdf_asset
 
-    from .biometry import _PDFIUM_LOCK
-    from .retina_workbench import _pdf_page
-
-    try:
-        with _PDFIUM_LOCK:
-            doc = PdfDocument(path)
-        try:
-            return _pdf_page(doc, 0)
-        finally:
-            with _PDFIUM_LOCK:
-                doc.close()
-    except (PdfiumError, IndexError) as exc:
-        raise ValueError("無法顯示 PDF 首頁。") from exc
+    return pdf_asset(path, "1")[0]
 
 
 def handle(app, action, values):

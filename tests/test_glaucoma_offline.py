@@ -6,9 +6,10 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
+from tools.glaucoma_viewer import default_archive
 from tools.retina_downloader import DEMO_MRNS, sample
 from vghks_bot.glaucoma_offline import Offline, ViewerServer
 from vghks_bot.retina_download.job import Job, glaucoma_roster
@@ -65,6 +66,43 @@ class StandaloneTests(unittest.TestCase):
             self.assertEqual(response.status, status)
             data = response.read()
             return json.loads(data) if response.getheader("Content-Type").startswith("application/json") else data
+
+    def test_local_default_is_explicit_and_never_scans(self):
+        self.assertIsNone(default_archive(self.folder))
+        config = self.folder / "Glaucoma-Viewer.local.json"
+        for ref in (self.data, self.data.relative_to(self.folder)):
+            config.write_text(json.dumps({"archive": str(ref)}), encoding="utf-8-sig")
+            self.assertEqual(default_archive(self.folder), self.data)
+        for settings in (None, {}, {"archive": 1}, {"archive": "wrong.txt"}, {"archive": "bad:stream.zip"}):
+            config.write_text(json.dumps(settings), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                default_archive(self.folder)
+
+    def test_pdf_pages_require_authorized_attachment_and_session(self):
+        from io import BytesIO
+
+        from pypdfium2 import PdfDocument
+
+        report = self.request(self.base+"read", self.scope)["dates"][0]["reports"][0]
+        params = {**self.scope, "context": self.app.context, "glaucoma": "1", "report_id": report["id"],
+                  "id": report["images"][0]["digest"]}
+        url = self.app.base + "/analysis/asset?" + urlencode(params)
+        self.request(url + "&page=all", headers={}, status=401)
+        self.request(url + "&page=all&context=old", status=404)
+        with closing(PdfDocument.new()) as doc, BytesIO() as stream:
+            for size in (50, 100):
+                doc.new_page(size, 60).close()
+            doc.save(stream)
+            pdf = stream.getvalue()
+        with patch.object(self.app.archive, "asset", return_value=(pdf, "application/pdf")):
+            self.assertEqual(self.request(url + "&page=0"), {"pages": 2})
+            self.request(url + "&page=3", status=400)
+            first = self.request(url + "&preview=1")
+            second = self.request(url + "&page=2")
+            self.assertNotEqual(first, second)
+            pages = self.request(url + "&page=all")
+            frames = b"".join(len(page).to_bytes(4, "big") + page for page in [first, second])
+            self.assertEqual(pages, (2).to_bytes(4, "big") + frames)
 
     def test_viewer_only_serves_authorized_local_reads(self):
         self.request("/api/bootstrap", headers={}, status=401)

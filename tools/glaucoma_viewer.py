@@ -1,4 +1,4 @@
-"""Standalone, local-only glaucoma review. Start with the bundled demo or drop a ZIP on the EXE."""
+"""Local-only glaucoma review with an optional workstation-specific archive."""
 from __future__ import annotations
 
 import argparse
@@ -23,6 +23,22 @@ def demo_path(temp):
     from tools.retina_downloader import sample
 
     return sample(temp, glaucoma=True)
+
+
+def default_archive(folder):
+    """Read only the explicit workstation setting, never scan for patient data."""
+    config = folder / "Glaucoma-Viewer.local.json"
+    try:
+        settings = json.loads(config.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(settings, dict) or not isinstance(settings.get("archive"), str):
+        raise ValueError("無效的本機檢閱設定。")
+    path = Path(settings["archive"])
+    if (path.suffix.lower() != ".zip" or path.drive.startswith("\\\\")
+            or (path.anchor and not path.is_absolute()) or ":" in str(path)[len(path.drive):]):
+        raise ValueError("請指定本機 ZIP。")
+    return folder / path
 
 
 def self_test(app):
@@ -62,13 +78,17 @@ def self_test(app):
 
 def main():
     parser = argparse.ArgumentParser(description="青光眼分析單機檢閱器")
-    parser.add_argument("archive", nargs="?", type=Path, help="下載器匯出的 ZIP，省略時開啟內建合成示範")
+    parser.add_argument("archive", nargs="?", type=Path, help="下載器匯出的 ZIP，省略時依本機設定或開啟合成示範")
+    parser.add_argument("--demo", action="store_true", help="略過本機設定，開啟合成示範")
     parser.add_argument("--self-test", action="store_true", help="執行合成資料自測")
     parser.add_argument("--no-browser", action="store_true", help="僅顯示本機網址")
     args = parser.parse_args()
     try:
         with TemporaryDirectory() as temp:
-            path = demo_path(temp) if args.self_test or args.archive is None else args.archive
+            folder = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+            path = None if args.self_test or args.demo else args.archive or default_archive(folder)
+            if path is None:
+                path = demo_path(temp)
             app = Offline(path)
             try:
                 if args.self_test:
@@ -83,7 +103,7 @@ def main():
             finally:
                 app.close()
     except (OSError, ValueError):
-        print("開啟失敗。請核對青光眼下載器匯出的 ZIP、檔案完整性與讀取權限。")
+        print("開啟失敗。請核對 Glaucoma-Viewer.local.json、ZIP 路徑、檔案完整性與讀取權限。")
         if not args.no_browser and not args.self_test and sys.stdin.isatty():
             input("按 Enter 結束。")
         return 1

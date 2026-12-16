@@ -9,8 +9,9 @@ STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
 
 def verify(page, preview=None):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><main></main></html>')
-    for name in ("clinical-ui.css", "retina-shell.css", "glaucoma-trend.css"):
+    for name in ("clinical-ui.css", "retina-shell.css", "clinical-time-window.css", "glaucoma-trend.css"):
         page.add_style_tag(path=STATIC / name)
+    page.add_script_tag(path=STATIC / "clinical-time-window.js")
     page.add_script_tag(path=STATIC / "glaucoma-trend.js")
     page.evaluate("""() => {
       const visit = (date, od, os, va, exams) => ({
@@ -51,6 +52,19 @@ def verify(page, preview=None):
     expect(page.locator('.gt-series[data-exam="Va"][data-eye="OD"]')).to_have_count(0)
     expect(page.locator('.gt-point[data-exam="Va"][data-value="0.5"]')).to_have_count(1)
     expect(page.locator(".gt-point.gt-secondary")).to_have_count(2)
+    va = page.get_by_role("checkbox", name="VA", exact=True)
+    pressure = page.get_by_role("checkbox", name="IOP", exact=True)
+    va.uncheck()
+    expect(page.locator('.gt-point[data-exam^="V"],.gt-raw')).to_have_count(0)
+    expect(page.locator(".gt-group")).to_be_hidden()
+    expect(page.locator(".gt-point")).not_to_have_count(0)
+    pressure.uncheck()
+    expect(page.locator(".gt-point,.gt-reading")).to_have_count(0)
+    expect(page.locator(".gt-report")).to_have_count(5)
+    va.check()
+    expect(page.locator('.gt-point[data-exam^="IOP"]')).to_have_count(0)
+    expect(page.locator(".gt-raw")).to_have_count(1)
+    pressure.check()
     combo = page.locator('.gt-rx[data-drug="Cosopt"]')
     expect(combo).to_have_count(1)
     expect(combo.locator(".gt-band")).to_have_count(2)
@@ -69,10 +83,16 @@ def verify(page, preview=None):
     prior = page.locator('.gt-rx[data-start="2025-12-01"]')
     left, row = prior.evaluate("node=>[node.transform.baseVal.getItem(0).matrix.e,node.transform.baseVal.getItem(0).matrix.f]")
     assert left == dates[0]
-    assert row != page.locator('.gt-rx[data-start="2026-02-20"]').evaluate(
-        "node=>node.transform.baseVal.getItem(0).matrix.f")
+    later = page.locator('.gt-rx[data-start="2026-02-20"]')
+    assert row == later.evaluate("node=>node.transform.baseVal.getItem(0).matrix.f")
+    expect(page.locator(".gt-run .gt-band")).to_have_count(1)
     prior.hover()
     expect(page.locator(".gt-tip")).to_contain_text("2025-12-01 至 2026-02-28")
+    later.hover()
+    expect(page.locator(".gt-tip")).to_contain_text("2026-02-20 至 2026-05-20")
+    later.click()
+    assert page.evaluate("opened") == "later"
+    expect(page.locator(".gt-prescription")).to_have_count(2)
     expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
     expect(page.locator(".gt-report[data-eye]")).to_have_count(0)
     page.locator('.gt-report[data-date="2026-04-01"][data-kind="vf"]').click()
@@ -106,8 +126,21 @@ def verify(page, preview=None):
         measurements:day.measurements.filter(m=>m.side==="OD")}))})""")
     expect(page.locator('.gt-point[data-eye="OS"]')).to_have_count(0)
     expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
+    expect(page.locator(".gt-run")).to_have_count(1)
+    later.hover()
+    expect(page.locator(".gt-tip")).to_contain_text("2026-02-20 至 2026-05-20")
+    later.click()
+    assert page.evaluate("opened") == "later"
     prior.click()
     assert page.evaluate("opened") == "prior"
+    # On a single-day crop, both overlapping prescriptions remain clickable.
+    page.evaluate('chart.update({...data, dates:[], start:"2026-02-21", end:"2026-02-21"})')
+    expect(page.locator(".gt-run")).to_have_count(1)
+    later.click()
+    assert page.evaluate("opened") == "later"
+    prior.click()
+    assert page.evaluate("opened") == "prior"
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.evaluate("""() => {
         document.querySelector("main").hidden = true;
         chart.update({...data, dates:[data.dates[2]], medications:[], start:"", end:""});
@@ -121,7 +154,122 @@ def verify(page, preview=None):
     page.evaluate("chart.update({...data, dates:[], medications:[]})")
     expect(page.locator(".gt-empty")).to_be_visible()
     page.evaluate("chart.destroy()")
+    verify_refills(page)
     expect(page.locator(".gt-view")).to_have_count(0)
+
+
+def verify_refills(page):
+    page.set_viewport_size({"width": 1440, "height": 860})
+    page.evaluate("""() => {
+      const rx = (start,end,fields={}) => ({drug:"Cosopt", eye:"OU", start, end, date:start,
+        mechanisms:["beta","cai"], ...fields});
+      const prescriptions = [
+        rx("2026-01-01","2026-03-26",{chronic:true, months:3, estimated:true, double:true}),
+        rx("2026-04-02","2026-04-08",{supplement:true}),
+        rx("2026-04-02","2026-06-25",{chronic:true, months:3, extra:{start:"2026-04-02",end:"2026-04-08"}}),
+        rx("2026-07-03","2026-08-28",{chronic:true, months:2}),
+        rx("2026-07-04","2026-07-15",{eye:"OS"}),
+        rx("2026-07-07","")
+      ];
+      const dates = [{date:"2026-03-30",reports:[],measurements:[]}];
+      window.chart = GlaucomaTrend.mount(document.querySelector("main"),{dates, medications:prescriptions},
+        {dateLabel:iso=>"第"+Math.round((Date.parse(iso)-Date.parse("2026-01-01"))/86400000+1)+"天"});
+    }""")
+    # Seven-day gaps join, eight-day gaps, other eyes and unknown ends do not.
+    expect(page.locator(".gt-run")).to_have_count(1)
+    expect(page.locator(".gt-run .gt-band")).to_have_count(2)
+    expect(page.locator(".gt-rx .gt-part")).to_have_count(2)
+    expect(page.locator(".gt-rx")).to_have_count(5)
+    expect(page.locator(".gt-rx-count")).to_have_text("6 筆處方")
+    for start, label in (("2026-01-01", "3MX2"), ("2026-04-02", "3M+1"), ("2026-07-03", "2M")):
+        segment = page.locator(f'.gt-rx[data-start="{start}"]')
+        expect(segment).to_contain_text(label)
+        segment.hover()
+        expect(page.locator(".gt-tip")).to_contain_text(label)
+        expect(page.locator(".gt-tip")).not_to_contain_text("2026-")
+        expect(page.locator(".gt-tip")).not_to_contain_text("SOAP")
+        segment.click()
+        expect(page.locator(".gt-prescription")).to_contain_text(label)
+        expect(page.locator(".gt-prescription")).not_to_contain_text("2026-")
+        expect(page.locator("button.gt-prescription")).to_have_count(0)
+        if label == "3M+1":
+            expect(page.locator(".gt-prescription")).to_contain_text("加開 第92天 至 第98天")
+    page.get_by_label("趨勢圖日期").select_option("2026-03-30")
+    expect(page.locator(".gt-prescription,.gt-covered")).to_have_count(0)
+    page.evaluate("chart.destroy()")
+
+
+def verify_long_course(page, preview=None):
+    page.set_viewport_size({"width": 1290, "height": 940})
+    page.evaluate("""() => {
+      const dates = ["2019-01-02","2022-09-10","2024-02-29","2024-04-30","2024-11-12","2025-08-31"];
+      window.course = {dates:dates.map((date,i)=>({date, reports:[{kind:"oct"}],
+        measurements:[{exam:"Va", side:"OD", raw:String(.3 + i/10)}]})), medications:[]};
+      window.state = {};
+      window.openChart = () => GlaucomaTrend.mount(document.querySelector("main"),course,
+        {report:()=>{},day:()=>{}},state);
+      window.chart = openChart();
+    }""")
+    dates = page.locator(".ctw-range")
+    scroller = page.locator(".gt-scroll")
+    expect(dates).to_have_text("2024-02-29 – 2025-08-31")
+    expect(page.get_by_label("顯示最近 18 個月")).to_have_attribute("aria-pressed", "true")
+    assert scroller.evaluate("n=>Math.abs(n.scrollLeft+n.clientWidth-n.scrollWidth)<2")
+    if preview:
+        page.screenshot(path=preview / "glaucoma-time-window.png", full_page=True)
+    scroller.press("0")
+    expect(dates).to_have_text("2019-01-02 – 2025-08-31")
+    assert scroller.evaluate("n=>n.scrollWidth===n.clientWidth")
+    scroller.press("=")
+    expect(dates).not_to_have_text("2019-01-02 – 2025-08-31")
+    scroller.press("-")
+    expect(dates).to_have_text("2019-01-02 – 2025-08-31")
+    page.get_by_label("顯示最近 18 個月").click()
+    start = page.get_by_label("調整顯示起日")
+    end = page.get_by_label("調整顯示迄日")
+    pan = page.get_by_label("平移顯示區間")
+    start.press("ArrowRight")
+    expect(dates).to_have_text("2024-03-01 – 2025-08-31")
+    end.press("Shift+ArrowLeft")
+    expect(dates).to_have_text("2024-03-01 – 2025-08-24")
+    pan.press("ArrowRight")
+    expect(dates).to_have_text("2024-03-02 – 2025-08-25")
+    expect(page.get_by_label("趨勢圖日期")).to_have_value("2025-08-31")
+    width = scroller.evaluate("n=>n.scrollWidth")
+
+    def drag(target, distance):
+        rect = target.bounding_box()
+        x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + distance, y, steps=5)
+        page.mouse.up()
+
+    drag(pan, -150)
+    expect(dates).not_to_have_text("2024-03-02 – 2025-08-25")
+    assert width == scroller.evaluate("n=>n.scrollWidth")
+    drag(start, -90)
+    assert width > scroller.evaluate("n=>n.scrollWidth")
+    drag(end, -120)
+    assert width < scroller.evaluate("n=>n.scrollWidth")
+    interim = dates.text_content()
+    page.set_viewport_size({"width": 410, "height": 840})
+    page.get_by_label("logMAR 視力，正值向下").click()
+    page.evaluate("chart.update(course); chart.destroy(); window.chart = openChart()")
+    expect(dates).to_have_text(interim)
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    scroller.hover()
+    width = scroller.evaluate("n=>n.scrollWidth")
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -100)
+    page.keyboard.up("Control")
+    expect(dates).not_to_have_text(interim)
+    assert width < scroller.evaluate("n=>n.scrollWidth")
+    page.get_by_label("趨勢圖日期").select_option("2019-01-02")
+    expect(dates).to_contain_text("2019-01-02")
+    scroller.evaluate("n=>n.scrollLeft=n.scrollWidth")
+    expect(dates).to_contain_text("2025-08-31")
+    page.evaluate("chart.destroy()")
 
 
 if __name__ == "__main__":
@@ -136,6 +284,7 @@ if __name__ == "__main__":
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.set_default_timeout(4000)
             verify(page, args.preview_dir)
+            verify_long_course(page, args.preview_dir)
             assert not errors, errors
         finally:
             browser.close()

@@ -96,7 +96,7 @@ def _period(row, structure, day, days):
                 start = date.fromisoformat(period.get("start_date"))
                 end = date.fromisoformat(period.get("end_date"))
                 if end >= start:
-                    return start.isoformat(), end.isoformat()
+                    return start.isoformat(), end.isoformat(), period
             except (TypeError, ValueError):
                 pass
     elif days:
@@ -104,12 +104,64 @@ def _period(row, structure, day, days):
         if not row.get("prescription_type") and (periods or any(
             "慢性病連續處方箋" in block or "慢箋" in block for block in structure.get("blocks") or []
         )):
-            return day, ""
+            return day, "", None
         try:
-            return day, (date.fromisoformat(day) + timedelta(days=days - 1)).isoformat()
+            return day, (date.fromisoformat(day) + timedelta(days=days - 1)).isoformat(), None
         except (OverflowError, ValueError):
             pass
-    return day, ""
+    return day, "", None
+
+
+def _cycles(period, days):
+    # Preserve the SDK distinction between a printed count and an estimate.
+    printed = [period[key] for key in ("printed_months", "printed_period_count", "printed_dispense_count")
+               if period.get(key) is not None]
+    if printed:
+        if all(type(count) is int and count in (2, 3) and count == printed[0] for count in printed):
+            return {"months": printed[0]}
+    elif days and 28 <= days <= 31 and period.get("estimated_cycle_days") == days:
+        count = period.get("estimated_cycles")
+        span = date.fromisoformat(period["end_date"]) - date.fromisoformat(period["start_date"])
+        if type(count) is int and count in (2, 3) and span.days == days * count:
+            return {"months": count, "estimated": True}
+    return {}
+
+
+def _packs(row):
+    # X2 is a package multiplier. Never read a dose of two drops or two tablets as X2.
+    dose = norm(row.get("dose") or "").upper().replace("×", "X")
+    quantity = norm(row.get("total_quantity") or "")
+    explicit = re.fullmatch(r"X\s*0*([12])", dose)
+    total = re.fullmatch(r"0*([12])(?:\.0+)?", quantity)
+    if explicit:
+        return int(explicit[1]) if not quantity or (total and total[1] == explicit[1]) else None
+    if total and not dose.startswith("X") and norm(row.get("unit") or "").upper() in {"BOT", "BOX"}:
+        return int(total[1])
+    return None
+
+
+def _mark_supplies(items, rows):
+    """Annotate unambiguous same-visit pairs without changing source rows or coverage."""
+    groups = {}
+    for item in items:
+        if item["oral"]:
+            continue
+        if item["chronic"] and _packs(rows[item["row_index"]]) == 2:
+            item["double"] = True
+        if item["eye"]:
+            groups.setdefault((item["drug"], item["eye"]), []).append(item)
+    for group in groups.values():
+        if len(group) != 2:
+            continue
+        chronic, extra = sorted(group, key=lambda m: not m["chronic"])
+        regular = rows[extra["row_index"]]
+        # A missing duration still identifies the extra package. Retain its unknown
+        # end in the tooltip, and never conceal a known longer regular course.
+        if (chronic.get("months") and not chronic.get("double") and regular.get("prescription_type") == "regular"
+                and _packs(regular) == 1 and chronic["frequency"] == extra["frequency"]
+                and chronic["start"] == extra["start"] and (not extra["end"] or extra["end"] <= chronic["end"])):
+            chronic["extra"] = {"start": extra["start"], "end": extra["end"]}
+            extra["supplement"] = True
 
 
 def medications(soap: dict, day: str) -> list[dict]:
@@ -125,7 +177,8 @@ def medications(soap: dict, day: str) -> list[dict]:
     display_chronic_prescriptions(info)  # Enrich a local copy of older SDK snapshots.
     structure = info["soap_structure"] or {}
     result = []
-    for index, row in enumerate(structure.get("medications") or []):
+    rows = structure.get("medications") or []
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             continue
         route = norm(row.get("route") or "").upper().replace(".", "")
@@ -142,7 +195,7 @@ def medications(soap: dict, day: str) -> list[dict]:
             eye = side(route.replace("雙眼", "OU").replace("兩眼", "OU"))
         match = re.fullmatch(r"([0-9]{1,3})(?:\.0+)?", norm(row.get("days") or ""))
         days = (int(match[1]) or None) if match else None
-        start, end = _period(row, structure, day, days)
+        start, end, period = _period(row, structure, day, days)
         result.append({
             "drug": drug, "name": row.get("name") or "", "row_index": index,
             "mechanisms": [key for key, _ in _FORMULATIONS[drug]],
@@ -150,5 +203,7 @@ def medications(soap: dict, day: str) -> list[dict]:
             "eye": eye, "frequency": row.get("frequency") or "",
             "start": start, "end": end, "days": days,
             "chronic": row.get("prescription_type") == "chronic",
+            **(_cycles(period, days) if period else {}),
         })
+    _mark_supplies(result, rows)
     return result

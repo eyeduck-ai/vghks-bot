@@ -226,6 +226,13 @@
 .rt .rt-deferred {overflow:hidden}
 .rt .rt-deferred::after {content:"";display:block;aspect-ratio:1.55;width:100%;margin-bottom:36px;background:#f3f7f5}
 .rt .rt-absent {color:#a0b5a9;display:grid;place-items:center;background:#fafcfb}
+.rt.rt .rt-fold-report {
+  display:flex;align-items:center;gap:9px;width:100%;min-height:29px;padding:3px 9px;margin-bottom:3px;
+  border:1px solid var(--rt-line);background:var(--rt-wash);color:var(--rt-green);font-size:13px;text-align:left
+}
+.rt .rt-fold-report::before {content:"";width:6px;height:6px;flex:none;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.rt .rt-fold-report[aria-expanded=false]::before {transform:rotate(-45deg)}
 .rt .rt-report+.rt-report {border-top:1px solid var(--rt-line);padding-top:8px;margin-top:8px}
 .rt.rt .rt-expand {min-height:27px;padding:3px 6px;font-size:12px;color:var(--rt-green);border-color:#b8cec1;background:var(--rt-wash)}
 .rt .rt-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:9px}

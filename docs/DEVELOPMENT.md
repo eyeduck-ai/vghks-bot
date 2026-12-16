@@ -180,7 +180,9 @@ py -3.11 -m venv .venv
 python tests/glaucoma_research_ui.py --downloader dist/VGHKS-Glaucoma-Downloader.exe --viewer dist/VGHKS-Glaucoma-Viewer.exe --manual-roster
 ```
 
-最後一行需 Edge 及 Python Playwright。測試在暫存目錄操作 EXE，核對合成名單時禁止登入，再以示範模式下載、匯出、檢閱與比較。核對畫面及新 ZIP 均無事審欄位，讀取前後 ZIP 雜湊相同。第一位示範個案涵蓋五種機轉，切至 CAI 時保留一筆複方和一筆口服處方，均應連回各自的 SOAP。下載器可加 `--demo` 手動試跑，或用 `--verify <ZIP 路徑>` 離線核對資料包。操作範圍與限制見[青光眼院內下載與單機檢閱](USER_GUIDE.md#青光眼院內下載與單機檢閱)。
+供本機檢閱時，可在檢閱器 EXE 同層建立 UTF-8 的 `Glaucoma-Viewer.local.json`，內容如 `{"archive":"private/Glaucoma-DEMO.zip"}`，指定本機絕對路徑或相對於 EXE 的路徑。檢閱器不搜尋其他資料包，明確指定的命令列檔案優先。無設定才預設開啟合成個案。`--demo` 和 `--self-test` 都略過本機設定。設定檔可能含敏感路徑，請勿隨 EXE 複製或加入版本庫。
+
+最後一行需 Edge 及 Python Playwright。測試在暫存目錄操作 EXE，核對合成名單時禁止登入，再以示範模式下載、匯出、檢閱與比較。核對畫面及新 ZIP 均無事審欄位，單機預設開啟與勾選輸出可用，讀取前後 ZIP 雜湊相同。另以 `tests/bot_glaucoma_entry.py` 在主外框驗證收合、勾選及離線重開研討報告，以 `tools/retina_export_smoke.py` 驗證共用影像遮蔽與多頁 PDF。第一位示範個案涵蓋五種機轉，切至 CAI 時保留一筆複方和一筆口服處方，均應連回各自的 SOAP。下載器可加 `--demo` 手動試跑，或用 `--verify <ZIP 路徑>` 離線核對資料包。操作範圍與限制見[青光眼院內下載與單機檢閱](USER_GUIDE.md#青光眼院內下載與單機檢閱)。
 
 `BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
 

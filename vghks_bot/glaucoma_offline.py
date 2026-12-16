@@ -9,7 +9,6 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .downloads import filename as download_filename
-from .glaucoma import preview_pdf
 from .glaucoma_archive import GlaucomaArchive
 from .server import STATIC, WORKSPACE_ASSETS, Handler, LocalServer
 from .settings import today
@@ -19,6 +18,8 @@ ASSETS = frozenset({
     "/clinical-ui.js", "/clinical-ui.css", "/file-compare.js", "/file-compare.css",
     "/utility-dock.js", "/utility-dock.css", "/report-gallery.js", "/report-gallery.css",
     "/soap-view.js", "/retina-shell.css", "/glaucoma.js", "/glaucoma.css",
+    "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
+    "/glaucoma-export.js", "/glaucoma-paper.css",
     "/glaucoma-trend.js", "/glaucoma-trend.css", "/glaucoma-workspace.js",
 })
 
@@ -126,11 +127,8 @@ class ViewerHandler(Handler):
                 app.last_seen = time.monotonic()
             except ValueError:
                 return self.reply(404, {"error": "無法核對附件。"})
-        if params.get("preview") == "1" and mime == "application/pdf":
-            try:
-                return self.reply(200, preview_pdf(data), mime="image/png")
-            except (ValueError, OSError):
-                return self.reply(400, {"error": "無法顯示 PDF 首頁。"})
+        if mime == "application/pdf" and ("page" in params or params.get("preview") == "1"):
+            return self.glaucoma_pdf_reply(data, params.get("page", "1"))
         self.asset_reply(data, mime, filename=download_filename(params.get("name", "附件"), mime),
                          download=params.get("download") == "1")
 

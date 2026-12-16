@@ -81,6 +81,33 @@ def _pdf_stream(body):
             doc.close()
 
 
+def pdf_asset(body, page):
+    """After source authorization, render a count, an individual page or a full export stream."""
+    from pypdfium2 import PdfDocument, PdfiumError
+
+    from .biometry import _PDFIUM_LOCK
+
+    if page == "all":
+        return _pdf_stream(body), "application/vnd.vghks.pdf-pages"
+    index = int(page)
+    try:
+        with _PDFIUM_LOCK:
+            doc = PdfDocument(body)
+        try:
+            with _PDFIUM_LOCK:
+                count = len(doc)
+            if index == 0:
+                return {"pages": count}, "application/json"
+            if not 1 <= index <= count:
+                raise ValueError("PDF 頁碼無效。")
+            return _pdf_page(doc, index - 1), "image/png"
+        finally:
+            with _PDFIUM_LOCK:
+                doc.close()
+    except (PdfiumError, IndexError) as exc:
+        raise ValueError("無法讀取 PDF。") from exc
+
+
 class RetinaWorkbench:
     def __init__(self, directory, app=None, *, feature_model=None):
         self.library = RetinaLibrary(directory)
@@ -277,8 +304,10 @@ class RetinaWorkbench:
             # Legacy cohorts can be viewed without a stored account id. A transfer
             # requires the same explicit ownership as Review._cohort_handoff_patients.
             handoff = [m["mrn"] for m in members if m.get("account_id") == self.app.account_id]
+            demographics = {m["mrn"]: {key: m.get(key, "") for key in ("birthday", "age", "sex")}
+                            for m in members if m.get("account_id") == self.app.account_id}
             return {"cohort": cohort, "stored": stored, "names": names, "online": self.online(),
-                    "ocr": supports_cst(), "handoff_mrns": handoff}
+                    "demographics": demographics, "ocr": supports_cst(), "handoff_mrns": handoff}
         mrn = values.get("mrn")
         if not isinstance(mrn, str) or ((mrn not in cohort or action == "analyze") and not self.library.contains(mrn)):
             raise ValueError("請選取工作區中的病人。")
@@ -358,27 +387,7 @@ class RetinaWorkbench:
             raise ValueError("附件編號無效。")
         body, mime = self.library.blob(params.get("mrn", ""), key)
         if mime == "application/pdf" and "page" in params:
-            if params["page"] == "all":
-                return _pdf_stream(body), "application/vnd.vghks.pdf-pages"
-
-            from pypdfium2 import PdfDocument
-
-            from .biometry import _PDFIUM_LOCK
-
-            index = int(params["page"])
-            with _PDFIUM_LOCK:
-                doc = PdfDocument(body)
-            try:
-                with _PDFIUM_LOCK:
-                    count = len(doc)
-                if index == 0:
-                    return {"pages": count}, "application/json"
-                if not 1 <= index <= count:
-                    raise ValueError("PDF 頁碼無效。")
-                return _pdf_page(doc, index - 1), "image/png"
-            finally:
-                with _PDFIUM_LOCK:
-                    doc.close()
+            return pdf_asset(body, params["page"])
         return body, mime
 
 
