@@ -40,7 +40,8 @@ def _open(page, supports_cst, fixture=None):
                      '<main><div id="r-content"></div></main></html>')
     for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
-    for name in ("clinical-ui.js", "clinical-time-window.js", "retina-trend.js", "clinical-image-viewer.js", "retina.js"):
+    for name in ("clinical-ui.js", "clinical-time-window.js", "retina-trend.js", "clinical-image-viewer.js",
+                 "clinical-timeline.js", "retina.js"):
         page.add_script_tag(path=STATIC / name)
     page.evaluate("""data => {
         const canvas = document.createElement("canvas");
@@ -78,6 +79,14 @@ def _open(page, supports_cst, fixture=None):
 def _verify(page):
     panel = _open(page, True)
     plot = panel.locator(".tr-plot")
+    expect(panel.locator(".ctw-toolbar .ctw-measures label")).to_have_text(["VA", "CST"])
+    expect(panel.locator(".ctw-toolbar .ctw-units button")).to_have_text(["Snellen", "logMAR"])
+    expect(panel.locator(".ctw-legend")).to_contain_text("OD 右眼")
+    assert panel.locator(".ctw-aside").bounding_box()["x"] > panel.locator(".ctw-chart").bounding_box()["x"]
+    panel.get_by_label("上一個日期").click()
+    expect(panel.get_by_label("趨勢圖日期")).to_have_value("2024-01-16")
+    panel.get_by_label("下一個日期").click()
+    expect(panel.get_by_label("趨勢圖日期")).to_have_value("2024-01-29")
     eyes = page.locator(".rt-eyes")
     va = plot.locator('.tr-point[data-metric="VA"]')
     expect(va).to_have_count(5)
@@ -162,8 +171,9 @@ def _verify(page):
     expect(editor.locator("input[type=date]")).to_have_value("2024-01-08")
     expect(editor.locator('select[aria-label="實打藥物"]')).to_have_value("E8")
     editor.get_by_role("button", name="關閉", exact=True).click()
-    page.get_by_role("tab", name="影像時間軸").click()
+    panel.get_by_label("查看當日時間軸").click()
     expect(page.get_by_role("tabpanel", name="影像時間軸")).to_be_visible()
+    expect(page.locator('.rt-day[data-date="2024-01-08"] .rt-fold-date')).to_be_focused()
     expect(page.locator('.rt-photo input[data-item="2024-01-01-scan"]')).not_to_be_checked()
     expect(page.locator(".rt-folded-day")).to_have_count(1)
     page.get_by_role("tab", name="趨勢圖").click()
@@ -192,6 +202,8 @@ def _verify(page):
         const node = document.querySelector('.rt-trends .tr-scroll');
         return node.clientWidth < 390 && node.scrollWidth <= node.clientWidth + 1;
     }""", timeout=3000)
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    assert panel.locator(".ctw-aside").bounding_box()["y"] > panel.locator(".ctw-chart").bounding_box()["y"]
 
 
 def _scales(page):
@@ -250,11 +262,13 @@ def _long_course(page):
     panel.get_by_title("顯示最近 18 個月").click()
     panel.get_by_label("平移顯示區間").press("Home")
     expect(dates).to_contain_text("2023-12-29")
+    expect(panel.locator(".ctw-selected")).to_be_visible()
     page.get_by_role("tab", name="影像時間軸").click()
     page.get_by_role("tab", name="趨勢圖").click()
     expect(dates).to_contain_text("2023-12-29")
     panel.get_by_label("趨勢圖日期").select_option("2026-08-31")
     expect(dates).to_have_text("2025-02-28 – 2026-08-31")
+    expect(panel.locator(".ctw-selected.ctw-outside")).to_have_count(0)
 
 
 def main():

@@ -323,7 +323,7 @@ window.RetinaTimeline = (() => {
           // The downloaded range can be narrower than the accumulated local history.
           start:"", end:"",
           eye:"all", desc:true, first:true, previous:true, origin:"", acuity:true, injections:true,
-          reportsOnly:false, closedReports:new Set(), hiddenDates:new Set(), collapsed:defaultFolds()
+          reportsOnly:false, hiddenDates:new Set(), collapsed:defaultFolds()
         };
         tell("");
       }
@@ -395,8 +395,7 @@ window.RetinaTimeline = (() => {
         return images.length || !report.images.length ? [{...report,images}] : [];
       });
       const reports = available.filter(report=>!filter.collapsed.has(report.key));
-      const images = [...new Map(reports.filter(r=>!filter.closedReports.has(r.id))
-        .flatMap(r=>r.images.map(i=>[i.id,i]))).values()];
+      const images = [...new Map(reports.flatMap(r=>r.images.map(i=>[i.id,i]))).values()];
       return {
         date:row.date, reports, images, available, soap:row.soap || [], folded:filter.hiddenDates.has(row.date),
         acuity:filter.acuity ? row.acuity.filter(eyeShown) : [],
@@ -923,12 +922,29 @@ window.RetinaTimeline = (() => {
       }
       tabs.querySelector('[aria-selected="true"]').focus({preventScroll:true});
     }
+    function jumpToDay(date) {
+      const record = records.get(date);
+      if (destroyed || !record || !inRange(date)) return;
+      switchPanel(timeline);
+      if (!mountedDays.has(date) || filter.hiddenDates.has(date)) {
+        // Trend dates can include visits hidden by timeline-only filters.
+        filter.hiddenDates.delete(date);
+        const row = visibleRow(record);
+        if (!row.reports.length) filter.reportsOnly = false;
+        if (!row.available.length && !row.acuity.length && !row.events.length) {
+          if (record.acuity.some(eyeShown)) filter.acuity = true;
+          if (record.events.some(eyeShown)) filter.injections = true;
+        }
+        render();
+      }
+      ClinicalTimeline.focusDay(timeline,mountedDays.get(date)?.node);
+    }
     function renderTrend() {
       if (trend) return trend.refresh();
       trend = window.RetinaTrend.mount(chart,{
         rows:()=>dates.filter(row=>inRange(row.date) && !filter.hiddenDates.has(row.date)),
         eye:()=>filter.eye, supportsCst:data.supports_cst!==false,
-        getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage,
+        getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage, day:jumpToDay,
         readText(row,report) {
           const note = popup(row.date+"　"+report.name);
           note.body.append(el("pre","",report.text || "未保存影像或報告文字。"));
@@ -1004,25 +1020,21 @@ window.RetinaTimeline = (() => {
         settings.append(add("reportsOnly","只看有報告的日期"),options,originBar);
         order.append(action(filter.desc ? "新到舊" : "舊到新",()=>{filter.desc=!filter.desc;render();}));
         compact.append(el("span","rt-sub",(filter.reportsOnly ? "有報告 " : "")+shown.length+" 個日期"));
-        if (columns.some(c=>c.collapsed)) compact.append(action("展開所有欄",()=>{
+        if (filter.hiddenDates.size) compact.append(reveal);
+        const showColumns = action("展開所有欄",()=>{
           filter.collapsed.clear();
           render(true);
-        }));
-        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports)
-          .filter(report=>report.images.length>1 || filter.closedReports.has(report.id));
-        const allOpen = reports.length && reports.every(report=>expanded.has(report.id) && !filter.closedReports.has(report.id));
-        const expand = action(allOpen ? "全部報告收合" : "全部報告展開",()=>{
-          for (const report of reports) {
-            filter.closedReports.delete(report.id);
-            if (allOpen) expanded.delete(report.id);
-            else if (report.images.length>1) expanded.add(report.id);
-          }
-          render();
         });
-        expand.disabled = !reports.length;
-        compact.append(expand);
+        showColumns.disabled = !columns.some(c=>c.collapsed);
+        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports);
+        const expand = el("button","rt-expand-all");
+        ClinicalTimeline.reportExpansion(expand,reports,expanded,()=>{
+          render();
+          tools.querySelector(".rt-expand-all")?.focus({preventScroll:true});
+        });
+        compact.append(showColumns,expand);
       }
-      if (filter.hiddenDates.size) order.append(reveal);
+      if (!images && filter.hiddenDates.size) order.append(reveal);
       settings.append(order);
       if (!images) actions.append(compact);
       actions.append(configure);
@@ -1405,16 +1417,6 @@ window.RetinaTimeline = (() => {
       // Each eye keeps its own position, but both follow the report's expansion state.
       const key = JSON.stringify([report.id,side,side === "Color" ? filter.eye : ""]);
       card.dataset.key = key;
-      const closed = filter.closedReports.has(report.id), name = examLabels.get(report.name) || report.name;
-      const fold = action(name+(count ? " · "+count+" 份附件" : " 報告"),()=>{
-        if (closed) filter.closedReports.delete(report.id); else filter.closedReports.add(report.id);
-        render();
-        const next = [...timeline.querySelectorAll(".rt-report")].find(node=>node.dataset.key===key);
-        next?.querySelector(".rt-fold-report")?.focus({preventScroll:true});
-      },"rt-fold-report",(closed?"展開 ":"收合 ")+title+"報告");
-      fold.setAttribute("aria-expanded",String(!closed));
-      card.append(fold);
-      if (closed) return card;
       const values = getReportCst(report,side);
       if (values.length) card.append(reportCst(row,report,side,values));
       const full = expanded.has(report.id);
@@ -1425,6 +1427,7 @@ window.RetinaTimeline = (() => {
           if (full) expanded.delete(report.id);
           else expanded.add(report.id);
           render();
+          timeline.querySelector('[data-key="'+CSS.escape(key)+'"] .rt-expand')?.focus({preventScroll:true});
         },"rt-expand",title+caption);
         expand.setAttribute("aria-expanded",String(full));
         if (full) {
@@ -1554,26 +1557,13 @@ window.RetinaTimeline = (() => {
       if (unplaced.childElementCount) day.append(unplaced);
     }
     function dayBlock(row) {
-      const day = el("article","rt-day");
-      day.dataset.date = row.date;
       function fold() {
         if (row.folded) filter.hiddenDates.delete(row.date);
         else filter.hiddenDates.add(row.date);
-        const top = day.getBoundingClientRect().top;
         render();
-        const next = timeline.querySelector('[data-date="'+row.date+'"]');
-        if (next) {
-          window.scrollBy(0,next.getBoundingClientRect().top-top);
-          next.querySelector(".rt-fold-date")?.focus({preventScroll:true});
-        }
+        return mountedDays.get(row.date)?.node;
       }
-      if (row.folded) {
-        const line = action(row.date,fold,"rt-fold-date","展開 "+row.date);
-        line.setAttribute("aria-expanded","false");
-        day.classList.add("rt-folded-day");
-        day.append(line);
-        return day;
-      }
+      if (row.folded) return ClinicalTimeline.day(row.date,true,fold);
       const date = toggle(row.date,false,checked=>{
         for (const kind of Object.keys(labels)) {
           for (const item of row[kind]) choose(kind,item.id,checked);
@@ -1581,13 +1571,11 @@ window.RetinaTimeline = (() => {
         syncChecks();
       },"勾選 "+row.date+" 的全部顯示項目");
       row.check = date.querySelector("input");
-      const collapse = action("",fold,"rt-link rt-fold-date","收合 "+row.date);
-      collapse.setAttribute("aria-expanded","true");
-      const rail = box("rt-rail",box("rt-row rt-date",collapse,date));
+      const day = ClinicalTimeline.day(row.date,false,fold,date);
+      const rail = day.querySelector(".rt-rail");
       const links = box("rt-shortcuts");
       if (row.soap.length) links.append(action("當日 SOAP",()=>showRecords(row.date),"rt-link rt-soap"));
       if (filter.origin) links.append(el("span","rt-sub","距基準 "+weeks(row.date,filter.origin)));
-      day.append(rail);
       clinicalRow(day,row,"acuity");
       const reports = group(row.reports,report=>report.key);
       const available = new Set(row.available.map(report=>report.key));
@@ -1653,7 +1641,7 @@ window.RetinaTimeline = (() => {
         check.className = "rt-column-check";
         check.title = label+" · 選取或取消所有展開日期的影像，含輪播內其他頁";
         column.imageIds = [...new Set(shown.filter(row=>!row.folded)
-          .flatMap(row=>row.reports.filter(report=>report.key===column.key && !filter.closedReports.has(report.id))
+          .flatMap(row=>row.reports.filter(report=>report.key===column.key)
             .flatMap(report=>report.images.map(image=>image.id))))];
         check.onchange = ()=>{
           for (const id of column.imageIds) choose("images",id,check.checked);
@@ -1667,10 +1655,7 @@ window.RetinaTimeline = (() => {
       return head;
     }
     function jumpTo(column) {
-      const heads = timeline.querySelectorAll(".rt-column");
-      const target = heads[columns.findIndex(c=>c.key===column.key)];
-      body.scrollLeft = target.offsetLeft-heads[0].offsetLeft;
-      target.querySelector(".rt-column-head").focus({preventScroll:true});
+      ClinicalTimeline.jumpTo(timeline,columns.findIndex(c=>c.key===column.key));
     }
     function daySignature(row) {
       if (row.folded) return "folded";
@@ -1683,7 +1668,7 @@ window.RetinaTimeline = (() => {
           return span && [span.number,filter.first && reference(span.first),filter.previous && reference(span.previous)];
         })
       ]),row.available.map(r=>r.key),row.reports.map(r=>[
-        r.id,r.key,r.text,r.has_history,r.allImages,expanded.has(r.id),filter.closedReports.has(r.id)
+        r.id,r.key,r.text,r.has_history,r.allImages,expanded.has(r.id)
       ])]);
     }
     function reconcileDays() {
@@ -1724,64 +1709,9 @@ window.RetinaTimeline = (() => {
     });
     function layout(left, targetKey) {
       timelineDirty=false;
-      const heads = columns.map(columnHead);
-      // Both grids use the same tracks. Only the body scrolls horizontally, leaving
-      // the header sticky in the document without nesting a second vertical viewport.
-      const tracks = columns.map(c=>c.collapsed ? "var(--rt-fold)" : "var(--rt-width)");
-      timeline.style.setProperty("--rt-tracks", ["var(--rt-rail)",...tracks].join(" "));
-      timeline.classList.toggle("rt-only",columns.filter(c=>!c.collapsed).length===1);
-      timeline.querySelector(".rt-head-viewport")?.remove();
-      timeline.querySelector(":scope > .rt-blank")?.remove();
-      reconcileDays();
-      if (columns.length) {
-        const step = direction => {
-          const offset = body.scrollLeft;
-          const stops = heads.map(h=>h.offsetLeft-heads[0].offsetLeft);
-          const to = direction>0 ? stops.find(x=>x>offset+2) : stops.findLast(x=>x<offset-2);
-          body.scrollLeft = to ?? (direction>0 ? body.scrollWidth : 0);
-        };
-        const prev = action("",()=>step(-1),"rt-shift","上一欄");
-        const next = action("",()=>step(1),"rt-shift","下一欄");
-        const jump = select({"":"滾輪橫移",...Object.fromEntries(columns.map((c,i)=>
-          ["c"+i,columnLabel(c)]))},"","跳至檢查欄");
-        jump.title = "在欄標上使用滾輪橫移，或選擇檢查快速定位";
-        jump.onchange = ()=>{
-          if (!jump.value) return;
-          jumpTo(columns[Number(jump.value.slice(1))]);
-          jump.value = "";
-        };
-        const control = box("rt-navigate",prev,jump,next);
-        const row = box("rt-head-row",control,...heads);
-        const head = box("rt-head-viewport",row);
-        timeline.prepend(head);
-        const sync = ()=>{head.scrollLeft = body.scrollLeft;};
-        body.onscroll = sync;
-        head.addEventListener("focusin",e=>{
-          const target = e.target.closest(".rt-column");
-          if (!target) return;
-          const start = target.offsetLeft-heads[0].offsetLeft;
-          const end = start+target.offsetWidth+control.offsetWidth-body.clientWidth;
-          if (start<body.scrollLeft) body.scrollLeft = start;
-          else if (end>body.scrollLeft) body.scrollLeft = end;
-          sync();
-        });
-        const pan = event=>{
-          if (event.ctrlKey || event.metaKey || event.altKey) return;
-          const amount = Math.abs(event.deltaX)>Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-          const before = body.scrollLeft;
-          body.scrollLeft += amount*(event.deltaMode===1 ? 32 : event.deltaMode===2 ? body.clientWidth : 1);
-          if (before!==body.scrollLeft) {
-            event.preventDefault();
-            sync();
-          }
-        };
-        head.addEventListener("wheel",pan,{passive:false});
-        body.onwheel=event=>{if (event.shiftKey) pan(event);};
-        body.scrollLeft = left;
-        const target = columns.find(c=>c.key===targetKey);
-        if (target) jumpTo(target);
-        sync();
-      } else body.onscroll=body.onwheel=null;
+      ClinicalTimeline.layout(timeline,columns.map(c=>({
+        key:c.key,collapsed:c.collapsed,caption:columnLabel(c),head:columnHead(c)
+      })),reconcileDays,left,targetKey);
       if (!shown.length) timeline.append(el("p","rt-blank",data.partial ?
         "目前只有部分資料，尚無符合篩選條件的紀錄。" : "目前篩選範圍內沒有可顯示的資料。請調整日期、眼別或檢查欄。"));
     }

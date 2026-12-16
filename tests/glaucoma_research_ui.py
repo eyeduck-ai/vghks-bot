@@ -169,7 +169,7 @@ def viewer(page, preview):
     expect(find("#r-patient")).to_contain_text(DEMO[0])
     for selector in ("#r-handoff", "#r-refresh", "#r-queue"):
         expect(find(selector)).to_be_hidden()
-    expect(find(".g-columns span")).to_have_text(["日期與量測", "OCT · Microsonography", "VF", "Color"])
+    expect(find(".rt-column-head .rt-caption")).to_have_text(["OCT", "VF", "Color"])
     expect(find(".g-day")).to_have_count(2)
     # Only the issuing encounter carries the card, even when coverage extends to follow-up.
     expect(find(".g-day").first.locator(".g-rx").filter(has_text="Alphagan P")).to_have_count(0)
@@ -220,7 +220,7 @@ def viewer(page, preview):
     page.locator("#fileCompareClear").click()
     page.locator(".compare-clear-dialog button[value=clear]").click()
     expect(page.locator("#fileCompareTray")).to_be_hidden()
-    find("#g-latest").click()
+    find(".rt-soap").first.click()
     expect(find("#g-body .soap-view")).to_contain_text("Cosopt")
     expect(find("#g-body .soap-view")).to_contain_text("慢性處方箋")
     find("#g-close").click()
@@ -275,6 +275,15 @@ def joint_navigation(page, preview):
     rt = page.frame_locator("#retinaFrame")
     g = gl.locator
     r = rt.locator
+    def shared_timeline(find):
+        expect(find(".rt-switches .rt-tabs [role=tab]")).to_have_text(["影像時間軸", "趨勢圖"])
+        expect(find(".rt-switches .rt-eyes button")).to_have_text(["OD", "OS", "OU"])
+        expect(find(".rt-commands .rt-settings-toggle")).to_be_visible()
+        expect(find(".rt-filter .rt-expand-all")).to_have_text("展開所有報告")
+        expect(find(".rt-fold-report, .g-fold-report")).to_have_count(0)
+        expect(find(".rt-head-viewport .rt-column-head").first).to_be_visible()
+
+    shared_timeline(g)
     g("#g-history").click()
     expect(g("#g-body .rt-visit")).to_have_count(2)
     expect(g("#g-body .soap-view")).to_have_count(0)
@@ -284,6 +293,10 @@ def joint_navigation(page, preview):
     g("#g-timeline-tab").press("ArrowRight")
     expect(g("#g-trend-tab")).to_have_attribute("aria-selected", "true")
     expect(g(".gt-view")).to_be_visible()
+    expect(g(".ctw-toolbar .ctw-units")).to_be_visible()
+    g(".ctw-jump").click()
+    expect(g(".rt-fold-date:focus")).to_have_count(1)
+    g("#g-trend-tab").click()
     page.locator('[data-tool="retina"]').click()
     expect(page.locator("#toolSelectedCount")).to_have_text("4 位病人")
     expect(page.locator("#moduleFrame")).to_be_hidden()
@@ -295,9 +308,11 @@ def joint_navigation(page, preview):
     r("#r-rows .patient-rail-item").last.click()
     expect(r("#r-patient")).to_contain_text("DEMO4")
     expect(r(".rt-day").first).to_be_visible()
+    shared_timeline(r)
     capture(page, preview, "combined-ivi-timeline")
     rt.get_by_role("tab", name="趨勢圖").click()
     expect(r(".tr-toolbar")).to_be_visible()
+    expect(r(".ctw-toolbar .ctw-units")).to_be_visible()
     page.locator("#switchAnalysis").click()
     expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
     expect(g("#r-patient")).to_contain_text(DEMO[0])
@@ -338,7 +353,7 @@ def main():
                 find = page.frame_locator("#moduleFrame").locator
                 find("[data-view=timeline]").click()
                 find("#g-clear").click()
-                find(".g-report-bar input").first.check()
+                find(".g-report-pick input").first.check()
                 find("#g-export").click()
                 proof = find(".r-proof")
                 proof.locator("input[type=checkbox]").check()
@@ -370,7 +385,7 @@ def main():
                 page.locator("#switchAnalysis").click()
         finally:
             browser.close()
-    print("PASS: glaucoma demo download, ZIP, offline viewer, VF, comparison, SOAP and trends")
+    print("PASS: demo download, ZIP, IVI/glaucoma switch, VF, comparison, SOAP and trends")
 
 
 if __name__ == "__main__":

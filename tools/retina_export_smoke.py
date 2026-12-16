@@ -1,4 +1,4 @@
-"""Exercise the standalone report with synthetic assets and an offline Edge tab."""
+"""Exercise both standalone ophthalmology reports with synthetic assets and an offline Edge tab."""
 import argparse
 import base64
 import tempfile
@@ -239,6 +239,37 @@ def _verify(page, pdf_requests):
     expect(page.locator(".injection")).to_have_css("background-color", "rgb(255, 237, 170)")
 
 
+def _print_and_jump(page):
+    """Both offline reports print the chosen chart window with the selected timeline."""
+    dates = page.get_by_label("趨勢圖日期")
+    dates.select_option(index=dates.locator("option").count() - 1)
+    page.get_by_role("button", name="放大時間軸").click()
+    page.locator(".ctw-pan").press("End")
+    shown = page.locator(".ctw-range").inner_text()
+    page.evaluate("""() => window.addEventListener('beforeprint', () => {
+        const plot = document.querySelector('.ctw-scroll + svg');
+        window.proof = {range:document.querySelector('#chart > strong')?.textContent,
+                        offset:plot?.viewBox.baseVal.x, width:plot?.getAttribute('width')};
+    }, {once:true})""")
+    assert page.pdf(format="A4", print_background=True).startswith(b"%PDF-")
+    proof = page.evaluate("window.proof")
+    assert shown in proof["range"] and proof["offset"] > 0 and proof["width"] == "100%"
+    expect(page.locator(".ctw-scroll")).to_be_visible()
+    expect(page.locator(".ctw-range")).to_have_text(shown)
+    page.emulate_media(media="print")
+    expect(page.locator("#timeline")).to_be_visible()
+    expect(page.locator("#chart")).to_be_visible()
+    expect(page.locator(".ctw-aside")).to_be_hidden()
+    expect(page.locator(".ctw-toolbar")).to_be_hidden()
+    page.emulate_media(media="null")
+    page.get_by_role("button", name="查看當日時間軸").click()
+    expect(page.locator("#timeline article").last).to_be_focused()
+    page.get_by_role("tab", name="影像時間軸").press("ArrowRight")
+    expect(page.locator(".ctw-range")).to_have_text(shown)
+    page.get_by_role("tab", name="趨勢圖").press("Home")
+    expect(page.locator("#timeline")).to_be_visible()
+
+
 def _trend(page, preview):
     timeline = page.get_by_role("tab", name="影像時間軸")
     chart = page.get_by_role("tab", name="趨勢圖")
@@ -288,7 +319,7 @@ def _trend(page, preview):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
     page.set_viewport_size({"width": 1200, "height": 855})
-    timeline.click()
+    _print_and_jump(page)
     expect(page.locator("#timeline img")).to_have_count(8)
 
 
@@ -438,6 +469,58 @@ def _course(page, preview):
         page.screenshot(path=build / "rt-report-new.png", full_page=True)
 
 
+def _glaucoma(page):
+    page.goto("http://retina.test/")
+    for script in ("clinical-export.js", "glaucoma-trend.js", "glaucoma-export.js"):
+        page.add_script_tag(path=STATIC / script)
+    selected = page.evaluate("""async () => {
+        const canvas = document.createElement("canvas");
+        const url = URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
+        const dates = [], medications = [];
+        for (const [i,date] of ["2024-01-01","2024-02-05","2024-03-11"].entries()) {
+            const measurements = [{side:"OD",exam:"IOP",value:11+i}, {side:"OS",exam:"Va",raw:"0."+ (3+i)}];
+            const reports = ["oct","vf"].map(kind=>({id:kind+i,kind,images:[
+                {mime:"image/png",digest:"PRIVATE_DIGEST"},{mime:"image/png",digest:"second"}
+            ]}));
+            dates.push({date,measurements,reports});
+            medications.push({date,start:date,end:date,drug:i===1?"PRIVATE_DRUG":"Timoptol",eye:"OU",
+                frequency:"BID",mechanisms:["beta"],visit_id:"PRIVATE_VISIT"+i,row_index:0});
+        }
+        const course = {dates,medications};
+        const view = {folded:new Set(["2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
+        const picks = GlaucomaExport.selection(course,course,view);
+        picks.edit(["file","vf0","second"], true);
+        window.done = picks.prepare(()=>url,()=>true);
+        return picks.summary();
+    }""")
+    assert selected == {"count": 11, "hidden": 1}
+    with page.expect_download() as event:
+        page.locator(".r-proof .r-strong").click()
+    page.evaluate("() => window.done")
+    download = event.value
+    assert download.suggested_filename == "Glaucoma-course.html"
+    path = download.path()
+    html = path.read_text(encoding="utf8")
+    assert "PRIVATE_" not in html and "2024-" not in html and "http://retina.test" not in html
+    page.route("http://retina.test/glaucoma", lambda route: route.fulfill(path=path, content_type="text/html"))
+    page.goto("http://retina.test/glaucoma")
+    expect(page.locator("article")).to_have_count(2)
+    expect(page.locator("figure img")).to_have_count(5)
+    expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
+    expect(page.locator("script[nonce]")).to_have_count(1)
+    page.get_by_role("tab", name="影像時間軸").press("End")
+    expect(page.locator(".gt-point")).to_have_count(4)
+    expect(page.locator(".gt-rx")).to_have_count(2)
+    expect(page.locator(".gt-report")).to_have_count(3)
+    expect(page.locator(".ctw-range")).to_contain_text("10 週")
+    page.locator(".gt-report").first.click()
+    expect(page.locator("dialog")).to_be_visible()
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    page.keyboard.press("Escape")
+    _print_and_jump(page)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true", help="save the synthetic report and screenshot")
@@ -455,16 +538,13 @@ def main():
                     pdf_requests.append(url.rsplit("=", 1)[-1])
                 if url == "http://retina.test/":
                     request.fulfill(content_type="text/html", body="<!doctype html><title>Demo</title>")
-                elif url == "http://retina.test/clinical-time-window.css":
-                    request.fulfill(content_type="text/css", path=STATIC / "clinical-time-window.css")
-                elif url == "http://retina.test/clinical-time-window.js":
-                    request.fulfill(content_type="text/javascript", path=STATIC / "clinical-time-window.js")
-                elif url == "http://retina.test/retina-paper.css":
-                    request.fulfill(content_type="text/css", path=STATIC / "retina-paper.css")
-                elif url == "http://retina.test/retina-trend.css":
-                    request.fulfill(content_type="text/css", path=STATIC / "retina-trend.css")
-                elif url == "http://retina.test/retina-trend.js":
-                    request.fulfill(content_type="text/javascript", path=STATIC / "retina-trend.js")
+                elif url.removeprefix("http://retina.test/") in {
+                    "clinical-time-window.css", "clinical-time-window.js",
+                    "retina-paper.css", "retina-trend.css", "retina-trend.js",
+                    "glaucoma-paper.css", "glaucoma-trend.css", "glaucoma-trend.js",
+                }:
+                    mime = "text/css" if url.endswith(".css") else "text/javascript"
+                    request.fulfill(content_type=mime, path=STATIC / url.rsplit("/", 1)[-1])
                 elif url == "http://retina.test/asset?access=PRIVATE_TOKEN&page=0":
                     request.fulfill(json={"pages": 2})
                 elif url == "http://retina.test/asset?access=PRIVATE_TOKEN&page=all":
@@ -490,10 +570,11 @@ def main():
             _mount(page)
             _verify(page, pdf_requests)
             _course(page, args.preview)
+            _glaucoma(page)
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: oldest-first IVI report and chart, offline dates, selected images, masks, PDF and print")
+    print("PASS: IVI and glaucoma reports, offline charts, selected images, masks, PDF and print")
 
 
 if __name__ == "__main__":

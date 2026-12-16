@@ -53,9 +53,8 @@ def _mount(page, fixture=None):
                      '<main><div id="r-content"></div></main></html>')
     for name in ("retina-shell.css", "retina.css", "retina-gallery.css"):
         page.add_style_tag(path=STATIC / name)
-    page.add_script_tag(path=STATIC / "clinical-ui.js")
-    page.add_script_tag(path=STATIC / "clinical-image-viewer.js")
-    page.add_script_tag(path=STATIC / "retina.js")
+    for name in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js", "retina.js"):
+        page.add_script_tag(path=STATIC / name)
     page.evaluate("""view => {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
@@ -209,6 +208,7 @@ def _column_selection(page):
     fold.click()
     _clear(page)
     page.get_by_text("展開所有欄", exact=True).click()
+    expect(page.get_by_role("button", name="展開所有欄", exact=True)).to_be_disabled()
     expect(checks).to_have_count(5)
     expect(page.locator(".rt-export .rt-primary")).to_be_disabled()
     page.locator(".rt-navigate select").select_option(index=3)
@@ -305,6 +305,11 @@ def _default_view(page):
     expect(reopen).to_have_text(DAYS[0])
     reopen.press("Space")
     expect(collapse).to_be_focused()
+    expect(row.locator(".rt-photo")).to_have_count(2)
+    collapse.click()
+    reveal = page.locator(".rt-filter").get_by_role("button", name="展開所有日期")
+    reveal.click()
+    expect(reveal).to_have_count(0)
     expect(row.locator(".rt-photo")).to_have_count(2)
 
 
@@ -486,6 +491,7 @@ def _toggle_headers(page):
             check.click()
         # A click on the empty top edge should have the same effect as the text.
         column.click(position={"x": width - 4, "y": 4})
+        expect(page.get_by_role("button", name="展開所有欄", exact=True)).to_be_enabled()
         expect(heads).to_have_count(5)
         expect(head).to_have_attribute("aria-expanded", "false")
         expect(head).to_be_focused()
@@ -502,6 +508,7 @@ def _toggle_headers(page):
         expect(head).to_have_attribute("aria-expanded", "true")
         expect(head).to_be_focused()
         expect(column.locator(".rt-column-check:enabled:visible")).to_have_count(1)
+        expect(page.get_by_role("button", name="展開所有欄", exact=True)).to_be_disabled()
         _columns(page)
     page.locator(".rt-navigate select").select_option(index=1)
 
@@ -570,7 +577,7 @@ def _eye(page, eye):
 
 
 def _selection(page):
-    first = page.locator(f'.rt-day[data-date="{DAYS[0]}"] .rt-exam[data-eye="OD"]').first
+    first = page.locator(f'.rt-day[data-date="{DAYS[0]}"] .rt-exam[aria-label="OCT OD"]')
     photo = first.locator(".rt-photo img")
     expect(photo).to_have_count(1)
     photo.scroll_into_view_if_needed()
@@ -580,10 +587,14 @@ def _selection(page):
     checkbox = first.locator('input[data-kind="images"]')
     key = checkbox.get_attribute("data-item")
     checkbox.check()
-    first.locator(".rt-fold-report").click()
+    expect(page.locator(".rt-fold-report")).to_have_count(0)
+    expect(first.locator(".rt-report > :first-child")).to_have_class("rt-single")
+    # Collapse the whole column via its empty top edge. Explicit choices survive.
+    head = page.locator(".rt-column-head").first
+    head.click(position={"x": 45, "y": 3})
     expect(photo).to_have_count(0)
-    expect(first.locator(".rt-fold-report")).to_have_attribute("aria-expanded", "false")
-    first.locator(".rt-fold-report").click()
+    expect(head).to_have_attribute("aria-expanded", "false")
+    head.press("Enter")
     expect(checkbox).to_be_checked()
     first.get_by_role("button", name=re.compile("下一張")).click()
     expect(checkbox).not_to_be_checked()
@@ -591,6 +602,7 @@ def _selection(page):
     first.get_by_role("button", name=re.compile("上一張")).click()
     expect(checkbox).to_be_checked()
     first.locator(".rt-expand").click()
+    expect(first.locator(".rt-expand")).to_be_focused()
     expect(photo).to_have_count(2)
     expect(page.locator(".rt-day .rt-photo img")).to_have_count(12)
     first.locator(".rt-expand").click()
@@ -599,10 +611,17 @@ def _selection(page):
     _eye(page, "OS")
     _eye(page, "OD")
     expect(checkbox).to_be_checked()
-    page.get_by_role("button", name="全部報告展開", exact=True).click()
+    first.get_by_role("button", name=re.compile("下一張")).click()
+    expand = page.get_by_role("button", name="展開所有報告", exact=True)
+    expand.press("Enter")
     expect(page.locator(".rt-day .rt-photo img")).to_have_count(12)
     expect(page.locator('.rt-day .rt-exam[data-eye="OS"]:visible')).to_have_count(0)
-    page.get_by_role("button", name="全部報告收合", exact=True).click()
+    close = page.get_by_role("button", name="收合所有報告", exact=True)
+    expect(close).to_be_focused()
+    close.press("Space")
+    expect(expand).to_be_focused()
+    expect(first.locator(".rt-num")).to_have_text("2 / 2")
+    first.get_by_role("button", name=re.compile("上一張")).click()
     _eye(page, "OU")
     expect(checkbox).to_be_checked()
     _assert_export(page, [key])
@@ -886,12 +905,37 @@ def _review_decisions(page):
     modal.get_by_role("button", name="關閉", exact=True).click()
 
 
-def _incremental(page):
-    _mount(page)
+def _mount_with_trend(page, view=None):
+    _mount(page, view)
     page.add_style_tag(path=STATIC / "clinical-time-window.css")
     page.add_script_tag(path=STATIC / "clinical-time-window.js")
     page.add_style_tag(path=STATIC / "retina-trend.css")
     page.add_script_tag(path=STATIC / "retina-trend.js")
+
+
+def _trend_navigation(page):
+    view = _fixture()
+    day = "2024-04-12"
+    view["dates"].append({"date": day, "reports": [], "acuity": [{"id": "va-only", "eye": "OD", "va": "0.6"}]})
+    _mount_with_trend(page, view)
+    target = page.locator(f'.rt-day[data-date="{day}"]')
+    target.locator('input[data-item="va-only"]').uncheck()
+    settings = _settings(page)
+    settings.get_by_role("checkbox", name="VA", exact=True).uncheck()
+    settings.get_by_role("checkbox", name="只看有報告的日期").check()
+    expect(target).to_have_count(0)
+    page.get_by_role("tab", name="趨勢圖").click()
+    page.get_by_label("趨勢圖日期").select_option(day)
+    page.get_by_role("button", name="查看當日時間軸").click()
+    expect(target.locator(".rt-fold-date")).to_be_focused()
+    expect(target.locator(".rt-acuity")).to_contain_text("VA 0.6")
+    expect(target.locator('input[data-item="va-only"]')).not_to_be_checked()
+    assert target.evaluate("""row => row.getBoundingClientRect().top >=
+        document.querySelector('.rt-head-viewport').getBoundingClientRect().bottom - 1""")
+
+
+def _incremental(page):
+    _mount_with_trend(page)
     latest = page.locator(".rt-day").first
     latest.locator('.rt-exam[data-eye="OD"] .rt-next').click()
     selected = latest.locator('.rt-exam[data-eye="OD"] input[data-kind=images]')
@@ -1033,6 +1077,7 @@ def main():
             _ivi_source_soap(page)
             _visit_history(page)
             page.set_viewport_size({"width": 1366, "height": 900})
+            _trend_navigation(page)
             _incremental(page)
             _lazy_records(page)
             assert not errors and not blocked, (errors, blocked)

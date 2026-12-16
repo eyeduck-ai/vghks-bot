@@ -16,6 +16,7 @@
 <script defer src="/soap-view.js"></script>
 <script defer src="/file-compare.js"></script>
 <script defer src="/clinical-image-viewer.js"></script>
+<script defer src="/clinical-timeline.js"></script>
 <script defer src="/clinical-time-window.js"></script>
 <script defer src="/clinical-export.js"></script>
 <script defer src="/glaucoma-trend.js"></script>
@@ -50,51 +51,80 @@
    </div>
    <span id="r-summary"></span><span id="r-partial" role="status" hidden></span>
    <div class="r-group">
-    <button id="g-history" aria-haspopup="dialog" disabled>歷次病歷</button>
-    <button id="g-latest" disabled>最新 SOAP</button>
     <button id="r-refresh" aria-haspopup="dialog" hidden>依區間補抓</button>
    </div>
   </header>
   <main>
    <div id="r-alert" class="problem" role="alert" hidden></div>
-   <div id="g-toolbar" class="rt" hidden>
-    <div class="rt-tabs" aria-label="青光眼分析檢視" role="tablist">
-     <button role="tab" class="rt-images-tab" id="g-timeline-tab" data-view="timeline" aria-controls="g-timeline">影像時間軸</button>
-     <button role="tab" class="rt-chart-tab" id="g-trend-tab" data-view="trend" aria-controls="g-trend">趨勢圖</button>
-    </div>
-    <div class="rt-eyes" role="group" aria-label="篩選眼別">
-     <button data-eye="OD" title="OD 右眼" aria-label="OD 右眼">OD</button>
-     <button data-eye="OS" title="OS 左眼" aria-label="OS 左眼">OS</button>
-     <button data-eye="OU" title="OU 雙眼" aria-label="OU 雙眼">OU</button>
-    </div>
-    <button id="g-filter" class="rt-settings-toggle" aria-expanded="false" aria-controls="g-filters">顯示設定</button>
-    <button id="g-sort" title="切換日期排序">新到舊 ↓</button>
-    <span id="g-scope"></span>
+   <div id="r-content">
+    <section class="rt" aria-label="青光眼分析">
+     <div id="g-toolbar" class="rt-tools" hidden>
+      <div class="rt-row rt-apart">
+       <div class="rt-row rt-switches">
+        <div class="rt-tabs" aria-label="青光眼分析檢視" role="tablist">
+         <button role="tab" class="rt-images-tab" id="g-timeline-tab" data-view="timeline" aria-controls="g-timeline">影像時間軸</button>
+         <button role="tab" class="rt-chart-tab" id="g-trend-tab" data-view="trend" aria-controls="g-trend">趨勢圖</button>
+        </div>
+        <div class="rt-eyes" role="group" aria-label="篩選眼別">
+         <button data-eye="OD" title="OD 右眼" aria-label="OD 右眼">OD</button>
+         <button data-eye="OS" title="OS 左眼" aria-label="OS 左眼">OS</button>
+         <button data-eye="OU" title="OU 雙眼" aria-label="OU 雙眼">OU</button>
+        </div>
+       </div>
+       <div class="rt-row rt-commands">
+        <button id="g-history" aria-haspopup="dialog" disabled>歷次病歷</button>
+        <button id="g-filter" class="rt-settings-toggle" aria-expanded="false" aria-controls="g-filters">顯示設定</button>
+       </div>
+      </div>
+      <div id="g-output" class="rt-row rt-filter" hidden>
+       <div class="rt-row" id="g-controls">
+        <div id="g-limited" class="rt-range-applied" hidden>
+         <span></span><button class="rt-range-clear" aria-label="清除日期篩選">×</button>
+        </div>
+        <span id="g-scope" class="rt-sub"></span>
+        <button id="g-restore-dates" hidden>展開所有日期</button>
+        <button id="g-restore">展開所有欄</button>
+        <button id="g-expand" class="rt-expand-all">展開所有報告</button>
+       </div>
+       <div id="g-choices" class="rt-export">
+        <span id="g-count" role="status"></span>
+        <button id="g-all" class="rt-link" title="依目前展開的日期及欄位重設選取">全選</button>
+        <button id="g-clear" class="rt-link">清除</button>
+        <button id="g-export" class="rt-primary" aria-haspopup="dialog" disabled>輸出研討報告</button>
+       </div>
+      </div>
+      <form id="g-filters" class="rt-settings" hidden>
+       <div class="rt-display-range">
+        <div class="rt-row rt-apart"><strong>顯示區間</strong><span class="rt-sub">只篩選已下載的資料</span></div>
+        <div class="rt-range-fields">
+         <label class="rt-field">起始日<input type="date" name="start"></label>
+         <label class="rt-field">結束日<input type="date" name="end"></label>
+        </div>
+        <div class="rt-row">
+         <button type="button" id="g-recent">近 18 個月</button>
+         <button type="button" id="g-reset">全部歷史</button>
+        </div>
+        <span id="g-range-error" role="alert" hidden></span>
+       </div>
+       <div id="g-kinds">
+        <label class="rt-check"><input type="checkbox" value="images">只看有報告的日期</label>
+        <div class="rt-options" role="group" aria-label="時間軸欄位">
+         <label class="rt-check"><input type="checkbox" value="oct" checked>OCT</label>
+         <label class="rt-check"><input type="checkbox" value="vf" checked>VF</label>
+         <label class="rt-check"><input type="checkbox" value="color" checked>Color</label>
+        </div>
+        <div class="rt-row">
+         <button type="button" id="g-dates" aria-haspopup="dialog">顯示日期</button>
+         <button type="button" id="g-sort" title="切換日期排序">新到舊</button>
+        </div>
+       </div>
+      </form>
+     </div>
+     <div id="g-issues" class="rt-alert" role="status"></div>
+     <section id="g-timeline" class="rt-timeline" role="tabpanel" tabindex="0" aria-labelledby="g-timeline-tab"></section>
+    </section>
+    <section id="g-trend" role="tabpanel" tabindex="0" aria-labelledby="g-trend-tab" hidden></section>
    </div>
-   <form id="g-filters" hidden>
-    <label>顯示起日 <input type="date" name="start"></label>
-    <label>迄日 <input type="date" name="end"></label>
-    <button>套用日期</button><button type="button" id="g-reset">全部日期</button>
-    <div id="g-kinds" role="group" aria-label="時間軸欄位">
-     <label><input type="checkbox" value="oct" checked> OCT</label>
-     <label><input type="checkbox" value="vf" checked> VF</label>
-     <label><input type="checkbox" value="color" checked> Color</label>
-     <label><input type="checkbox" value="images"> 只看有報告的日期</label>
-    </div>
-   </form>
-   <div id="g-output" hidden>
-    <button id="g-expand">全部報告展開</button>
-    <button id="g-restore" hidden>展開所有欄</button>
-    <div id="g-choices">
-     <span id="g-count" role="status"></span>
-     <button id="g-all" title="依目前展開的日期、欄位及報告重設選取">全選</button>
-     <button id="g-clear">清除</button>
-     <button id="g-export" class="r-strong" aria-haspopup="dialog" disabled>輸出研討報告</button>
-    </div>
-   </div>
-   <div id="g-issues" role="status"></div>
-   <section id="g-timeline" role="tabpanel" tabindex="0" aria-labelledby="g-timeline-tab"></section>
-   <section id="g-trend" role="tabpanel" tabindex="0" aria-labelledby="g-trend-tab" hidden></section>
   </main>
  </div>
 </div>

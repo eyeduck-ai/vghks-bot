@@ -1,6 +1,6 @@
 "use strict";
 window.GlaucomaExport = (() => {
-  const {el,div,week,acuityText,documentFor,serialize} = ClinicalExport;
+  const {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize} = ClinicalExport;
   const labels = {oct:"OCT",vf:"VF",color:"Color"};
   const group = (...parts) => JSON.stringify(parts);
 
@@ -32,8 +32,7 @@ window.GlaucomaExport = (() => {
           group("reading",date,measurement.side,measurement.exam));
       }
       for (const report of reports) {
-        const shown = live.has(date) && !view.hidden.has(report.kind) && !view.collapsed.has(report.kind) &&
-          !view.closed.has(report.id);
+        const shown = live.has(date) && !view.hidden.has(report.kind) && !view.collapsed.has(report.kind);
         for (const file of report.images) {
           const key = group("file",report.id,file.digest);
           add(key,{date,report,file},shown,key,group("report",report.id),...shown ? [group("col",report.kind)] : []);
@@ -118,10 +117,9 @@ window.GlaucomaExport = (() => {
   }
 
   // Copied into the downloaded page. The data is in inert text, never script.
-  function portable() {
+  function portable(navigate) {
     const model = JSON.parse(document.getElementById("course").textContent);
     const timeline = document.getElementById("timeline"), chart = document.getElementById("chart");
-    const tabs = [...document.querySelectorAll("nav button")];
     const figures = [...timeline.querySelectorAll("figure")];
     const dialog = document.querySelector("dialog"), image = dialog.querySelector("img");
     const title = dialog.querySelector("strong"), pages = [...dialog.querySelectorAll("[data-step]")];
@@ -149,21 +147,12 @@ window.GlaucomaExport = (() => {
     };
     figures.forEach((figure,i)=>figure.querySelectorAll("button").forEach((btn,j)=>btn.onclick=()=>open({index:i},j)));
     const dateLabel = iso => model.absolute ? iso : Math.round((Date.parse(iso)-Date.UTC(2000,0,1))/60480000)/10+" 週";
-    function select(plot) {
-      timeline.hidden=plot;
-      chart.hidden=!plot;
-      tabs.forEach((t,i)=>t.setAttribute("aria-pressed",String(Boolean(i)===plot)));
-      if (plot && !trend) trend=GlaucomaTrend.mount(chart,model,{
-        dateLabel,report:open,day:date=>{
-          select(false);
-          const i=model.dates.findIndex(d=>d.date===date);
-          timeline.children[i]?.scrollIntoView({block:"start"});
-        }
+    const jump=navigate(()=>{
+      if (trend) trend.update(model);
+      else trend=GlaucomaTrend.mount(chart,model,{
+        dateLabel,report:open,day:date=>jump(model.dates.findIndex(d=>d.date===date))
       },{initialDay:"first"});
-    }
-    tabs.forEach((tab,i)=>tab.onclick=()=>select(Boolean(i)));
-    select(false);
-    document.querySelector("nav").hidden=false;
+    });
   }
 
   function build(rows,absolute,assets) {
@@ -171,12 +160,10 @@ window.GlaucomaExport = (() => {
     const zero=rows[0].date, offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
     const model={dates:[],medications:[],absolute}, pixels=[];
-    const main=el("main"),head=el("header"),nav=el("nav"),timeline=el("section"),chart=el("section");
-    timeline.id="timeline";chart.id="chart";
+    const main=el("main"),head=el("header"),timeline=el("section"),chart=el("section");
     head.append(el("h1","青光眼病程"),el("span",rows.length+" 個日期 · 首個選取日為第 0 週"));
-    nav.hidden=chart.hidden=true;
-    nav.append(el("button","影像時間軸"),el("button","趨勢圖"));
-    main.append(head,nav,timeline,chart);
+    head.append(tabsFor(timeline,chart));
+    main.append(head,timeline,chart);
     let index=0;
     for (const row of rows) {
       const article=el("article"), info=div("values"), deck=div("deck");
@@ -228,8 +215,7 @@ window.GlaucomaExport = (() => {
     dialog.append(controls,photo);
     const data=el("div",JSON.stringify(model));
     data.id="course";data.hidden=true;
-    const script=el("script",assets.trend+"\n;("+portable.toString()+")();");
-    script.setAttribute("nonce",nonce);
+    const script=scriptFor(nonce,assets.trend,portable);
     doc.body.append(main,dialog,data,script);
     return serialize(doc,pixels);
   }

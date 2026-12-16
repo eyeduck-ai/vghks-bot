@@ -17,7 +17,7 @@ from .settings import today
 ASSETS = frozenset({
     *WORKSPACE_ASSETS, "/favicon.svg", "/app-design.css", "/local-session.js",
     "/clinical-ui.js", "/clinical-ui.css", "/file-compare.js", "/file-compare.css",
-    "/utility-dock.js", "/utility-dock.css", "/clinical-image-viewer.js",
+    "/utility-dock.js", "/utility-dock.css", "/clinical-image-viewer.js", "/clinical-timeline.js",
     "/retina.js", "/retina-shell.js", "/retina-export.js", "/retina.css", "/retina-gallery.css",
     "/retina-paper.css", "/retina-trend.css", "/retina-trend.js",
     "/soap-view.js", "/retina-shell.css", "/glaucoma.js", "/glaucoma.css",

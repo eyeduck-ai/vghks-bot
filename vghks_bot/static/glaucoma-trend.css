@@ -13,8 +13,7 @@
   content:"";width:8px;height:8px;flex:none;border-radius:2px;background:var(--rx-line)
 }
 .gt-view {
-  --gt-od:#09705b; --gt-os:#2f60ae; --gt-ink:#1f3b30; --gt-hint:#52665c; --gt-edge:#cfded6;
-  container:glaucoma-trend / inline-size; min-width:0; padding-block:8px;
+  --gt-ink:#1f3b30; --gt-hint:var(--ctw-muted);
   font:14px/1.5 "Segoe UI","Microsoft JhengHei UI",sans-serif;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:var(--gt-ink);
 }
@@ -28,20 +27,9 @@
 .gt-view :is(button,select):hover:enabled {border-color:var(--selection-border);background:var(--selection-bg)}
 .gt-view :is(button,select):focus-visible {outline:2px solid #177b86;outline-offset:1px}
 .gt-view button:disabled {opacity:.45;cursor:default}
-.gt-content {display:grid;grid-template-columns:minmax(0,1fr) 225px;align-items:start;gap:10px}
-.gt-chart,.gt-aside {min-width:0;padding:10px;border-radius:7px;border:1px solid var(--gt-edge);background:white}
-.gt-toolbar,.gt-legend,.gt-nav,.gt-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.gt-toolbar {padding-bottom:10px;gap:6px 10px}
-.gt-legend {font-size:12px;gap:4px 10px;color:var(--gt-hint)}
-.gt-measures,.gt-measures label {display:inline-flex;align-items:center;gap:6px;cursor:pointer}
-.gt-measures {gap:10px;font-weight:600;font-size:13px}
-.gt-measures input {margin:0;width:15px;height:15px;accent-color:var(--green);cursor:pointer}
-.gt-group {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:#edf3ef}
-.gt-view .gt-group button {min-height:27px;min-width:28px;border:0;background:transparent;padding:2px 7px}
-.gt-view .gt-group button[aria-pressed=true] {color:white;background:var(--green)}
 .gt-classes {
   display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;
-  padding:7px 0;margin-bottom:6px;border-block:1px solid #e5ece8
+  padding:0 0 7px;margin-bottom:6px;border-bottom:1px solid #e5ece8
 }
 .gt-view .gt-class-filter {
   font-size:12px;gap:5px;padding:3px 7px;min-height:27px;color:var(--rx-ink,var(--gt-hint));
@@ -52,7 +40,8 @@
 }
 .gt-view .gt-class-filter:disabled {background:white;opacity:.58}
 .gt-rx-count {font-size:12px;color:var(--gt-hint);margin-left:auto}
-.gt-stage {display:grid;grid-template-columns:116px minmax(0,1fr);align-items:start;position:relative}
+.gt-chart {--ctw-axis:116px}
+.gt-stage {display:grid;grid-template-columns:var(--ctw-axis) minmax(0,1fr);align-items:start;position:relative}
 .gt-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:#afc5b7 #f2f6f3}
 .gt-stage svg {display:block;max-width:none}
 .gt-stage text {font-size:12px;fill:var(--gt-hint)}
@@ -69,8 +58,8 @@
 .gt-axis .gt-drug-sub {font-size:11px}
 .gt-cursor {fill:var(--selection-bg);opacity:.8}
 .gt-guide {stroke:#618b7b;pointer-events:none}
-.gt-view [data-eye=OD],.gt-od {color:var(--gt-od)}
-.gt-view [data-eye=OS],.gt-os {color:var(--gt-os)}
+.gt-view [data-eye=OD] {color:var(--ctw-od)}
+.gt-view [data-eye=OS] {color:var(--ctw-os)}
 .gt-series {stroke:currentColor;stroke-width:2.1;stroke-linecap:round}
 .gt-series.gt-secondary {stroke-width:1.7;stroke-dasharray:5 4}
 .gt-point {fill:currentColor;stroke:white;stroke-width:1.4}
@@ -91,18 +80,6 @@
 }
 .gt-plot .gt-hit {fill:transparent;stroke:none}
 .gt-note {font-size:12px;color:var(--gt-hint);border-top:1px solid #e2ebe6;padding-top:7px;margin-top:3px}
-.gt-aside {display:grid;gap:8px;background:#f6f9f7;position:sticky;top:8px}
-.gt-nav {flex-wrap:nowrap;gap:4px}
-.gt-nav select {flex:1}
-.gt-view .gt-nav button {font-size:20px;line-height:1;padding:2px 9px 5px}
-.gt-aside>button {color:var(--green)}
-.gt-detail {
-  display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:6px;
-  max-height:max(145px, calc(100dvh - 134px));overflow:auto
-}
-.gt-reading {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 5px;font-size:13px}
-.gt-reading strong {margin-left:auto;font-size:15px}
-.gt-detail h4 {margin:6px 0 1px;color:var(--gt-hint);font-size:13px}
 .gt-view .gt-prescription {
   display:grid;justify-content:start;gap:4px;text-align:left;background:#fff;border-color:#d1dfd8;
   padding:7px 8px;color:var(--gt-ink)
@@ -113,17 +90,4 @@
 .gt-tip {
   position:absolute;z-index:2;pointer-events:none;white-space:pre-line;max-width:min(100%,265px);
   background:#16302af5;color:white;padding:8px 11px;border-radius:6px;font-size:12px;box-shadow:0 4px 12px #112c2229;
-}
-@container glaucoma-trend (max-width:830px) {
-  .gt-content {grid-template-columns:minmax(0,1fr)}
-  .gt-aside {position:static;grid-template-columns:minmax(0,210px) auto;justify-content:start}
-  .gt-detail {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-height:none}
-  .gt-reading {gap:5px}
-  .gt-detail h4 {margin:0}
-}
-@container glaucoma-trend (max-width:480px) {
-  .gt-toolbar {justify-content:space-between}
-  .gt-legend {width:100%}
-  .gt-aside {grid-template-columns:minmax(0,1fr)}
-  .gt-chart {padding:7px 4px}
 }

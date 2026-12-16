@@ -269,6 +269,10 @@ def check_progressive(page, frame, queue, preview):
     try:
         item.update(revision=1)
         expect(frame.locator("#r-partial")).to_be_visible()
+        expect(frame.locator(".rt-fold-report")).to_have_count(0)
+        controls = frame.locator(".rt-filter")
+        expect(controls.get_by_role("button", name="展開所有欄", exact=True)).to_be_visible()
+        expect(controls.get_by_role("button", name="展開所有報告", exact=True)).to_be_enabled()
         card = frame.locator('.rt-report:has(.rt-pages)').first
         turn = card.locator(".rt-next")
         turn.click()

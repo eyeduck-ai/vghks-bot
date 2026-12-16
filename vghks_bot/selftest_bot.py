@@ -396,7 +396,7 @@ def self_test(report_path: Path) -> int:
                             "/review-handoff.js", "/sheet-sync-ui.js", "/monitor-ui.js", "/earnings.js",
                             "/surgery-system.js", "/surgery-system.css", "/progress.js", "/progress.css",
                             "/clinical-ui.js", "/clinical-ui.css", "/library-data.js", "/cataract-export.js",
-                            "/clinical-image-viewer.js", "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
+                            "/clinical-image-viewer.js", "/clinical-timeline.js", "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
                             "/glaucoma-export.js", "/glaucoma-paper.css",
                             "/glaucoma.js", "/glaucoma.css", "/glaucoma-trend.js", "/glaucoma-trend.css",
                             f"/tools?module=glaucoma&account={first}",

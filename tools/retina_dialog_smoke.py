@@ -18,7 +18,7 @@ def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
                      '<main><div id="r-content"></div></main></html>')
     for stylesheet in ("retina-shell.css", "retina.css", "retina-gallery.css"):
         page.add_style_tag(path=STATIC / stylesheet)
-    for script in ("clinical-ui.js", "clinical-image-viewer.js", "retina.js"):
+    for script in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js", "retina.js"):
         page.add_script_tag(path=STATIC / script)
     page.evaluate("""({name, eyes, supports_cst}) => {
         const canvas = document.createElement("canvas");
@@ -166,8 +166,7 @@ def _report_cst(page):
     assert page.locator(".rt-photo").evaluate_all(
         "images => images.every(i => !i.textContent.includes('CST'))")
     for strip in (od, os):
-        assert strip.evaluate("el => el.previousElementSibling === el.parentElement.firstElementChild && "
-                              "el.previousElementSibling.matches('.rt-fold-report[aria-expanded=true]')")
+        assert strip.evaluate("el => el.parentElement.firstElementChild === el")
     verified = od.locator('.rt-cst-reading[data-item="scan-6"]')
     candidate = os.locator('.rt-cst-reading[data-item="scan-5"]')
     expect(verified).to_have_attribute("data-verified", "true")

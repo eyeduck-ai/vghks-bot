@@ -45,6 +45,21 @@ def verify(page, preview=None):
     }""")
     picker = page.get_by_label("趨勢圖日期")
     expect(picker).to_have_value("2026-04-01")
+    expect(page.locator(".ctw-toolbar .ctw-measures label")).to_have_text(["IOP", "VA"])
+    expect(page.locator(".ctw-toolbar .ctw-units button")).to_have_text(["Snellen", "logMAR"])
+    # The upper limit follows the prescription coverage, not the last visit.
+    expect(page.locator(".ctw-caption")).to_contain_text("2026-05-01")
+    expect(page.locator(".ctw-legend")).to_contain_text("OD 右眼")
+    expect(page.locator(".ctw-aside .ctw-jump")).to_be_visible()
+    assert page.locator(".ctw-aside").bounding_box()["x"] > page.locator(".ctw-chart").bounding_box()["x"]
+    expect(page.locator(".ctw-detail .gt-link")).to_have_text(["OCT", "VF · 2 張", "Color"])
+    page.locator(".ctw-detail .gt-link").nth(1).click()
+    assert page.evaluate("opened") == ["vf2026-04-01", 2]
+    page.get_by_label("上一個日期").click()
+    expect(picker).to_have_value("2026-02-20")
+    expect(page.locator(".ctw-aside .ctw-jump")).to_be_hidden()
+    page.get_by_label("下一個日期").click()
+    expect(picker).to_have_value("2026-04-01")
     if preview:
         page.screenshot(path=preview / "glaucoma-trend.png", full_page=True)
     expect(page.locator('.gt-series[data-exam="IOP-pneumo"][data-eye="OD"]')).to_have_count(2)
@@ -56,7 +71,7 @@ def verify(page, preview=None):
     pressure = page.get_by_role("checkbox", name="IOP", exact=True)
     va.uncheck()
     expect(page.locator('.gt-point[data-exam^="V"],.gt-raw')).to_have_count(0)
-    expect(page.locator(".gt-group")).to_be_hidden()
+    expect(page.locator(".ctw-units")).to_be_hidden()
     expect(page.locator(".gt-point")).not_to_have_count(0)
     pressure.uncheck()
     expect(page.locator(".gt-point,.gt-reading")).to_have_count(0)
@@ -112,7 +127,7 @@ def verify(page, preview=None):
     expect(detail).to_contain_text("2025-12-01 至 2026-02-28")
     page.get_by_label("查看當日時間軸").click()
     assert page.evaluate("opened") == "2026-01-31"
-    page.get_by_label("logMAR 視力，正值向下").click()
+    page.get_by_role("button", name="logMAR", exact=True).click()
     expect(detail).to_contain_text("logMAR")
     expect(picker).to_have_value("2026-01-31")
     page.get_by_label("放大時間軸").click()
@@ -120,6 +135,7 @@ def verify(page, preview=None):
     page.set_viewport_size({"width": 355, "height": 830})
     page.get_by_label("顯示完整期間").click()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    assert page.locator(".ctw-aside").bounding_box()["y"] > page.locator(".ctw-chart").bounding_box()["y"]
     if preview:
         page.screenshot(path=preview / "glaucoma-trend-narrow.png", full_page=True)
     page.evaluate("""chart.update({...data, dates:data.dates.map(day=>({...day,
@@ -235,6 +251,7 @@ def verify_long_course(page, preview=None):
     pan.press("ArrowRight")
     expect(dates).to_have_text("2024-03-02 – 2025-08-25")
     expect(page.get_by_label("趨勢圖日期")).to_have_value("2025-08-31")
+    expect(page.locator(".ctw-selected.ctw-outside")).to_be_visible()
     width = scroller.evaluate("n=>n.scrollWidth")
 
     def drag(target, distance):
@@ -254,7 +271,7 @@ def verify_long_course(page, preview=None):
     assert width < scroller.evaluate("n=>n.scrollWidth")
     interim = dates.text_content()
     page.set_viewport_size({"width": 410, "height": 840})
-    page.get_by_label("logMAR 視力，正值向下").click()
+    page.get_by_role("button", name="logMAR", exact=True).click()
     page.evaluate("chart.update(course); chart.destroy(); window.chart = openChart()")
     expect(dates).to_have_text(interim)
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -267,6 +284,7 @@ def verify_long_course(page, preview=None):
     assert width < scroller.evaluate("n=>n.scrollWidth")
     page.get_by_label("趨勢圖日期").select_option("2019-01-02")
     expect(dates).to_contain_text("2019-01-02")
+    expect(page.locator(".ctw-selected.ctw-outside")).to_have_count(0)
     scroller.evaluate("n=>n.scrollLeft=n.scrollWidth")
     expect(dates).to_contain_text("2025-08-31")
     page.evaluate("chart.destroy()")

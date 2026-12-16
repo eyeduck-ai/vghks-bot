@@ -136,6 +136,101 @@ window.ClinicalExport = (() => {
     return {doc,nonce};
   }
 
+  function tabsFor(timeline,chart) {
+    const tabs=div("paper-tabs");
+    tabs.hidden=chart.hidden=true;
+    tabs.setAttribute("role","tablist");
+    tabs.setAttribute("aria-label","病程檢視");
+    for (const [id,label,panel] of [["timeline","影像時間軸",timeline],["chart","趨勢圖",chart]]) {
+      const tab=el("button",label);
+      tab.id=id+"-tab";
+      tab.setAttribute("role","tab");
+      tab.setAttribute("aria-controls",id);
+      panel.id=id;
+      panel.setAttribute("role","tabpanel");
+      panel.setAttribute("aria-labelledby",tab.id);
+      tabs.append(tab);
+    }
+    return tabs;
+  }
+
+  // Copied into both saved reports. Only the sanitized document is available here.
+  function navigate(drawTrend) {
+    const tabs=document.querySelector(".paper-tabs"), buttons=[...tabs.children];
+    const timeline=document.getElementById("timeline"), chart=document.getElementById("chart");
+    const expand=document.querySelector("header label");
+    function activate(tab) {
+      const show=tab===buttons[1];
+      for (const button of buttons) {
+        button.setAttribute("aria-selected",String(button===tab));
+        button.tabIndex=button===tab?0:-1;
+      }
+      timeline.hidden=show;
+      if (expand) expand.hidden=show;
+      chart.hidden=!show;
+      if (show) drawTrend();
+    }
+    for (const tab of buttons) {
+      tab.onclick=()=>activate(tab);
+      tab.onkeydown=e=>{
+        if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
+        e.preventDefault();
+        const next=e.key==="Home"?buttons[0]:e.key==="End"?buttons[1]:buttons.find(b=>b!==tab);
+        activate(next);
+        next.focus();
+      };
+    }
+    activate(buttons[0]);
+    tabs.hidden=false;
+
+    // Chromium prints the screen-sized SVG before ResizeObserver runs. Draw at
+    // paper scale and fit the chosen interval, including a nonzero scroll offset.
+    let restore;
+    window.addEventListener("beforeprint",()=>{
+      for (const img of timeline.querySelectorAll("img")) img.loading="eager";
+      const scroll=chart.querySelector(".ctw-scroll");
+      if (restore || chart.hidden || !scroll?.clientWidth) return;
+      scroll.style.width="136mm";
+      drawTrend();
+      const copy=scroll.querySelector("svg").cloneNode(true);
+      copy.setAttribute("viewBox",[scroll.scrollLeft,0,scroll.clientWidth,copy.getAttribute("height")].join(" "));
+      copy.setAttribute("preserveAspectRatio","none");
+      copy.setAttribute("width","100%");
+      copy.style.overflow="hidden";
+      scroll.hidden=true;
+      scroll.after(copy);
+      const heading=document.createElement("strong");
+      const text=selector=>chart.querySelector(selector)?.textContent;
+      heading.textContent=["趨勢圖",text(".ctw-rail:not([hidden]) .ctw-range") || text(".ctw-caption"),
+        text(".paper-eyes [aria-pressed=true]"),text(".ctw-units:not([hidden]) [aria-pressed=true]"),
+        text(".gt-class-filter[aria-pressed=true]:not([data-mechanism=''])")].filter(Boolean).join("　");
+      chart.prepend(heading);
+      restore=()=>{
+        copy.remove();
+        heading.remove();
+        scroll.style.removeProperty("width");
+        scroll.hidden=false;
+        drawTrend();
+      };
+    });
+    window.addEventListener("afterprint",()=>{restore?.();restore=null;});
+    return index=>{
+      const row=timeline.querySelectorAll("article")[index];
+      if (!row) return;
+      activate(buttons[0]);
+      row.tabIndex=-1;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:"start"});
+    };
+  }
+
+  function scriptFor(nonce,trend,init,...vocabulary) {
+    const args=[navigate.toString(),...vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"))];
+    const script=el("script",trend+"\n;("+init.toString()+")("+args.join(",")+");");
+    script.setAttribute("nonce",nonce);
+    return script;
+  }
+
   function serialize(doc,pixels) {
     // Serialize only the small, escaped markup. Never ask the DOM or JS to
     // materialize a string containing every image in a long treatment course.
@@ -374,5 +469,5 @@ window.ClinicalExport = (() => {
       dialog.showModal();
     });
   }
-  return {el,div,week,acuityText,documentFor,serialize,prepare};
+  return {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize,prepare};
 })();

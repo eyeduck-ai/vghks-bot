@@ -34,6 +34,84 @@ window.ClinicalTimeWindow = (() => {
     node.tabIndex = 0;
     return node;
   }
+  // The main tools and their portable reports use the same controls and the
+  // same order. Leave all clinical data and formatting in the source chart.
+  function layout({prefix,viewport,stage,metrics,onMetric,onScale,onPick,onDay,
+                   keys=[],filters=[],notes=[],dateLabel=String}) {
+    const pair = name => prefix+"-"+name+" ctw-"+name;
+    const measures = box(pair("measures"));
+    for (const name of Object.keys(metrics)) {
+      const field = document.createElement("label"), input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = metrics[name];
+      input.onchange = () => {
+        metrics[name] = input.checked;
+        onMetric();
+      };
+      field.append(input,name);
+      measures.append(field);
+    }
+    const decimal = button("Snellen","Snellen",()=>onScale(false));
+    const log = button("logMAR","logMAR",()=>onScale(true));
+    decimal.title = "Snellen（小數視力）";
+    log.title = "logMAR 視力，正值向下";
+    const units = box(pair("units"),decimal,log);
+    units.setAttribute("role","group");
+    units.setAttribute("aria-label","VA 刻度");
+    const caption = box(pair("caption"));
+    const toolbar = box(pair("toolbar"),measures,units,caption,viewport.controls);
+    const legend = box(pair("legend"),box("ctw-od","● OD 右眼"),box("ctw-os","■ OS 左眼"),...keys);
+    const chart = box(pair("chart"),...filters,stage,viewport.rail,legend,...notes);
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label","趨勢圖日期");
+    picker.onchange = ()=>onPick(picker.selectedIndex);
+    const step = n => {
+      const next = picker.selectedIndex+n;
+      if (next>=0 && next<picker.length) onPick(next);
+    };
+    const prev = button("‹","上一個日期",()=>step(-1));
+    const next = button("›","下一個日期",()=>step(1));
+    const nav = box("ctw-navigation "+(prefix==="tr" ? "tr-navigation" : "gt-nav"),prev,picker,next);
+    const jump = button("查看當日時間軸","查看當日時間軸",onDay);
+    jump.className = "ctw-jump";
+    const detail = box(pair("detail"));
+    const aside = box(pair("aside"),nav);
+    if (onDay) aside.append(jump);
+    aside.append(detail);
+    const content = box(pair("content"),chart,aside);
+    function dates(rows,first=rows[0]?.date,last=rows.at(-1)?.date) {
+      const total = rows.length;
+      picker.replaceChildren(...rows.map(day=>new Option(dateLabel(day.date),day.date)));
+      // Keep the toolbar visible so an empty filtered report can switch eyes.
+      content.hidden = viewport.controls.hidden = !total;
+      caption.replaceChildren();
+      if (!total) return;
+      if (first!==last) caption.append(box("ctw-limits",dateLabel(first)+" – "+dateLabel(last)+" · "),total+" 個日期");
+      else caption.textContent = dateLabel(first);
+    }
+    let previous;
+    function select(index,hasDay=true) {
+      picker.selectedIndex = index;
+      if (previous!==picker.value) detail.scrollTop = 0;
+      previous = picker.value;
+      prev.disabled = !index;
+      next.disabled = index===picker.length-1;
+      jump.hidden = !hasDay;
+      viewport.mark();
+    }
+    function scale(logarithmic) {
+      units.hidden = !metrics.VA;
+      decimal.setAttribute("aria-pressed",String(!logarithmic));
+      log.setAttribute("aria-pressed",String(logarithmic));
+    }
+    function navigate(e) {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input,select,textarea,.ctw-slider")
+          || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      step(e.key==="ArrowLeft" ? -1 : 1);
+    }
+    return {toolbar,content,detail,dates,select,scale,navigate};
+  }
   function mount({root,scroll,padding,draw,selected,state = {},format = iso}) {
     const minus = button("−","縮小時間軸",()=>zoom(2));
     const plus = button("＋","放大時間軸",()=>zoom(.5));
@@ -44,9 +122,12 @@ window.ClinicalTimeWindow = (() => {
     const pan = slider("pan","平移顯示區間");
     const grip = box("ctw-grip",start,pan,end);
     const ticks = box("ctw-ticks");
-    const track = box("ctw-track",ticks,grip);
+    const marker = box("ctw-selected");
+    marker.setAttribute("aria-hidden","true");
+    const track = box("ctw-track",ticks,grip,marker);
     const oldest = box("ctw-limit"), newest = box("ctw-limit"), range = box("ctw-range");
     const rail = box("ctw-rail",track,box("ctw-labels",oldest,range,newest));
+    rail.style.setProperty("--ctw-padding",padding+"px");
     const help = "拖曳選取框平移，拖曳兩端調整日期。Ctrl + 滾輪或 ＋／− 縮放，0 顯示全期。";
     rail.title = help;
     scroll.setAttribute("aria-description",help);
@@ -56,6 +137,12 @@ window.ClinicalTimeWindow = (() => {
     let lo, hi, span, min, from, to, drag, frame, aligned;
     const viewport = () => Math.max(1,scroll.clientWidth-2*padding);
     const initial = state.initialDay === "first" ? "all" : "recent";
+    function mark() {
+      if (!span) return;
+      const t = selected();
+      marker.style.left = 100*(t-lo)/span+"%";
+      marker.classList.toggle("ctw-outside",t<from || t>to);
+    }
     function set(first,last,points) {
       lo = first;
       hi = last;
@@ -88,6 +175,7 @@ window.ClinicalTimeWindow = (() => {
       fit.setAttribute("aria-pressed",String(full));
       rail.hidden = span === 0;
       if (!span) return;
+      rail.classList.toggle("ctw-full",full);
       grip.style.left = 100*(from-lo)/span + "%";
       grip.style.right = 100*(hi-to)/span + "%";
       range.textContent = format(from) + "　–　" + format(to);
@@ -118,6 +206,7 @@ window.ClinicalTimeWindow = (() => {
       state.from = from;
       state.to = to;
       update();
+      mark();
     }
     function change(left,size,mode = "manual") {
       size = clamp(Math.round(size),min,span);
@@ -218,12 +307,12 @@ window.ClinicalTimeWindow = (() => {
     scroll.addEventListener("scroll",scrolled);
     root.addEventListener("wheel",wheel,{passive:false});
     root.addEventListener("keydown",key);
-    return {controls,rail,set,width,align,reveal,destroy() {
+    return {controls,rail,set,width,align,reveal,mark,destroy() {
       cancelAnimationFrame(frame);
       scroll.removeEventListener("scroll",scrolled);
       root.removeEventListener("wheel",wheel);
       root.removeEventListener("keydown",key);
     }};
   }
-  return {mount,iso};
+  return {mount,layout,iso};
 })();

@@ -139,6 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
             "/analysis.js": ("analysis.js", "text/javascript; charset=utf-8"),
             "/retina.js": ("retina.js", "text/javascript; charset=utf-8"),
+            "/clinical-timeline.js": ("clinical-timeline.js", "text/javascript; charset=utf-8"),
             "/clinical-image-viewer.js": ("clinical-image-viewer.js", "text/javascript; charset=utf-8"),
             "/clinical-export.js": ("clinical-export.js", "text/javascript; charset=utf-8"),
             "/clinical-time-window.js": ("clinical-time-window.js", "text/javascript; charset=utf-8"),

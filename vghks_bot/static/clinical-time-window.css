@@ -1,4 +1,69 @@
-/* Full-course overview, shared by IVI and glaucoma. */
+/* Same toolbar, date navigator, detail pane and viewport in both workbenches
+   and in their self-contained HTML reports. */
+.rt-trends,.gt-view {
+  container:ctw-view / inline-size;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);
+  gap:8px;padding-top:8px;--ctw-od:#09705b;--ctw-os:#2f60ae;--ctw-muted:#52665c;
+  --ctw-green:#225b49;--ctw-line:#ceded5;
+}
+.ctw-toolbar,.ctw-measures,.ctw-navigation,.ctw-legend {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;
+}
+.ctw-measures:empty {display:none}
+.ctw-measures {gap:12px}
+.ctw-toolbar .ctw-measures label {display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;font-size:13px}
+.ctw-measures input {width:16px;height:16px;margin:0;accent-color:var(--ctw-green);cursor:pointer}
+.ctw-units {display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:#edf3ef}
+.ctw-toolbar .ctw-units button {
+  min-height:29px;border:0;background:transparent;padding:4px 10px;border-radius:5px;
+  font-size:13px;line-height:1.4;font-weight:600;
+}
+.ctw-toolbar .ctw-units button[aria-pressed=true],
+.ctw-toolbar .ctw-units button[aria-pressed=true]:hover {background:var(--ctw-green);color:white}
+.ctw-caption,.ctw-legend {font-size:12px;color:var(--ctw-muted)}
+.ctw-limits {display:inline}
+.ctw-content {display:grid;grid-template-columns:minmax(0,1fr) 235px;gap:12px;align-items:start}
+.ctw-chart,.ctw-aside {min-width:0;border:1px solid var(--ctw-line);border-radius:7px;background:white}
+.ctw-chart {padding:9px 8px}
+.ctw-legend {padding:8px 4px 0;border-top:1px solid #e1ebe6}
+.ctw-od,.ctw-reading[data-eye=OD] {color:var(--ctw-od)}
+.ctw-os,.ctw-reading[data-eye=OS] {color:var(--ctw-os)}
+.ctw-od,.ctw-os {font-weight:650}
+.ctw-aside {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px;background:#f6f9f7;
+  position:sticky;top:8px;
+}
+.ctw-navigation {flex-wrap:nowrap;gap:5px}
+.ctw-aside .ctw-navigation button {font-size:20px;line-height:1;padding:2px 9px 5px;min-height:32px}
+.ctw-aside .ctw-navigation select {flex:1;min-height:32px;font-weight:600}
+.ctw-content .ctw-aside .ctw-jump {color:var(--ctw-green);width:100%;min-height:32px}
+.ctw-detail {
+  display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:6px;
+  max-height:max(145px,calc(100dvh - 134px));overflow:auto;
+}
+.ctw-aside .ctw-detail h4 {font-size:13px;margin:6px 0 0;color:var(--ctw-muted)}
+.ctw-reading {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 5px;font-size:13px;line-height:1.4}
+.ctw-reading strong {margin-left:auto;font-size:14px}
+.ctw-aside .ctw-detail button:not(.gt-prescription) {width:100%;justify-content:space-between;text-align:left}
+.ctw-detail button:not(.gt-prescription)::after {content:"›";color:var(--ctw-green);font-size:16px}
+@container ctw-view (max-width:870px) {
+  .ctw-content {grid-template-columns:minmax(0,1fr)}
+  .ctw-aside {position:static;grid-template-columns:minmax(0,210px) auto;justify-content:start}
+  .ctw-detail {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-height:none}
+  .ctw-aside .ctw-detail h4 {flex-basis:100%;margin:4px 0 0}
+  .ctw-aside .ctw-detail button:not(.gt-prescription) {width:auto}
+}
+@container ctw-view (max-width:690px) {
+  .ctw-toolbar {gap:6px 10px}
+  .ctw-limits {display:none}
+  .ctw-measures {gap:8px}
+  .ctw-toolbar .ctw-units button {padding-inline:7px}
+}
+@container ctw-view (max-width:450px) {
+  .ctw-aside {grid-template-columns:minmax(0,1fr)}
+  .ctw-chart {padding:7px 4px}
+  .ctw-toolbar .ctw-controls {margin-left:0}
+  .ctw-toolbar .ctw-caption {order:1;margin-left:auto}
+}
 .ctw-scroll {scrollbar-width:none}
 .ctw-scroll:focus-visible,.ctw-slider:focus-visible {outline:2px solid #177b86;outline-offset:2px}
 .ctw-controls {display:inline-flex;align-items:center;gap:2px;padding:2px;background:#edf3ef;border-radius:7px;margin-left:auto}
@@ -16,6 +81,15 @@
   box-shadow:inset 0 0 0 1px #d5e3dd;border-radius:4px;margin-inline:13px
 }
 .ctw-tick {position:absolute;top:5px;bottom:5px;border-left:2px solid #769889;opacity:.65;pointer-events:none}
+.ctw-selected {
+  position:absolute;top:0;bottom:0;width:3px;transform:translateX(-50%);pointer-events:none;
+  background:#164c3f;box-shadow:0 0 0 1px white;
+}
+.ctw-selected::before {
+  content:"";position:absolute;top:-4px;left:-3px;width:9px;height:6px;background:inherit;
+  clip-path:polygon(0 0,100% 0,50% 100%);
+}
+.ctw-selected.ctw-outside {background:#7a4b29}
 .ctw-grip {position:absolute;inset-block:0;cursor:grab}
 .ctw-grip:active {cursor:grabbing}
 .ctw-slider {position:absolute;inset-block:0}
@@ -37,10 +111,21 @@
   color:#51685d;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums
 }
 .ctw-range {color:#195f49;font-weight:700;font-size:13px}
+.ctw-full .ctw-limit {visibility:hidden}
+@container ctw (min-width:480px) {
+  .ctw-track {
+    margin-left:calc(var(--ctw-axis) + var(--ctw-padding) - 2px);
+    margin-right:calc(var(--ctw-padding) - 2px);
+  }
+  .ctw-labels {margin-left:var(--ctw-axis)}
+}
 @container ctw (max-width:420px) {
   .ctw-labels {justify-content:center}
   .ctw-limit {display:none}
 }
 @media print {
   .ctw-controls,.ctw-rail {display:none}
+  #chart .ctw-content {display:block}
+  #chart .ctw-aside,#chart .ctw-toolbar {display:none}
+  #chart {break-inside:avoid}
 }

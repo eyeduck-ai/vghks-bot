@@ -177,30 +177,6 @@ window.GlaucomaTrend = (() => {
     const metrics = state.metrics ||= {IOP:true, VA:true};
     const visibleReading = m => m.exam.startsWith("IOP") ? metrics.IOP : metrics.VA;
     const unplotted = m => visibleReading(m) && m.numeric === null;
-    const picker = el("select", "");
-    picker.setAttribute("aria-label", "趨勢圖日期");
-    picker.onchange = () => select(model.rows[picker.selectedIndex], true);
-    const prev = button("‹", "上一個日期", () => step(-1)), next = button("›", "下一個日期", () => step(1));
-    const jump = button("查看當日時間軸", "查看當日時間軸", () => callbacks.day(selected.date));
-    const detail = box("gt-detail");
-    const aside = box("gt-aside", box("gt-nav", prev, picker, next), jump, detail);
-    const decimal = button("小數", "小數視力", () => setUnits(false));
-    const logMar = button("logMAR", "logMAR 視力，正值向下", () => setUnits(true));
-    const measures = box("gt-measures"), units = box("gt-group", decimal, logMar);
-    for (const key of ["IOP","VA"]) {
-      const check = el("input","");
-      check.type = "checkbox";
-      check.checked = metrics[key];
-      check.onchange = () => {
-        metrics[key] = check.checked;
-        draw();
-        select(selected);
-      };
-      measures.append(el("label","",check,key));
-    }
-    const legend = box("gt-legend", el("strong", "gt-od", "● OD"), el("strong", "gt-os", "■ OS"),
-      el("span", "", "空心標記為 IOP 複測、VAcC"));
-    const toolbar = box("gt-toolbar", legend, measures, units);
     const classFilter = box("gt-classes");
     classFilter.setAttribute("role","group");
     classFilter.setAttribute("aria-label","依機轉篩選趨勢圖處方");
@@ -224,16 +200,22 @@ window.GlaucomaTrend = (() => {
     const scroll = box("gt-scroll", plot), tooltip = box("gt-tip");
     const stage = box("gt-stage", axis, scroll, tooltip);
     const note = box("gt-note");
-    const chart = box("gt-chart", toolbar, classFilter, stage, note);
-    const content = box("gt-content", chart, aside);
     const empty = box("gt-empty", "目前範圍沒有可顯示的數值、檢查或藥囑。");
-    const view = box("gt-view", content, empty);
+    const view = box("gt-view");
     const windowControl = ClinicalTimeWindow.mount({
       root:view, scroll, padding:40, draw, state, selected:()=>dayNumber(selected.date),
       format:t=>dateLabel(ClinicalTimeWindow.iso(t))
     });
-    toolbar.append(windowControl.controls);
-    stage.after(windowControl.rail);
+    const secondaryKey = el("span","");
+    const ui = ClinicalTimeWindow.layout({
+      prefix:"gt",viewport:windowControl,stage,metrics,dateLabel,
+      filters:[classFilter],notes:[note],keys:[secondaryKey],
+      onMetric:()=>{ draw(); select(selected); },onScale:setUnits,
+      onPick:i=>select(model.rows[i],true),onDay:callbacks.day && (()=>callbacks.day(selected.date))
+    });
+    const {detail, content} = ui;
+    view.append(ui.toolbar,content,empty);
+    view.onkeydown = ui.navigate;
     root.replaceChildren(view);
 
     function filterDrugs() {
@@ -263,14 +245,11 @@ window.GlaucomaTrend = (() => {
       draw();
       select(selected);
     }
-    function step(delta) { select(model.rows[picker.selectedIndex + delta], true); }
     function select(day, bringIntoView = false) {
       if (!day) return;
       selected = day;
-      state.date = picker.value = day.date;
-      prev.disabled = day === model.rows[0];
-      next.disabled = day === model.rows.at(-1);
-      jump.hidden = !day.row;
+      state.date = day.date;
+      ui.select(model.rows.indexOf(day),day.row);
       if (cursor) {
         cursor.setAttribute("x", position(day.date) - 7);
         if (bringIntoView) windowControl.reveal(dayNumber(day.date));
@@ -285,15 +264,20 @@ window.GlaucomaTrend = (() => {
         const value = el("strong", "", m.raw);
         if (log && !m.exam.startsWith("IOP") && m.numeric !== null)
           value.append(" (" + (+(-Math.log10(m.numeric)).toFixed(2)) + " logMAR)");
-        const line = box("gt-reading", el("b", "", eyeLabel(m.side)), el("span", "", examName(m)), value, m.unit || "");
+        const line = box("ctw-reading gt-reading", el("b", "", eyeLabel(m.side)), el("span", "", examName(m)), value, m.unit || "");
         line.dataset.eye = m.side;
         nodes.push(line);
       }
+      if (nodes.length) nodes.unshift(el("h4","","量測"));
       if (day.links.length) {
-        const links = box("gt-links");
-        for (const link of day.links)
-          links.append(button(link.title + " ›", "開啟 " + link.title + " 報告", () => callbacks.report(link.report)));
-        nodes.push(links);
+        nodes.push(el("h4","","檢查報告"));
+        for (const {report,title} of day.links) {
+          const count = report.images?.length;
+          const text = title+(count ? " · "+count+" 張" : "");
+          const control = button(text,"開啟 "+text+" 報告",()=>callbacks.report(report));
+          control.className = "gt-link";
+          nodes.push(control);
+        }
       }
       const active = model.visibleRx.filter(m => intersects(m, day.date) || m.date === day.date);
       if (active.length) nodes.push(el("h4", "", state.mechanism ?
@@ -312,9 +296,9 @@ window.GlaucomaTrend = (() => {
     }
     function draw() {
       tooltip.hidden = true;
-      decimal.setAttribute("aria-pressed", String(!log));
-      logMar.setAttribute("aria-pressed", String(log));
-      units.hidden = !metrics.VA;
+      ui.scale(log);
+      secondaryKey.hidden = !(metrics.IOP || metrics.VA);
+      secondaryKey.textContent = "空心標記為 "+[metrics.IOP && "IOP 複測",metrics.VA && "VAcC"].filter(Boolean).join("、");
       width = scroll.clientWidth;
       if (content.hidden || !width) return;
       const {rows, drugs, start, end} = model;
@@ -540,19 +524,13 @@ window.GlaucomaTrend = (() => {
       tooltip.style.top = Math.max(0, Math.min(my+10, rect.height-tooltip.offsetHeight)) + "px";
     };
     plot.onpointerleave = scroll.onscroll = hideTip;
-    view.onkeydown = event => {
-      if (event.defaultPrevented || event.target === picker || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-      event.preventDefault();
-      step(event.key === "ArrowLeft" ? -1 : 1);
-    };
     function update(nextData) {
       data = nextData;
       model = project(data);
       filterDrugs();
       const visible = model.drugs.size || model.rows.some(day => day.links.length || day.readings.length);
-      content.hidden = !visible;
+      ui.dates(visible ? model.rows : [],model.start,model.end);
       empty.hidden = !!visible;
-      picker.replaceChildren(...model.rows.map(day => new Option(dateLabel(day.date), day.date)));
       cursor = null;
       if (!visible) {
         selected = null;

@@ -1,6 +1,6 @@
 "use strict";
 window.RetinaExport = (() => {
-  const {el,div,week,acuityText,documentFor,serialize} = ClinicalExport;
+  const {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize} = ClinicalExport;
   const sides = ["OD","OS","OU",""];
   const sideOf = value => sides.includes(value) ? value : "";
   const eye = value => sideOf(value) || "眼別待核對";
@@ -128,13 +128,12 @@ window.RetinaExport = (() => {
 
   // This function is embedded in the report. Its only data source is the selected,
   // sanitized timeline markup. It never needs the original case, URLs or identifiers.
-  function portableTrend(drugs,labels) {
+  function portableTrend(navigate,drugs,labels) {
     const one=(node,selector)=>node.querySelector(selector);
     const all=(node,selector)=>Array.from(node.querySelectorAll(selector));
     const side=node=>node.closest(".cell").dataset.eye;
-    const tabs=one(document,".paper-tabs"),timeline=one(document,"#timeline"),chart=one(document,"#chart");
-    const switches=all(tabs,"button"),eyes=one(document,".paper-eyes"),expand=one(document,"header label");
-    const panel=one(chart,".rt-trends");
+    const timeline=one(document,"#timeline"),eyes=one(document,".paper-eyes");
+    const panel=one(document,".rt-trends");
     const days=all(timeline,"article").map(block=>{
       const date=one(block,"h2 small") || one(block,"h2 span");
       const acuity=all(block,"[data-va]").map(v=>({eye:side(v),va:v.dataset.va}));
@@ -218,57 +217,25 @@ window.RetinaExport = (() => {
       for (const child of eyes.children) child.setAttribute("aria-pressed",String(child===button));
       trend.refresh();
     };
-    function activate(active) {
-      const show=active===switches[1];
-      for (const button of switches) {
-        button.setAttribute("aria-selected",String(button===active));
-        button.tabIndex=button===active?0:-1;
-      }
-      timeline.hidden=show;
-      if (expand) expand.hidden=show;
-      chart.hidden=!show;
-      if (show && !trend) {
+    const jump=navigate(()=>{
+      if (!trend) {
         trend=RetinaTrend.mount(panel,{
           rows:()=>days,eye:()=>focus,initialDay:"first",supportsCst,supportsVa,drugs,
+          day:date=>jump(days.findIndex(d=>d.date===date)),
           examLabels:new Map(labels.map(s=>[s,s])),
           cstIndicator,editImage,getReportCst:report=>report.cst
         });
         one(panel,".tr-toolbar").prepend(eyes);
-      } else if (show) trend.refresh();
-    }
-    for (const button of switches) {
-      button.onclick=()=>activate(button);
-      button.onkeydown=e=>{
-        if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
-        e.preventDefault();
-        const target=e.key==="Home"?switches[0]:e.key==="End"?switches[1]:switches.find(b=>b!==button);
-        target.click();
-        target.focus();
-      };
-    }
-    activate(switches[0]);
-    tabs.hidden=false;
+      } else trend.refresh();
+    });
   }
 
   function build(rows,pick,data,dates,assets) {
     const {doc,nonce}=documentFor("IVI 病程",assets.css);
     const main = el("main"), head = el("header"), zero = pick.origin || rows[0].date;
     head.append(el("h1","IVI 病程"),el("p",rows.length+" 個日期 · "+(pick.origin?"指定日":"首個選取日")+"為第 0 週"));
-    const timeline=div("paper-timeline"),chart=div("rt"),tabs=div("paper-tabs");
-    tabs.hidden=chart.hidden=true;
-    tabs.setAttribute("role","tablist");
-    tabs.setAttribute("aria-label","病程檢視");
-    for (const [id,text,pane] of [["timeline","影像時間軸",timeline],["chart","趨勢圖",chart]]) {
-      const button=el("button",text);
-      button.id=id+"-tab";
-      button.setAttribute("role","tab");
-      button.setAttribute("aria-controls",id);
-      pane.id=id;
-      pane.setAttribute("role","tabpanel");
-      pane.setAttribute("aria-labelledby",button.id);
-      tabs.append(button);
-    }
-    head.append(tabs);
+    const timeline=div("paper-timeline"),chart=div("rt");
+    head.append(tabsFor(timeline,chart));
     const eyes=div("paper-eyes");
     eyes.setAttribute("role","group");
     eyes.setAttribute("aria-label","篩選眼別");
@@ -328,9 +295,7 @@ window.RetinaExport = (() => {
     // Only bundled code and fixed vocabulary enter the executable script.
     const drugs=Object.fromEntries(Object.entries(names).filter(([code])=>
       rows.some(row=>row.events.some(e=>e.drug===code))));
-    const script=el("script",assets.trend+"\n;("+portableTrend.toString()+")("+
-      JSON.stringify(drugs)+","+JSON.stringify([...exams.values()])+");");
-    script.setAttribute("nonce",nonce);
+    const script=scriptFor(nonce,assets.trend,portableTrend,drugs,[...exams.values()]);
     doc.body.append(main,script);
     return serialize(doc,pixels);
   }
