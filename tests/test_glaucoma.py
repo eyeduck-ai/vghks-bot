@@ -98,7 +98,120 @@ class GlaucomaTests(unittest.TestCase):
         for invalid in (morning, internal, {**afternoon, "mrn": OTHER}):
             with self.assertRaises(ValueError):
                 handle(self.work, "soap", invalid)
-        self.assertNotIn("Azopt", str(self.read()))
+        self.assertNotIn("Azopt", str(self.read()["medications"]))
+
+    def save_event(self, view, change, **scope):
+        return handle(self.work, "save", {**self.scope, **scope,
+                                          "manual_version": view["manual_version"], "change": change})
+
+    def test_manual_drugs_and_procedures_are_separate_from_source_rows(self):
+        soap = self.soap("ONE", "Azopt", "OD")
+        initial = self.read()
+        self.assertTrue(initial["can_edit"])
+        products = {m["drug"]: m for m in initial["manual_drugs"]}
+        self.assertTrue(products["Acetazolamide"]["oral"])
+        self.assertEqual(products["Azarga"]["mechanisms"], ["beta", "cai"])
+        queue = self.work.analysis.glaucoma_queue
+        before = queue.status(self.scope)["members"][0]
+        self.app.offline(self.work.account_id)
+        BotSyntheticSDK.calls.clear()
+        request = {"type": "medication", "date": self.day, "drug": "azarga", "eye": "OS",
+                   "frequency": "BID", "source": "order", "visit_id": soap["visit_id"], "mechanisms": ["alpha"]}
+        changed = self.save_event(initial, request)
+        self.assertNotEqual(before["data_revision"], queue.status(self.scope)["members"][0]["data_revision"])
+        self.assertEqual(changed, self.read())
+        manual, = [row for row in changed["medications"] if row.get("manual")]
+        self.assertEqual((manual["drug"], manual["eye"], manual["source"], manual["visit_id"]),
+                         ("Azarga", "OS", "manual", ""))
+        self.assertEqual(manual["mechanisms"], ["beta", "cai"])
+        self.assertEqual(manual["row_index"], manual["id"])
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(initial, request)
+        with self.assertRaisesRegex(ValueError, "找不到手動事件"):
+            self.save_event(changed, {"type": "delete", "id": soap["visit_id"]})
+        edited = self.save_event(changed, {**request, "id": manual["id"], "drug": "Isobide", "oral": True,
+                                          "mechanisms": ["other"], "date": "2024-02-28", "end": "2024-02-29"})
+        oral, = [row for row in edited["medications"] if row.get("manual")]
+        self.assertEqual((oral["drug"], oral["eye"], oral["id"], oral["end"]),
+                         ("Isobide", "", manual["id"], "2024-02-29"))
+        added = self.save_event(edited, {"type": "surgery", "kind": "other", "label": "合成手術",
+                                         "date": oral["date"], "detail": "手動備註", "eye": "OD"})
+        extra = next(day for day in added["dates"] if day["date"] == oral["date"])
+        self.assertFalse(extra["visits"])
+        event, = extra["events"]
+        self.assertTrue(event["manual"])
+        self.assertEqual((event["label"], event["detail"]), ("合成手術", "手動備註"))
+        moved = self.save_event(added, {**event, "date": self.day, "kind": "trabeculectomy"})
+        undone = self.save_event(moved, {"type": "delete", "id": oral["id"]})
+        day, = undone["dates"]
+        self.assertEqual(day["events"][0]["label"], "Trabeculectomy")
+        restored = self.save_event(undone, {"type": "delete", "id": event["id"]})
+        self.assertNotEqual(restored["manual_version"], initial["manual_version"])
+        self.assertEqual(restored["medications"], initial["medications"])
+        self.assertEqual(restored["dates"], initial["dates"])
+        self.assertIn("Azopt", handle(self.work, "soap", soap)["soap"])
+        self.assertEqual(BotSyntheticSDK.calls, [])
+
+    def test_manual_event_revision_checks_patient_database_cohort_and_cache_clearing(self):
+        initial = self.read()
+        change = {"type": "medication", "date": self.day, "drug": "Mannitol"}
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(initial, change, mrn=OTHER)
+        self.app.context_token = "changed"
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(initial, change)
+        saved = self.save_event(self.read(), change)
+        self.assertEqual(saved["medications"][0]["eye"], "")
+        second = self.work.analysis.save_cohort({"source": "manual", "account_id": self.work.account_id,
+                                                 "name": "另份清單", "mrns": MRN})
+        same = handle(self.work, "read", {"cohort_id": second["id"], "mrn": MRN})
+        self.assertEqual(same["medications"], saved["medications"])
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(same, change)
+        cohort = self.store.document("analysis_cohorts", self.scope["cohort_id"])
+        # The queue rewrites the same cohort while the doctor is typing.
+        self.store.save_document("analysis_cohorts", {**cohort, "glaucoma_queue": {"state": "completed"}})
+        self.assertEqual(self.read()["manual_version"], saved["manual_version"])
+        self.work.analysis.save_cohort({"id": cohort["id"], "name": "移除", "remove_mrns": [MRN]})
+        with self.assertRaisesRegex(ValueError, "不在"):
+            self.save_event(saved, change)
+        self.store.save_document("analysis_cohorts", {**cohort, "updated_at": timestamp()})
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(saved, change)
+        current = self.read()
+        service = self.work.library_data
+        request = {"mrns": [MRN], "categories": ["analysis"]}
+        service.delete({**request, "fingerprint": service.preview(request)["fingerprint"]})
+        self.assertEqual(self.read()["medications"], saved["medications"])
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            self.save_event(current, change)
+        self.assertFalse(handle(self.work, "read", {**self.scope, "mrn": OTHER})["medications"])
+        other = self.login("OTHER")
+        group = other.analysis.save_cohort({"source": "manual", "account_id": other.account_id,
+                                            "name": "同號異帳號", "mrns": MRN})
+        scope = {"cohort_id": group["id"], "mrn": MRN}
+        self.assertFalse(handle(other, "read", scope)["medications"])
+        with self.assertRaisesRegex(ValueError, "已變更"):
+            handle(other, "save", {**scope, "change": change, "manual_version": initial["manual_version"]})
+
+    def test_manual_validation_and_read_only_do_not_write(self):
+        original = self.read()
+        drug = {"type": "medication", "date": self.day, "drug": "自填"}
+        for invalid in (None, {"type": "delete"}, {"drug": ""}, {"eye": "R"}, {"date": "2025-02-29"},
+                        {"end": "0001-01-01"}, {"mechanisms": ["beta", "beta"]}, {"mechanisms": ["test"]},
+                        {"mechanisms": [{}]}, {"oral": 1}, {"frequency": "x" * 41}, {"detail": "a" * 501},
+                        {"type": "surgery", "kind": "other", "label": " "}, {"type": "surgery", "kind": "bad"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.save_event(original, {**drug, **invalid} if invalid else invalid)
+        self.assertEqual(self.read(), original)
+        self.app.read_only = True
+        self.assertFalse(self.read()["can_edit"])
+        with self.assertRaisesRegex(ValueError, "無法編輯"):
+            self.save_event(original, drug)
+        self.app.read_only = False
+        self.app.logout(self.work.account_id)
+        with self.assertRaisesRegex(ValueError, "無法編輯"):
+            self.save_event(original, drug)
 
     def test_changed_visit_selector_rejects_both_saved_soap_and_single_case_numeric(self):
         params = self.soap("ONE", "Azopt", "OD")

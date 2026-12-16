@@ -206,6 +206,44 @@ def check_headers(find, narrow=False):
     head.evaluate("()=>window.scrollTo(0,0)")
 
 
+def check_events(find, screenshot):
+    """A manual-only date, a medication edit, and deletion from both views."""
+    from playwright.sync_api import expect
+
+    find("#g-add").click()
+    editor = find("#g-body .g-editor")
+    expect(editor).to_contain_text("本機此帳號")
+    editor.locator("[name=date]").fill("2023-03-07")
+    editor.locator("[name=end]").fill("2023-03-14")
+    editor.locator("[name=drug]").fill("Isobide")
+    editor.locator("[name=oral]").check()
+    expect(editor.locator("[name=eye]")).to_be_disabled()
+    editor.locator("[name=frequency]").fill("BID")
+    screenshot("manual-medication")
+    editor.locator("[type=submit]").click()
+    expect(find("#g-saved")).to_contain_text("已儲存")
+    expect(find(".g-day")).to_have_count(5)
+    extra = find('.g-day[data-date="2023-03-07"]')
+    expect(extra.locator(".g-entry input")).to_have_count(1)
+    expect(extra.locator(".g-rx")).to_contain_text("手動")
+    extra.locator(".g-rx").click()
+    expect(editor.locator("[name=drug]")).to_have_value("Isobide")
+    expect(editor.locator("[name=end]")).to_have_value("2023-03-14")
+    editor.locator("[name=frequency]").fill("QD")
+    editor.locator("[type=submit]").click()
+    expect(extra.locator(".g-rx")).to_contain_text("QD")
+    find("#g-trend-tab").click()
+    find("#g-manual").click()
+    find(".g-record").click()
+    editor.locator("[data-delete]").click()
+    editor.locator("[data-keep]").click()
+    editor.locator("[data-delete]").click()
+    editor.locator("[data-confirm]").click()
+    expect(find("#g-manual")).to_be_hidden()
+    find("#g-timeline-tab").click()
+    expect(find(".g-day")).to_have_count(4)
+
+
 def browser_test(preview):
     from playwright.sync_api import expect, sync_playwright
 
@@ -219,7 +257,7 @@ def browser_test(preview):
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("requestfailed", lambda req: errors.append((urlsplit(req.url).path, req.failure))
-                if req.resource_type == "script" else None)
+                if req.resource_type in ("script", "fetch") and req.failure != "net::ERR_ABORTED" else None)
         if readonly:
             page.on("request", lambda req: errors.append("unexpected queue")
                     if "/glaucoma/queue" in req.url else None)
@@ -240,7 +278,7 @@ def browser_test(preview):
                 expect(page.locator("#toolStart")).to_be_enabled()
                 page.locator("#toolStart").click()
                 expect(find(".g-day")).to_have_count(4)
-                for selector in ("#r-handoff", "#r-refresh", "#r-queue"):
+                for selector in ("#r-handoff", "#r-refresh", "#r-queue", "#g-add"):
                     expect(find(selector)).to_be_hidden()
                 find('.g-cell[data-column=vf] .g-photo').first.click()
                 expect(find("#g-source .rt-dot")).to_have_count(2)
@@ -262,7 +300,8 @@ def browser_test(preview):
             expect(find("#g-latest, #r-header #g-history")).to_have_count(0)
             expect(find(".rt-commands #g-history")).to_be_visible()
             expect(find(".rt-filter #g-restore")).to_be_disabled()
-            expect(find(".rt-rail .g-value")).to_have_count(0)
+            expect(find(".rt-rail .g-value").first).to_be_visible()
+            expect(find(".g-strip .g-value")).to_have_count(0)
             expect(find(".g-day").first.locator(".g-values .rt-acuity")).to_have_count(2)
             expect(find(".g-cell[data-column=vf] .g-photo")).to_have_count(4)
             oct_image = find('.g-cell[data-column=oct] .g-photo img').first.element_handle()
@@ -337,6 +376,7 @@ def browser_test(preview):
             screenshot("timeline")
             check_report(page, find, preview)
             check_headers(find)
+            check_events(find, screenshot)
             find("#g-filter").click()
             first_day = find(".g-day").first.get_attribute("data-date")
             find('#g-filters [name="start"]').fill(first_day)

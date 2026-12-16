@@ -41,7 +41,7 @@ def verify(page, preview=None):
         {exam:"Va",side:"",raw:"<img onerror=invalid>"});
       window.chart = GlaucomaTrend.mount(document.querySelector("main"), data, {
         report:report=>window.opened=[report.id,report.images.length],
-        soap:id=>window.opened=id, day:iso=>window.opened=iso});
+        soap:id=>window.opened=id, day:iso=>window.opened=iso, event:item=>window.opened=item.id});
     }""")
     picker = page.get_by_label("趨勢圖日期")
     expect(picker).to_have_value("2026-04-01")
@@ -50,6 +50,9 @@ def verify(page, preview=None):
     # The upper limit follows the prescription coverage, not the last visit.
     expect(page.locator(".ctw-caption")).to_contain_text("2026-05-01")
     expect(page.locator(".ctw-legend")).to_contain_text("OD 右眼")
+    expect(page.locator(".ctw-legend")).to_contain_text("空心標記為 IOP 複測、VAcC")
+    assert page.locator(".ctw-legend").bounding_box()["y"] < page.locator(".gt-stage").bounding_box()["y"]
+    expect(page.locator(".gt-note")).to_have_count(0)
     expect(page.locator(".ctw-aside .ctw-jump")).to_be_visible()
     assert page.locator(".ctw-aside").bounding_box()["x"] > page.locator(".ctw-chart").bounding_box()["x"]
     expect(page.locator(".ctw-detail .gt-link")).to_have_text(["OCT", "VF · 2 張", "Color"])
@@ -130,6 +133,8 @@ def verify(page, preview=None):
     page.get_by_role("button", name="logMAR", exact=True).click()
     expect(detail).to_contain_text("logMAR")
     expect(picker).to_have_value("2026-01-31")
+    verify_events(page, preview)
+    picker.select_option("2026-01-31")
     page.get_by_label("放大時間軸").click()
     assert page.locator(".gt-scroll").evaluate("node=>node.scrollWidth>node.clientWidth")
     page.set_viewport_size({"width": 355, "height": 830})
@@ -172,6 +177,63 @@ def verify(page, preview=None):
     page.evaluate("chart.destroy()")
     verify_refills(page)
     expect(page.locator(".gt-view")).to_have_count(0)
+
+
+def verify_events(page, preview):
+    page.evaluate("""() => {
+      const day = data.dates[2];
+      const events = [
+        {id:"ir",date:day.date,kind:"iridotomy",label:"Iridotomy",eye:"OS",source:"order"},
+        {id:"tr",date:day.date,kind:"trabeculectomy",label:"Trabeculectomy",eye:"OD",source:"surgery"},
+        {id:"other",date:day.date,kind:"other",label:"術式 <b>",eye:"",source:"manual",manual:true}
+      ];
+      const manual = {date:day.date,start:day.date,end:"2026-04-01",eye:"OS",mechanisms:["other"],
+        drug:"Cosopt",id:"manual-rx",source:"manual",manual:true};
+      const pachometry = {id:"pachy",kind:"pachometry",images:[{}]};
+      chart.update({...data, dates:[...data.dates.slice(0,2),{...day,events,reports:[...day.reports,pachometry]}],
+        medications:[...data.medications,manual]});
+    }""")
+    page.locator('.gt-report[data-kind="pachometry"]').click()
+    assert page.evaluate("opened") == ["pachy", 1]
+    expect(page.locator(".gt-detail")).to_contain_text("Pachometry")
+    expect(page.locator(".gt-detail")).to_contain_text("手術紀錄 · Trabeculectomy · OD")
+    expect(page.locator(".gt-detail")).to_contain_text("手動 · 術式 <b>")
+    for kind, key in (("iridotomy", "ir"), ("trabeculectomy", "tr"), ("other", "other")):
+        page.locator(f'.gt-event[data-kind="{kind}"]').press("Enter")
+        assert page.evaluate("opened") == key
+    page.locator(".gt-detail button", has_text="Iridotomy").click()
+    assert page.evaluate("opened") == "ir"
+    # A handwritten prescription can have the same name and date as a different
+    # formulary drug. Its mechanism and click target must remain independent.
+    page.locator('.gt-class-filter[data-mechanism="other"]').click()
+    expect(page.locator(".gt-event")).to_have_count(3)
+    expect(page.locator(".gt-rx")).to_have_count(1)
+    manual = page.locator('.gt-rx[data-manual="true"]')
+    manual.hover()
+    expect(page.locator(".gt-tip")).to_contain_text("手動")
+    expect(page.locator(".gt-tip")).not_to_contain_text("SOAP")
+    manual.click()
+    assert page.evaluate("opened") == "manual-rx"
+    page.locator(".gt-detail button", has_text="Iridotomy").click()
+    page.locator("button.gt-prescription").click()
+    assert page.evaluate("opened") == "manual-rx"
+    page.locator('.gt-class-filter[data-mechanism=""]').click()
+    if preview:
+        page.screenshot(path=preview / "glaucoma-events.png", full_page=True)
+    page.evaluate("""chart.update({dates:[{date:"2026-03-30",reports:[],measurements:[],events:[
+        {id:"only",kind:"other",label:"手動手術",manual:true}]}],medications:[]})""")
+    page.locator(".gt-event").click()
+    assert page.evaluate("opened") == "only"
+    expect(page.locator(".gt-empty")).to_be_hidden()
+    page.evaluate("""chart.update({dates:[],medications:["2026-03-30","2026-04-01"].map(start=>({
+        start,end:"2026-04-03",manual:true,drug:"未指定用藥途徑".repeat(8),eye:"",mechanisms:["other"]
+    }))})""")
+    expect(page.locator(".gt-run")).to_have_count(0)
+    expect(page.locator(".gt-prescription").first).to_contain_text("眼別未明")
+    expect(page.locator(".gt-prescription").first).not_to_contain_text("OU")
+    expect(page.locator(".gt-drug-label .gt-lane")).to_have_css("text-overflow", "ellipsis")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.evaluate("chart.update(data)")
 
 
 def verify_refills(page):

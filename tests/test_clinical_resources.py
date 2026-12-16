@@ -6,10 +6,12 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import requests
 from vghks_sdk import ParseError, RequestError, SoapRecord, VisitCase
+from vghks_sdk.adapters.prq import PrqAdapter
 from vghks_sdk.core.config import RequestPolicy
 from vghks_sdk.models import (
     BinaryAsset,
@@ -17,8 +19,10 @@ from vghks_sdk.models import (
     OrderReport,
     OrderReportRef,
     PacsImageRef,
+    PatientSurgeryRecord,
     PdfAttachmentRef,
 )
+from vghks_sdk.services.records import RecordsService
 
 from vghks_bot.analysis_fetch import PatientCollector, clean, model, validate_visits
 from vghks_bot.analysis_store import digest
@@ -207,6 +211,52 @@ class ClinicalResourceTests(unittest.TestCase):
               patch.object(sdk.records, "get_numeric_report", side_effect=AssertionError("numeric redownload"))):
             self.assertEqual(r.soap("TEST001", cases[2], dedicated=scope).source, "cache")
             self.assertEqual(r.case_numeric("TEST001", cases[2], dedicated=scope).source, "cache")
+
+    def test_gateway_keeps_procedure_tooltips_for_ivi_and_glaucoma_in_one_history_fetch(self):
+        class Configured(PrqAdapter):
+            def _history_context_raw(self, mrn):
+                verified.append(mrn)
+
+        verified = []
+        html = ("<table><tr>" + "<th>合成</th>" * 8 + "</tr>"
+                '<tr><td>2025-12-12</td><td title="Trabeculectomy OD">Procedure</td><td></td></tr>'
+                '<tr><td>2025-12-11</td><td title="IVI OS">Procedure</td><td></td></tr></table>')
+        runtime = SimpleNamespace(
+            settings=SimpleNamespace(prq_base_url="https://synthetic.test"),
+            auth=SimpleNamespace(hid_for=lambda _: "FAKE"),
+            execute=lambda spec, operation, **kwargs: operation(),
+            request_text=Mock(side_effect=["", "", html]),
+        )
+        records = RecordsService(Configured(runtime))
+        with patch.object(self.work.gateway.connection, "records", records):
+            value = self.work.resources.surgery_index("TEST001").value
+            self.assertEqual([r["titles"] for r in value["records"]], [["Trabeculectomy OD"], ["IVI OS"]])
+            self.assertEqual(verified, ["TEST001"])
+            self.assertIs(records._adapter.runtime, runtime)
+
+    def test_surgery_index_is_shared_both_ways_and_bound_to_patient_and_session(self):
+        resources = self.work.resources
+        sdk = BotSyntheticSDK(Settings(username="DEDICATED"))
+        first, second = "TEST001", "TEST002"
+        one, two = [resources.dedicated(mrn, sdk, threading.Event()) for mrn in (first, second)]
+        with patch.object(sdk.records, "get_surgery_history", return_value=[
+                PatientSurgeryRecord(first, "2025-04-01", "Trabeculectomy OS")]) as dedicated, \
+                patch.object(self.work.gateway.connection.records, "get_surgery_history", return_value=[
+                    PatientSurgeryRecord(second, "2025-02-04", "IVI OD")]) as main:
+            self.assertEqual(resources.surgery_index(first, dedicated=one).source, "network")
+            self.assertEqual(resources.surgery_index(first).source, "cache")
+            self.assertEqual(resources.surgery_index(second).source, "network")
+            self.assertEqual(resources.surgery_index(second, dedicated=two).source, "cache")
+            dedicated.assert_called_once()
+            main.assert_called_once()
+            with self.assertRaises(ValueError):
+                resources.surgery_index(second, dedicated=one)
+            with self.assertRaises(ValueError):
+                resources.surgery_index(first, force=True)
+            self.assertEqual(resources.surgery_index(first).value["mrn"], first)
+            one.cancel.set()
+            with self.assertRaises(Cancelled):
+                resources.surgery_index(first, dedicated=one)
 
     def test_dedicated_partial_and_attachment_only_notes_do_not_replace_usable_records(self):
         r, library = self.work.resources, self.work.store.library

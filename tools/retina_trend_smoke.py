@@ -82,6 +82,7 @@ def _verify(page):
     expect(panel.locator(".ctw-toolbar .ctw-measures label")).to_have_text(["VA", "CST"])
     expect(panel.locator(".ctw-toolbar .ctw-units button")).to_have_text(["Snellen", "logMAR"])
     expect(panel.locator(".ctw-legend")).to_contain_text("OD 右眼")
+    assert panel.locator(".ctw-legend").bounding_box()["y"] < panel.locator(".tr-stage").bounding_box()["y"]
     assert panel.locator(".ctw-aside").bounding_box()["x"] > panel.locator(".ctw-chart").bounding_box()["x"]
     panel.get_by_label("上一個日期").click()
     expect(panel.get_by_label("趨勢圖日期")).to_have_value("2024-01-16")

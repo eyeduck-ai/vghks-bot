@@ -67,7 +67,7 @@ def sample(folder, *, glaucoma=False):
         if job.state["phase"] != "choose":
             raise RuntimeError("模擬掃描失敗。")
         selected = [o["name"] for o in job.state["options"] if o["selected"]]
-    if len(selected) != 3:
+    if len(selected) != (4 if glaucoma else 3):
         raise RuntimeError("模擬資料預選檢查數不符。")
     job.action("download", {"selected": selected})
     job.thread.join(20)

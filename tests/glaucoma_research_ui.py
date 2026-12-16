@@ -17,7 +17,7 @@ from playwright.sync_api import Error, expect, sync_playwright
 
 DEMO = ["DEMO1", "DEMO2"]
 ROSTER = ["000000000001", "000000000002"]
-EXAMS = {"Microsonography", "Visual field octopus (Hunphrey)", "Fundus Color Photo Picture, eac"}
+EXAMS = {"Microsonography", "Visual field octopus (Hunphrey)", "Fundus Color Photo Picture, eac", "Pachometry"}
 
 
 def startup_url(process):
@@ -166,6 +166,7 @@ def viewer(page, preview):
     expect(summary).to_be_visible()
     expect(summary).to_have_text("合成示範 · 唯讀")
     find = page.frame_locator("#moduleFrame").locator
+    expect(find("#g-add")).to_be_hidden()
     expect(find("#r-patient")).to_contain_text(DEMO[0])
     for selector in ("#r-handoff", "#r-refresh", "#r-queue"):
         expect(find(selector)).to_be_hidden()
@@ -267,6 +268,22 @@ def viewer(page, preview):
     find("#r-rows button").last.click()
     expect(find("#r-patient")).to_contain_text(DEMO[1])
     expect(vf).to_have_count(2)
+    expect(find(".rt-column-head .rt-caption")).to_have_text(["OCT", "VF", "Color", "Pachometry"])
+    expect(find(".g-cell[data-column=pachometry] .g-photo")).to_have_count(1)
+    entries = find(".g-procedure")
+    expect(entries).to_have_count(2)
+    for label, source in [("Iridotomy", "醫囑"), ("Trabeculectomy", "手術紀錄")]:
+        item = entries.filter(has_text=label)
+        expect(item).to_contain_text(source)
+        item.click()
+        expect(find("#g-body")).to_contain_text(label)
+        expect(find("#g-body .g-editor")).to_have_count(0)
+        find("#g-close").click()
+    capture(page, preview, "special-events")
+    find("#g-trend-tab").click()
+    find('.gt-report[data-kind="pachometry"]').click()
+    expect(images).to_have_count(2)
+    find("#g-close").click()
 
 
 def joint_navigation(page, preview):
@@ -284,6 +301,21 @@ def joint_navigation(page, preview):
         expect(find(".rt-head-viewport .rt-column-head").first).to_be_visible()
 
     shared_timeline(g)
+    g("#g-add").click()
+    expect(g(".g-event-hint")).to_contain_text("單機補登")
+    g(".g-editor [value=surgery]").check()
+    g(".g-editor [name=kind]").select_option("trabeculectomy")
+    g(".g-editor [name=eye]").select_option("OS")
+    g(".g-editor [name=date]").fill(g(".g-day").first.get_attribute("data-date"))
+    capture(page, preview, "manual-procedure")
+    g(".g-editor [type=submit]").click()
+    expect(g("#g-saved")).to_contain_text("僅限本次檢閱")
+    expect(g(".g-procedure")).to_contain_text("Trabeculectomy · OS")
+    g("#g-manual").click()
+    g(".g-record").click()
+    g("[data-delete]").click()
+    g("[data-confirm]").click()
+    expect(g(".g-procedure")).to_have_count(0)
     g("#g-history").click()
     expect(g("#g-body .rt-visit")).to_have_count(2)
     expect(g("#g-body .soap-view")).to_have_count(0)
@@ -364,7 +396,7 @@ def main():
             setting.unlink()
             assert hashlib.sha256(archive.read_bytes()).digest() == before
             with app_page(browser, folder, reader) as page:
-                expect(page.locator("#toolRunSummary")).to_have_text("合成示範 · 唯讀")
+                expect(page.locator("#toolRunSummary")).to_have_text("合成示範 · 原檔唯讀，補登僅保留至結束程式")
                 find = page.frame_locator("#moduleFrame").locator
                 expect(find(".g-day")).to_have_count(2)
                 cards = find(".g-photo img")

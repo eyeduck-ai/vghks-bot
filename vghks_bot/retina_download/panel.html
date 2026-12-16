@@ -425,8 +425,8 @@ footer {display:grid;gap:7px}
     const active = phase === "scan" || phase === "download";
     if (state.glaucoma) {
       text("toolName", "青光眼資料下載");
-      text("scope", "收集所有可見的眼科門診 SOAP 與藥囑、數值、醫囑清單及眼科手術。預設全選眼科報告與附件，下載前可改為只選 OCT、VF、Color。取得的原始資料請留在授權環境。");
-      text("defaults", "只選 OCT、VF、Color");
+      text("scope", "收集所有可見的眼科門診 SOAP 與藥囑、數值、醫囑清單及眼科手術。預設全選眼科報告與附件，下載前可改為只選 OCT、VF、Color、Pachometry。取得的原始資料請留在授權環境。");
+      text("defaults", "只選 OCT、VF、Color、Pachometry");
     } else {
       text("toolName", "視網膜資料下載");
       text("scope", "固定收集歷年眼科門診 SOAP、數值、醫囑清單、IVI 手術及審查資料。掃描後可加選檢查附件。");

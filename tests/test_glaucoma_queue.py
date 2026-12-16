@@ -8,7 +8,15 @@ from unittest.mock import patch
 
 from async_helpers import HOLD_TIMEOUT, drain_workspace, wait_event, wait_until
 from vghks_sdk import VisitCase
-from vghks_sdk.models import BinaryAsset, ClinicalOrder, PacsImageRef, PacsStudy, PacsStudyRef
+from vghks_sdk.models import (
+    BinaryAsset,
+    ClinicalOrder,
+    PacsImageRef,
+    PacsStudy,
+    PacsStudyRef,
+    PatientSurgeryRecord,
+    SurgeryHistoryFilter,
+)
 
 from vghks_bot.analysis_numeric import exam_name, extract_tables, glaucoma_exam
 from vghks_bot.bot import BotApplication
@@ -120,6 +128,36 @@ class GlaucomaQueueTests(unittest.TestCase):
             for call in check.call_args_list:
                 self.assertEqual(call.kwargs["only"], ("prq",))
             self.assertFalse(any(event[1].startswith("review-") for event in EyeSDK.calls))
+
+    def test_glaucoma_fetches_only_the_exam_and_projects_completed_procedures_from_indexes(self):
+        visit = (today() - timedelta(days=3)).isoformat()
+        done = today().isoformat()
+        surgery = (today() - timedelta(days=1)).isoformat()
+        orders = [ClinicalOrder(MRN, case, "O", name, visit, done, status=status,
+                                pacs_ref=PacsStudyRef(MRN, code))
+                  for name, code, case, status in [
+                      ("Pachometry", "CCT", "ONE", "完成"),
+                      ("Laser Iridotomy OD", "LASER", "ONE", "完成 (已執行)"),
+                      ("Laser Iridotomy OS", "PENDING", "TWO", "未排程"),
+                      ("Iridotomy", "OTHER", "OTHER", "完成")]]
+        with patch.object(self.sdk.orders, "get_order_history", return_value=orders), \
+                patch.object(self.sdk.records, "get_surgery_history", return_value=[
+                    PatientSurgeryRecord(MRN, surgery, "Trabeculectomy OS"),
+                    PatientSurgeryRecord(MRN, visit, "Trabeculotomy OU"),
+                    PatientSurgeryRecord(MRN, visit, "Prior trabeculectomy OD")]) as history:
+            self.action()
+            self.finish()
+            view = handle(self.work, "read", self.scope)
+            self.assertEqual(self.calls("study"), [(MRN, "CCT")])
+            report, = self.reports()
+            self.assertEqual((report["kind"], report["date"], len(report["images"])), ("pachometry", done, 2))
+            events = [e for d in view["dates"] for e in d["events"]]
+            self.assertEqual([(e["kind"], e["eye"], e["date"]) for e in events],
+                             [("trabeculectomy", "OS", surgery), ("iridotomy", "OD", done)])
+            self.assertTrue(all(e["label"] in e["detail"] for e in events))
+            self.assertEqual(len({e["id"] for e in events}), 2)
+            self.assertEqual(handle(self.work, "read", self.scope)["dates"], view["dates"])
+            history.assert_called_once_with(MRN, SurgeryHistoryFilter(lookback_days="all"))
 
     def test_only_eye_cases_in_range_and_requested_exams_with_bidirectional_reuse(self):
         self.assertEqual(glaucoma_exam("Visual field octopus (Humphrey) OD"), "VF")

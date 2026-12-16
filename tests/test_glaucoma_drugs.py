@@ -178,6 +178,7 @@ class GlaucomaDrugTests(unittest.TestCase):
             ("Acetazolamide", "PO"), ("Acetazolamide 250mg", ""), ("Acetazolamide Tab", "OS"),
             ("Acetazolamide injection", "PO"), ("Acetazolamide + other", "PO"), ("Azopt", "PO"),
             ("Acetazolamide Tab", "IV"), ("No Acetazolamide", "PO"),
+            ("Isobide", "PO"), ("Mannitol", "IV"),
         ]
         result = medications({"medications": [
             {"name": name, "route": route, "days": "5", "frequency": "BID"} for name, route in candidates

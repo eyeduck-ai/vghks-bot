@@ -1,7 +1,7 @@
 "use strict";
 window.GlaucomaExport = (() => {
   const {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize} = ClinicalExport;
-  const labels = {oct:"OCT",vf:"VF",color:"Color"};
+  const {labels,procedures} = GlaucomaTrend;
   const group = (...parts) => JSON.stringify(parts);
 
   // Keys are scoped to this patient's view. Replaced files or changed results
@@ -11,6 +11,7 @@ window.GlaucomaExport = (() => {
     const live = new Set(data.dates.filter(day => !view.folded.has(day.date)).map(day => day.date));
     const readings = new Set(data.dates.flatMap(day => day.measurements));
     const prescriptions = new Set(data.medications);
+    const events = new Set(data.dates.flatMap(day => (day.events || []).map(item => item.id)));
     function add(id,entry,show,...keys) {
       items.set(id,entry);
       if (show) {
@@ -22,7 +23,7 @@ window.GlaucomaExport = (() => {
         groups.get(key).push(id);
       }
     }
-    for (const {date,measurements,reports} of course.dates) {
+    for (const {date,measurements,reports,events:entries=[]} of course.dates) {
       const seen = new Map();
       for (const measurement of measurements) {
         const key = group(date,measurement);
@@ -38,11 +39,17 @@ window.GlaucomaExport = (() => {
           add(key,{date,report,file},shown,key,group("report",report.id),...shown ? [group("col",report.kind)] : []);
         }
       }
+      for (const event of entries) {
+        add(group("procedure",event.id,date,event.kind,event.label,event.eye),{date,event},
+          live.has(date) && events.has(event.id),group("event",event.id));
+      }
     }
     for (const rx of GlaucomaTrend.issued(course.medications)) {
-      const id = group("rx",rx.visit_id,rx.row_index,rx.drug,rx.start,rx.end,rx.eye,rx.frequency,rx.months,rx.double,rx.extra);
+      const id = group("rx",rx.manual ? rx.id : rx.visit_id,rx.row_index,rx.drug,rx.start,rx.end,rx.eye,
+        rx.frequency,rx.months,rx.double,rx.extra,rx.mechanisms,rx.oral);
       const shown = live.has(rx.date) && prescriptions.has(rx);
-      add(id,{date:rx.date,rx},shown,...shown ? [group("meds",rx.date)] : []);
+      const keys = rx.manual ? [group("event",rx.id)] : shown ? [group("meds",rx.date)] : [];
+      add(id,{date:rx.date,rx},shown,...keys);
     }
     // Like IVI, follow currently open rows until cleared, then preserve only
     // explicitly chosen items. Partial refreshes may temporarily omit a choice.
@@ -77,14 +84,25 @@ window.GlaucomaExport = (() => {
     }
     function prepare(asset,valid) {
       const dates = new Map();
+      const formulary = new Set((course.manual_drugs || []).map(m=>m.drug));
+      const drugs = new Map(), surgeries = new Map();
       for (const id of selected) {
-        const {date,report,file,measurement,rx} = items.get(id);
-        if (!dates.has(date)) dates.set(date,{date,images:[],measurements:[],medications:[]});
+        const {date,report,file,measurement,rx,event} = items.get(id);
+        if (!dates.has(date)) dates.set(date,{date,images:[],measurements:[],medications:[],events:[]});
         const row = dates.get(date);
         if (report) row.images.push({kind:report.kind,report:report.id,name:labels[report.kind],
           mime:file.mime,url:asset(report,file)});
         if (measurement) row.measurements.push(measurement);
-        if (rx) row.medications.push(rx);
+        if (rx) {
+          if (rx.manual && !formulary.has(rx.drug) && !drugs.has(rx.drug))
+            drugs.set(rx.drug,"自訂藥物 "+(drugs.size+1));
+          row.medications.push(rx);
+        }
+        if (event) {
+          if (event.manual && event.kind==="other" && !surgeries.has(event.label))
+            surgeries.set(event.label,"其他手術 "+(surgeries.size+1));
+          row.events.push(event);
+        }
       }
       const rows = [...dates.values()].sort((a,b)=>a.date.localeCompare(b.date));
       const {count,hidden} = summary();
@@ -92,16 +110,19 @@ window.GlaucomaExport = (() => {
       const summaryLines = rows.map(r=>[r.date,...Object.keys(labels).map(k=>{
         const n=r.images.filter(image=>image.kind===k).length;
         return n && labels[k]+" × "+n;
-      }),r.measurements.length && r.measurements.length+" 筆量測",r.medications.length && r.medications.length+" 筆開立"]
+      }),r.measurements.length && r.measurements.length+" 筆量測",r.medications.length && r.medications.length+" 筆開立",
+      r.events.length && r.events.length+" 筆手術與處置"]
         .filter(Boolean).join("　"));
+      const customNames = [...drugs,...surgeries].map(([name,alias])=>alias+"　"+name);
       return ClinicalExport.prepare({rows,filename:"Glaucoma-course.html",tool:"glaucoma",
-        summary:counts,summaryLines,build,valid});
+        summary:counts,summaryLines,valid,customNames,
+        build:(pages,absolute,assets,names)=>build(pages,absolute,assets,names ? null : {drugs,surgeries})});
     }
     return {edit,sync,summary,prepare,all:()=>reset(true),clear:()=>reset(false)};
   }
 
-  // Only normalized measurement notation and recognized formulary fields may
-  // leave the workspace. No source narratives, original keys, digests or URLs.
+  // Project only display fields. Custom names require a separate opt-in.
+  // Source narratives, notes, original keys, digests and URLs stay local.
   function measurementFor(m) {
     const pressure=m.exam.startsWith("IOP");
     const raw=pressure ? (Number.isFinite(m.value) ? String(m.value) : "非標準文字已隱去") : acuityText(m.raw);
@@ -109,11 +130,18 @@ window.GlaucomaExport = (() => {
     return {side:m.side,exam:m.exam,raw,value,unit:pressure ? "mmHg" : "",
       correction:m.correction==="glasses" ? "glasses" : ""};
   }
-  function medicationFor(m,dateFor) {
-    return {drug:m.drug,eye:m.eye,oral:m.oral,mechanisms:m.mechanisms,ingredients:m.ingredients,
+  function medicationFor(m,dateFor,aliases) {
+    const drug = (m.manual && aliases?.drugs.get(m.drug)) || m.drug;
+    return {drug,manual:!!m.manual,eye:m.eye,oral:m.oral,mechanisms:m.mechanisms,ingredients:m.manual ? [] : m.ingredients,
       frequency:/^(?:Q[DHS]|[BQT]ID|Q\d{1,2}H|HS|PRN|STAT)$/i.test(m.frequency) ? m.frequency : "",
       start:dateFor(m.start),end:dateFor(m.end),date:dateFor(m.date),chronic:m.chronic,months:m.months,
       estimated:m.estimated,double:m.double,extra:m.extra && {start:dateFor(m.extra.start),end:dateFor(m.extra.end)}};
+  }
+  function procedureFor(item,aliases) {
+    const kind = item.kind;
+    const label = item.manual && kind==="other" ? aliases?.surgeries.get(item.label) || item.label : procedures[kind];
+    const source = ["order","surgery"].includes(item.source) ? item.source : "";
+    return {kind,label,eye:item.eye,manual:!!item.manual,source};
   }
 
   // Copied into the downloaded page. The data is in inert text, never script.
@@ -155,7 +183,7 @@ window.GlaucomaExport = (() => {
     });
   }
 
-  function build(rows,absolute,assets) {
+  function build(rows,absolute,assets,aliases) {
     const {doc,nonce}=documentFor("青光眼病程",assets.css);
     const zero=rows[0].date, offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
@@ -169,14 +197,16 @@ window.GlaucomaExport = (() => {
       const article=el("article"), info=div("values"), deck=div("deck");
       const when=week(row.date,zero)+(absolute ? "　"+row.date : "");
       const measurements=row.measurements.map(measurementFor), reports=[];
-      model.dates.push({date:dateFor(row.date),measurements,reports});
+      const events=row.events.map(item=>procedureFor(item,aliases));
+      model.dates.push({date:dateFor(row.date),measurements,reports,events});
       info.append(el("h2",when));
       for (const m of measurements) {
         info.append(el("span",[m.side,m.exam==="Va"?"VA":m.exam,m.raw,m.unit].filter(Boolean).join(" ")));
       }
       article.append(info);
+      for (const event of events) info.append(div("procedure",GlaucomaTrend.eventLabel(event)));
       for (const m of row.medications) {
-        const rx=medicationFor(m,dateFor);
+        const rx=medicationFor(m,dateFor,aliases);
         model.medications.push(rx);
         info.append(div("rx",el("b",GlaucomaTrend.rxLabel(rx)),GlaucomaTrend.badges(rx)));
       }

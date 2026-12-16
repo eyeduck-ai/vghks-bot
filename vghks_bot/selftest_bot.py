@@ -52,7 +52,8 @@ class BotSyntheticSDK:
             get_basic_info=self.basic_info,
             get_registration_history=self.registrations, resolve_identity=self.resolve)
         self.records = SimpleNamespace(get_visit_cases=self.visits, get_soap=self.soap,
-            get_numeric_report=self.numeric, get_numeric_history=self.history)
+            get_numeric_report=self.numeric, get_numeric_history=self.history,
+            get_surgery_history=lambda mrn, query: [])
         self.orders = SimpleNamespace(get_order_history=lambda *_, **__: [], get_case_orders=lambda *_: [])
         self.surgery = SimpleNamespace(get_patient_info=lambda mrn: {"mrn": mrn}, get_schedule=self.surgery_schedule)
         self.reviews = SimpleNamespace(get_cases=self.review_cases, get_case=self.review_case,
@@ -398,7 +399,7 @@ def self_test(report_path: Path) -> int:
                             "/clinical-ui.js", "/clinical-ui.css", "/library-data.js", "/cataract-export.js",
                             "/clinical-image-viewer.js", "/clinical-timeline.js", "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
                             "/glaucoma-export.js", "/glaucoma-paper.css",
-                            "/glaucoma.js", "/glaucoma.css", "/glaucoma-trend.js", "/glaucoma-trend.css",
+                            "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css", "/glaucoma-trend.js", "/glaucoma-trend.css",
                             f"/tools?module=glaucoma&account={first}",
                             "/cataract-biometry.css", "/cataract-biometry.js", "/cataract-scans.css",
                             "/cataract-scans.js", "/tools", "/tool-bridge.js", "/analysis.js", "/analysis.css",

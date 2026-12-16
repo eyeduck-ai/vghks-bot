@@ -605,6 +605,9 @@ class PatientCollector:
             for day in sorted(glaucoma_visits.keys() | reports.keys(), reverse=True):
                 read_day(day)
                 self.collect_reports(reports[day], glaucoma=True)
+            if visits is not None:
+                self.query("surgery-index", "surgery_index", lambda: self.shared(
+                    resources.surgery_index, self.mrn, force=refresh or self.options["force"]), canonical=True)
             self.check()
             self.store.save_step(self.mrn, "glaucoma-coverage", "glaucoma_coverage", {
                 "requested_start": self.options["start"], "requested_end": self.options["end"],

@@ -647,6 +647,42 @@ class ClinicalResources:
 
         return self.acquire(("numeric_history",), mrn, "numeric", load=load, fetch=fetch, save=save, force=force)
 
+    def surgery_index(self, mrn, *, force=False, readiness=None, dedicated=None):
+        """Share the same patient-scoped PRQ history between IVI and glaucoma."""
+        from .analysis_fetch import validate_patient
+        from .bot_gateway import ServiceProxy
+        from .retina_download.archive import filtered
+        from .retina_download.special import surgery_index
+
+        store = self.app.analysis.store
+
+        def load():
+            step = store.step(mrn, "surgery-index")
+            if not step or not fresh(step["saved_at"], CACHE.today_seconds):
+                return None
+            value = step["payload"]
+            if value.get("mrn") != mrn or value.get("issues"):
+                return None
+            validate_patient(value, mrn)
+            return value, step["saved_at"], step["assessment"]
+
+        def fetch():
+            with self._sdk(dedicated) as sdk:
+                if readiness:
+                    readiness.ensure(sdk, "prq")
+                index = (sdk.records.get_surgery_history(mrn, as_index=True)
+                         if isinstance(sdk.records, ServiceProxy) else surgery_index(sdk, mrn))
+                value = filtered(index, export=False)
+            issues = [{"code": code} for code in dict.fromkeys(value["issues"])]
+            return Acquisition(value, "network", timestamp(), {"complete": not issues, "issues": issues})
+
+        def save(value, saved, assessment):
+            store.save_step(mrn, "surgery-index", "surgery_index", value, self.app.username, assessment=assessment)
+            return value, saved
+
+        return self.acquire(("surgery_index",), mrn, "analysis", load=load, fetch=fetch, save=save,
+                            force=force, dedicated=dedicated)
+
     def case_numeric(self, mrn, case, *, force=False, readiness=None, dedicated=None):
         from .analysis_fetch import clean, validate_case_report
         from .review import case_key

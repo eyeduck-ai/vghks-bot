@@ -58,6 +58,29 @@ class ArchiveTests(unittest.TestCase):
         return export_zip(destination, self.root, [self.first, *others], [VF, "Microsonography"],
                           demo=True, schema=GLAUCOMA_SCHEMA)
 
+    def test_procedure_titles_and_execution_require_exact_dates_and_verified_sources(self):
+        order = {**self.first["orders"][0], "name": "Iridotomy OS", "selection": "unselected",
+                 "report_status": "unselected", "status": "已執行", "attachments": [], "reports": []}
+        for i, update in enumerate([{}, {"status": "未執行"}, {"status": "執行中"}, {"status": "取消"},
+                                    {"status": "完成 (已取消)"}, {"status": ""}, {"execution_date": ""},
+                                    {"execution_date": "2999-01-01"},
+                                    {"name": "IridotomyPlan"}, {"name": "Planned Iridotomy"}]):
+            self.first["orders"].append({**order, "id": f"order{i}", **update})
+        surgery = {"procedure": "青光眼手術", "titles": ["Trabeculectomy 右眼"], "surgery_date": VISIT}
+        self.first["surgery"] = {"status": "complete", "records": [
+            surgery, surgery, {**surgery, "surgery_date": "2025-02-31"},
+            {**surgery, "surgery_date": "2999-01-01"}, {**surgery, "surgery_date": VISIT + " ~ " + EXECUTED},
+            {**surgery, "titles": ["Trabeculotomy OS"]}, {**surgery, "titles": ["S/P trabeculectomy OU"]},
+        ]}
+        with closing(GlaucomaArchive(self.export())) as archive:
+            view = archive.read("DEMO1")
+            self.assertEqual([(e["kind"], e["eye"], e["date"]) for day in view["dates"] for e in day["events"]],
+                             [("trabeculectomy", "OD", VISIT), ("iridotomy", "OS", EXECUTED)])
+            self.assertEqual(len(view["issues"]), 2)
+        surgery["mrn"] = "DEMO2"
+        with self.assertRaises(ValueError):
+            GlaucomaArchive(self.export())
+
     def test_portable_view_reuses_measurements_and_links_notes_and_files_without_extracting(self):
         path = self.export()
         before = set(self.root.rglob("*"))

@@ -8,7 +8,7 @@ from vghks_sdk.models import BinaryAsset
 from vghks_bot.retina_download import demo
 
 _LABELS = {demo._VF: "VF", "Microsonography": "OCT", "Fundus Color Photo Picture, eac": "Color",
-           "FAG": "FAG"}
+           "FAG": "FAG", "Pachometry": "Pachometry"}
 _PALETTE = ("#42e5cd", "#7bc4ff", "#b699ff", "#ff9770", "#ffd971")
 
 
@@ -46,13 +46,13 @@ def demo_image(ref) -> BinaryAsset:
     if visit not in (0, 1) or ref.uid not in ("1", "2"):
         raise ValueError("無此合成示範頁面。")
     day = (demo._FIRST, demo._FOLLOWUP)[visit]
-    label = _LABELS[demo._GLAUCOMA_EXAMS[index]]
+    label = _LABELS[demo.glaucoma_labels(ref.mrn, day)[index]]
     title = f"VF {'AB'[index - 1]}" if label == "VF" else label
     image = Image.new("RGB", (1920, 1440), "#0e2034")
     draw = ImageDraw.Draw(image)
     draw.rectangle((0, 0, 1920, 216), fill="#18314a")
     draw.rectangle((0, 1248, 1920, 1440), fill="#ffd971")
-    draw.text((96, 108), title, font=ImageFont.load_default(size=128), fill=_PALETTE[index],
+    draw.text((96, 108), title, font=ImageFont.load_default(size=90 if label == "Pachometry" else 128), fill=_PALETTE[index],
               anchor="lm", stroke_width=2)
     font = ImageFont.load_default(size=84)
     draw.text((960, 108), day.isoformat(), font=font, fill="white", anchor="mm")

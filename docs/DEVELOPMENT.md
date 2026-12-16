@@ -95,7 +95,7 @@ py -3.11 -m venv .venv
 ```
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
-- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、視野單欄、雙檔比較、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動。
+- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
@@ -182,7 +182,7 @@ python tests/glaucoma_research_ui.py --downloader dist/VGHKS-Glaucoma-Downloader
 
 供本機檢閱時，可在檢閱器 EXE 同層建立 UTF-8 的 `Glaucoma-Viewer.local.json`，內容如 `{"archive":"private/Glaucoma-DEMO.zip","retina_archive":"private/Retina-DEMO.zip"}`，指定本機絕對路徑或相對於 EXE 的路徑。省略 `retina_archive` 時只讀青光眼資料。檢閱器不搜尋其他資料包，明確指定的命令列檔案優先。無設定才預設開啟合成個案。`--demo` 和 `--self-test` 都略過本機設定。設定檔可能含敏感路徑，請勿隨 EXE 複製或加入版本庫。
 
-雙分析檢閱器內建兩份合成示範與完整版 PDF、影像辨識元件。自測核對兩邊的資料包與畫面資源。最後一行需 Edge 及 Python Playwright，另驗證雙向切換、病人與頁籤保留、欄頭收合、報告方向鍵、歷次病歷及窄版配置。兩項分析都需載入 `clinical-timeline.js`。用 `tools/retina_timeline_smoke.py` 核對欄頭、日期及批次展開，用 `tools/retina_trend_smoke.py` 與 `tests/glaucoma_trend_ui.py` 核對滑軌、日期定位與窄版明細。測試在暫存目錄操作 EXE，核對合成名單時禁止登入，再以示範模式下載、匯出、檢閱與比較。核對畫面及新 ZIP 均無事審欄位，單機預設開啟與勾選輸出可用，讀取前後 ZIP 雜湊相同。另以 `tests/bot_glaucoma_entry.py` 在主外框驗證收合、勾選及離線重開研討報告，以 `tools/retina_export_smoke.py` 驗證兩項分析的離線趨勢圖、列印、共用影像遮蔽與多頁 PDF。第一位示範個案涵蓋五種機轉，切至 CAI 時保留一筆複方和一筆口服處方，均應連回各自的 SOAP。下載器可加 `--demo` 手動試跑，或用 `--verify <ZIP 路徑>` 離線核對資料包。操作範圍與限制見[青光眼院內下載與單機檢閱](USER_GUIDE.md#青光眼院內下載與單機檢閱)。
+雙分析檢閱器內建兩份合成示範與完整版 PDF、影像辨識元件。自測核對兩邊的資料包與畫面資源。最後一行需 Edge 及 Python Playwright，另驗證雙向切換、病人與頁籤保留、欄頭收合、報告方向鍵、歷次病歷及窄版配置。兩項分析都需載入 `clinical-timeline.js`。用 `tools/retina_timeline_smoke.py` 核對欄頭、日期及批次展開，用 `tools/retina_trend_smoke.py` 與 `tests/glaucoma_trend_ui.py` 核對滑軌、日期定位與窄版明細。測試在暫存目錄操作 EXE，核對合成名單時禁止登入，再以示範模式下載、匯出、檢閱與比較。核對畫面及新 ZIP 均無事審欄位，單機預設開啟與勾選輸出可用，讀取前後 ZIP 雜湊相同。另以 `tests/bot_glaucoma_entry.py` 在主外框驗證收合、勾選及離線重開研討報告，以 `tools/retina_export_smoke.py` 驗證兩項分析的離線趨勢圖、列印、共用影像遮蔽與多頁 PDF。第一位示範個案涵蓋五種機轉，切至 CAI 時保留一筆複方和一筆口服處方，均應連回各自的 SOAP。第二位合成個案包含 Pachometry、Iridotomy 醫囑與 Trabeculectomy 手術紀錄。切回雙分析後測試暫時補登、編修與刪除，確認重新啟動不保留補登項目。下載器可加 `--demo` 手動試跑，或用 `--verify <ZIP 路徑>` 離線核對資料包。操作範圍與限制見[青光眼院內下載與單機檢閱](USER_GUIDE.md#青光眼院內下載與單機檢閱)。
 
 `BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
 

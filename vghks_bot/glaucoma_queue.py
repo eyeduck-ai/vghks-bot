@@ -6,6 +6,7 @@ import json
 from .analysis_store import digest
 from .bot_store import fresh
 from .cataract_queue import EyeAnalysisQueue
+from .glaucoma_manual import DOCUMENT
 from .retina_case import default_period
 from .storage import ACTIVE
 from .tool_policy import CACHE
@@ -72,6 +73,9 @@ class GlaucomaQueue(EyeAnalysisQueue):
                                         "WHERE category IN ('analysis','orders','numeric','visits','soap') "
                                         "AND mrn IN (SELECT value FROM json_each(?)) GROUP BY mrn", packed))
             revisions = {mrn: [] for mrn in members}
+            for mrn, saved in db.execute("SELECT id,updated_at FROM bot_documents WHERE kind=? "
+                                         "AND id IN (SELECT value FROM json_each(?))", (DOCUMENT, *packed)):
+                revisions[mrn].append((DOCUMENT, saved))
             for table, field in (("analysis_step_metadata", "saved_at"), ("records", "updated_at")):
                 for mrn, count, saved in db.execute(
                         f"SELECT mrn,COUNT(*),MAX({field}) FROM {table} "

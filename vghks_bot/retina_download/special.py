@@ -85,8 +85,9 @@ class _SurgeryTitles:
             self.titles[key].append(list(dict.fromkeys(filter(None, labels))))
 
 
-def _surgery_index(ctx):
-    records = ctx.sdk.records
+def surgery_index(sdk, mrn):
+    """Read the PRQ history and titles once. Record PDFs are a separate acquisition."""
+    records = sdk.records
     adapter = getattr(records, "_adapter", None)
     titles = None
     if isinstance(adapter, PrqAdapter):
@@ -96,10 +97,10 @@ def _surgery_index(ctx):
         titles = _SurgeryTitles(adapter.runtime)
         observed.runtime = titles
         records = RecordsService(observed)
-    history = records.get_surgery_history(ctx.mrn, SurgeryHistoryFilter(lookback_days="all"))
-    index = {"source_count": len(history), "records": [], "issues": []}
+    history = records.get_surgery_history(mrn, SurgeryHistoryFilter(lookback_days="all"))
+    index = {"mrn": mrn, "source_count": len(history), "records": [], "issues": []}
     for row in history:
-        if row.mrn != ctx.mrn:
+        if row.mrn != mrn:
             raise ValueError("SURGERY_PATIENT_MISMATCH")
         queue = titles.titles.get((row.surgery_date, row.procedure)) if titles else None
         labels = queue.popleft() if queue else []
@@ -109,7 +110,7 @@ def _surgery_index(ctx):
         issues = list(row.surgery_record_issues)
         refs = []
         for ref in row.surgery_record_refs:
-            if ref.mrn != ctx.mrn:
+            if ref.mrn != mrn:
                 raise ValueError("SURGERY_REF_MISMATCH")
             refs.append(to_jsonable(ref))
         if row.surgery_record_available and not refs and not issues:
@@ -135,7 +136,23 @@ def _download_note(ctx, reference):
 
 def collect_surgery(ctx, *, in_range=lambda day: True):
     """Get all matching patient operation notes, independent of surgeon or schedule."""
-    index = ctx.read("surgery_index", "all", lambda: _surgery_index(ctx))
+    if getattr(ctx, "dedicated", None) is not None:
+        def shared_index():
+            # IVI defers PDFs until after a potentially long image pass. Keep
+            # the exact index already verified in this patient's run.
+            ctx.dedicated.check("analysis")
+            if getattr(ctx, "_surgery_index", None) is not None:
+                ctx.controller.increment("cached")
+                return ctx._surgery_index
+            acquired = ctx.resources.surgery_index(ctx.mrn, dedicated=ctx.dedicated)
+            if not acquired.value.get("issues"):
+                ctx._surgery_index = acquired.value
+            if acquired.source != "network":
+                ctx.controller.increment("cached")
+            return acquired.value
+        index = ctx.read("surgery_index", "all", shared_index, shared=True)
+    else:
+        index = ctx.read("surgery_index", "all", lambda: surgery_index(ctx.sdk, ctx.mrn))
     result = _result(index)
     if index is None:
         return result

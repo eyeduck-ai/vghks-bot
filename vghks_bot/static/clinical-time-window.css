@@ -24,7 +24,7 @@
 .ctw-content {display:grid;grid-template-columns:minmax(0,1fr) 235px;gap:12px;align-items:start}
 .ctw-chart,.ctw-aside {min-width:0;border:1px solid var(--ctw-line);border-radius:7px;background:white}
 .ctw-chart {padding:9px 8px}
-.ctw-legend {padding:8px 4px 0;border-top:1px solid #e1ebe6}
+.ctw-legend {padding:0 4px 6px}
 .ctw-od,.ctw-reading[data-eye=OD] {color:var(--ctw-od)}
 .ctw-os,.ctw-reading[data-eye=OS] {color:var(--ctw-os)}
 .ctw-od,.ctw-os {font-weight:650}

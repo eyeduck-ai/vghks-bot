@@ -2,6 +2,7 @@
 import json
 import unittest
 from collections import Counter
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ from zipfile import BadZipFile, ZipFile
 from async_helpers import join_threads
 from vghks_sdk.models import BinaryAsset, PatientSurgeryRecord, PdfAttachmentRef
 
+from vghks_bot.glaucoma_archive import GlaucomaArchive
 from vghks_bot.glaucoma_drugs import medications
 from vghks_bot.retina_download import demo
 from vghks_bot.retina_download.archive import (
@@ -48,7 +50,8 @@ class GlaucomaDownloadTests(unittest.TestCase):
                 self.assertTrue(job.cv.wait_for(lambda: job.state["phase"] != "scan", 15))
                 self.assertEqual(job.state["phase"], "choose", job.state["message"])
                 options = job.state["options"]
-                self.assertEqual({o["name"] for o in options if o["selected"]}, CORE)
+                expected = CORE | ({"Pachometry"} if "DEMO2" in mrns else set())
+                self.assertEqual({o["name"] for o in options if o["selected"]}, expected)
                 if select in ("core", "all"):
                     select = [o["name"] for o in options if o["selected"] or select == "all"]
                 job.action("download", {"selected": select})
@@ -99,7 +102,7 @@ class GlaucomaDownloadTests(unittest.TestCase):
             verify_zip(path)
         with path.open("rb") as stream:
             info = verify_zip(stream, schema=GLAUCOMA_SCHEMA)
-            self.assertEqual(len(info["selected"]), 5)
+            self.assertEqual(len(info["selected"]), 7)
             with ZipFile(stream) as z:
                 for summary in info["patients"]:
                     raw = z.read(summary["path"])
@@ -138,7 +141,7 @@ class GlaucomaDownloadTests(unittest.TestCase):
 
     def test_optional_ivi_and_no_other_department_even_in_full_history(self):
         for name in ("Micro sonography", "Visual field octopus (Humphrey)", "Visual field octopus (Hunphrey)",
-                     "Fundus Colour Photo Picture, each", "Fundus Color Photo Picture, eac"):
+                     "Fundus Colour Photo Picture, each", "Fundus Color Photo Picture, eac", "Pachymetry OU"):
             self.assertTrue(default_selected(name, glaucoma=True))
         self.assertFalse(default_selected("FAG", glaucoma=True))
         self.assertFalse(automatic("IVI-E8", glaucoma=True))
@@ -159,6 +162,21 @@ class GlaucomaDownloadTests(unittest.TestCase):
         self.assertEqual((report["name"], report["section_code"]), ("IVI-E8", "70"))
         self.assertTrue(all(o["section_code"] == "70" for o in selected["orders"]))
 
+    def test_default_zip_projects_procedures_without_an_iridotomy_report_download(self):
+        job = self.download()
+        patient = job.result[1][1]
+        laser, = (row for row in patient["orders"] if "Iridotomy" in row["name"])
+        self.assertEqual((laser["selection"], laser["reports"]), ("unselected", []))
+        with closing(GlaucomaArchive(self.export(job))) as archive:
+            first, followup = archive.read("DEMO2")["dates"]
+            report, = (r for r in first["reports"] if r["kind"] == "pachometry")
+            self.assertTrue(report["complete"])
+            self.assertEqual(len(report["images"]), 2)
+            self.assertEqual(archive.asset("DEMO2", report["id"], report["images"][0]["digest"])[1], "image/jpeg")
+            self.assertEqual([(e["kind"], e["eye"], e["source"]) for day in (first, followup)
+                              for e in day["events"]], [("iridotomy", "OD", "order"),
+                                                       ("trabeculectomy", "OS", "surgery")])
+
     def test_reordered_patient_cache_reuses_verified_files_only_after_rechecking_access(self):
         def image(ref):
             return BinaryAsset(b"\xff\xd8" + f"{ref.mrn}-{ref.request_no}-{ref.uid}".encode()
@@ -174,7 +192,7 @@ class GlaucomaDownloadTests(unittest.TestCase):
         self.download(DEMO[:1], setup=setup)
         self.assertEqual(fetch.call_count, 16)
         moved = self.download(DEMO[::-1], setup=setup)
-        self.assertEqual(fetch.call_count, 32)
+        self.assertEqual(fetch.call_count, 34)  # DEMO2 also includes Pachometry.
         self.assertEqual(visits.call_count, 6)  # Two checks for every scanned patient.
         with ZipFile(self.export(moved)) as z:
             for slot, mrn in enumerate(DEMO[::-1], 1):
@@ -185,7 +203,7 @@ class GlaucomaDownloadTests(unittest.TestCase):
                     self.assertTrue(item["path"].startswith(prefix))
                     self.assertIn(mrn.encode(), z.read(item["path"]))
         self.download(DEMO[:1], account="other", setup=setup)
-        self.assertEqual(fetch.call_count, 48)
+        self.assertEqual(fetch.call_count, 50)
         calls = Counter()
 
         def verify(mrn):

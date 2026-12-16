@@ -110,6 +110,8 @@ class StandaloneTests(LocalFixture, unittest.TestCase):
             self.assertEqual(pages, (2).to_bytes(4, "big") + frames)
 
     def test_viewer_only_serves_authorized_local_reads(self):
+        self.assertFalse(self.request(self.base + "read", self.scope)["can_edit"])
+        self.request(self.base + "save", self.scope, status=404)
         self.request("/api/bootstrap", headers={}, status=401)
         self.request("/api/session", {"token": "no"}, status=401)
         self.request(self.base + "read", self.scope, headers={**self.headers, "X-CSRF-Token": "no"}, status=403)
@@ -150,6 +152,29 @@ class StandaloneTests(LocalFixture, unittest.TestCase):
 
 class JointViewerTests(LocalFixture, unittest.TestCase):
     with_retina = True
+
+    def test_glaucoma_edits_are_authorized_scoped_and_memory_only(self):
+        before = self.data.read_bytes()
+        course = self.request(self.base + "read", self.scope)
+        self.assertTrue(course["can_edit"])
+        change = {"type": "surgery", "date": "2020-02-29", "kind": "iridotomy", "eye": "OD"}
+        data = {**self.scope, "manual_version": course["manual_version"], "change": change}
+        route = self.base + "save"
+        self.request(route, data, headers={**self.headers, "X-CSRF-Token": "wrong"}, status=403)
+        self.request(route, data, headers={**self.headers, "X-Database-Context": "wrong"}, status=409)
+        self.request(route, {**data, "cohort_id": "wrong"}, status=404)
+        for mrn in ("DEMO2", "DEMO3"):
+            self.request(route, {**data, "mrn": mrn}, status=400)
+        updated = self.request(route, data)
+        self.assertEqual(self.request(self.base + "read", self.scope), updated)
+        item, = [e for day in updated["dates"] for e in day["events"] if e.get("manual")]
+        self.assertEqual((item["source"], item["label"]), ("manual", "Iridotomy"))
+        self.request(route, data, status=400)
+        self.assertEqual(self.data.read_bytes(), before)
+        self.assertNotIn(item["id"], str(self.app.archive.read("DEMO1")))
+        with closing(Offline(self.data, retina_path=self.retina)) as fresh:
+            self.assertEqual(fresh.manual, {})
+            self.assertEqual(fresh.archive.read("DEMO1")["dates"], course["dates"])
 
     def test_separate_manifests_and_session_only_ivi_edits(self):
         from vghks_bot.retina_case import all_images

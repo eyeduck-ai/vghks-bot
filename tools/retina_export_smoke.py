@@ -486,14 +486,36 @@ def _glaucoma(page):
             medications.push({date,start:date,end:date,drug:i===1?"PRIVATE_DRUG":"Timoptol",eye:"OU",
                 frequency:"BID",mechanisms:["beta"],visit_id:"PRIVATE_VISIT"+i,row_index:0});
         }
-        const course = {dates,medications};
+        const date = dates[0].date;
+        dates[0].reports.push({id:"PRIVATE_PACHY",kind:"pachometry",images:[{mime:"image/png",digest:"PRIVATE_PAGE"}]});
+        dates[0].events = [
+            {id:"PRIVATE_IR",source:"order",date,kind:"iridotomy",eye:"OS",label:"PRIVATE_ORDER"},
+            {id:"PRIVATE_OP",source:"surgery",date,kind:"trabeculectomy",eye:"OD",detail:"PRIVATE_DETAIL"},
+            {id:"PRIVATE_EXTRA",source:"manual",manual:true,date,kind:"other",label:"Custom <op>",eye:"OU",detail:"PRIVATE_NOTE"},
+            {id:"PRIVATE_SKIP",source:"manual",manual:true,date,kind:"other",label:"PRIVATE_IGNORE",eye:"OU"}
+        ];
+        for (const [i,drug] of ["Timoptol","Custom <rx>","PRIVATE_OMIT"].entries()) {
+            medications.push({date,start:date,end:date,drug,eye:"OD",frequency:"PRIVATE_DETAIL",mechanisms:["beta"],
+                source:"manual",manual:true,detail:"PRIVATE_NOTE",id:"PRIVATE_RX"+i,row_index:"PRIVATE_RX"+i,visit_id:""});
+        }
+        const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
         const view = {folded:new Set(["2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
         const picks = GlaucomaExport.selection(course,course,view);
         picks.edit(["file","vf0","second"], true);
-        window.done = picks.prepare(()=>url,()=>true);
+        picks.edit(["event","PRIVATE_SKIP"], false);
+        picks.edit(["event","PRIVATE_RX2"], false);
+        picks.edit(["meds",date], false);
+        if (picks.summary().count !== 16) throw new Error("SOAP and manual selections overlapped");
+        picks.edit(["meds",date], true);
+        window.exportCourse = ()=>picks.prepare(()=>url,()=>true);
+        window.done = exportCourse();
         return picks.summary();
     }""")
-    assert selected == {"count": 11, "hidden": 1}
+    assert selected == {"count": 17, "hidden": 1}
+    names = page.get_by_label("列出自填藥名與手術名稱")
+    expect(names).not_to_be_checked()
+    expect(page.locator(".r-proof")).not_to_contain_text("PRIVATE_")
+    expect(page.locator(".r-proof")).to_contain_text("核對自填名稱（2 項）")
     with page.expect_download() as event:
         page.locator(".r-proof .r-strong").click()
     page.evaluate("() => window.done")
@@ -502,16 +524,36 @@ def _glaucoma(page):
     path = download.path()
     html = path.read_text(encoding="utf8")
     assert "PRIVATE_" not in html and "2024-" not in html and "http://retina.test" not in html
+    assert "Custom " not in html and "自訂藥物 1" in html and "其他手術 1" in html
+    page.evaluate("() => { window.done = exportCourse(); }")
+    names.check()
+    with page.expect_download() as named:
+        page.locator(".r-proof .r-strong").click()
+    page.evaluate("() => window.done")
+    html = named.value.path().read_text(encoding="utf8")
+    assert "PRIVATE_" not in html and "2024-" not in html
+    assert "Custom &lt;op&gt;" in html and "Custom &lt;rx&gt;" in html
     page.route("http://retina.test/glaucoma", lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto("http://retina.test/glaucoma")
     expect(page.locator("article")).to_have_count(2)
-    expect(page.locator("figure img")).to_have_count(5)
+    expect(page.locator("figure img")).to_have_count(6)
+    expect(page.locator(".procedure")).to_have_text([
+        "醫囑 · Iridotomy · OS", "手術紀錄 · Trabeculectomy · OD", "手動 · 其他手術 1 · OU"
+    ])
+    expect(page.locator(".values").first).to_contain_text("手動 · Timoptol · OD")
     expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
     expect(page.locator("script[nonce]")).to_have_count(1)
     page.get_by_role("tab", name="影像時間軸").press("End")
     expect(page.locator(".gt-point")).to_have_count(4)
-    expect(page.locator(".gt-rx")).to_have_count(2)
-    expect(page.locator(".gt-report")).to_have_count(3)
+    expect(page.locator(".gt-rx")).to_have_count(4)
+    expect(page.locator(".gt-report")).to_have_count(4)
+    expect(page.locator(".gt-event")).to_have_count(3)
+    page.locator('.gt-event[data-kind="other"]').click()
+    expect(page.locator(".gt-detail")).to_contain_text("手動 · 其他手術 1 · OU")
+    expect(page.locator(".gt-detail")).not_to_contain_text("SOAP")
+    page.locator('.gt-report[data-kind="pachometry"]').click()
+    expect(page.locator("dialog strong")).to_contain_text("Pachometry")
+    page.keyboard.press("Escape")
     expect(page.locator(".ctw-range")).to_contain_text("10 週")
     page.locator(".gt-report").first.click()
     expect(page.locator("dialog")).to_be_visible()

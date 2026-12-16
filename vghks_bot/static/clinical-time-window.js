@@ -37,7 +37,7 @@ window.ClinicalTimeWindow = (() => {
   // The main tools and their portable reports use the same controls and the
   // same order. Leave all clinical data and formatting in the source chart.
   function layout({prefix,viewport,stage,metrics,onMetric,onScale,onPick,onDay,
-                   keys=[],filters=[],notes=[],dateLabel=String}) {
+                   keys=[],filters=[],dateLabel=String}) {
     const pair = name => prefix+"-"+name+" ctw-"+name;
     const measures = box(pair("measures"));
     for (const name of Object.keys(metrics)) {
@@ -61,7 +61,7 @@ window.ClinicalTimeWindow = (() => {
     const caption = box(pair("caption"));
     const toolbar = box(pair("toolbar"),measures,units,caption,viewport.controls);
     const legend = box(pair("legend"),box("ctw-od","● OD 右眼"),box("ctw-os","■ OS 左眼"),...keys);
-    const chart = box(pair("chart"),...filters,stage,viewport.rail,legend,...notes);
+    const chart = box(pair("chart"),...filters,legend,stage,viewport.rail);
     const picker = document.createElement("select");
     picker.setAttribute("aria-label","趨勢圖日期");
     picker.onchange = ()=>onPick(picker.selectedIndex);

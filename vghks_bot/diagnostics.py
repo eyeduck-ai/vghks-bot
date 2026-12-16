@@ -24,6 +24,7 @@ PHASE_NAMES = {
     "patients.resolve_identity": "病人身分核對",
     "records.get_visit_cases": "就診索引", "records.get_soap": "SOAP 病歷",
     "records.get_numeric_history": "歷年數值報告", "records.get_numeric_report": "該次數值報告",
+    "records.get_surgery_history": "歷年手術紀錄",
     "orders.get_order_history": "歷年醫囑索引", "orders.get_case_orders": "該次醫囑索引",
     "orders.get_order_report": "醫囑報告", "orders.get_order_detail": "醫囑明細",
     "orders.download_pdf": "PDF 附件", "orders.download_pacs_image": "影像附件",
@@ -48,7 +49,8 @@ def analysis_query_context(key, kind):
                 "label": "歷年醫囑索引 · " + ("全部類別" if category == "*" else "手術類")}
     prefixes = {"orders-case:": "orders.get_case_orders", "numeric-case:": "records.get_numeric_report",
                 "soap:": "records.get_soap"}
-    phase = {"numeric-history": "records.get_numeric_history", "visits": "records.get_visit_cases"}.get(key, "")
+    phase = {"numeric-history": "records.get_numeric_history", "visits": "records.get_visit_cases",
+             "surgery-index": "records.get_surgery_history"}.get(key, "")
     phase = phase or next((value for prefix, value in prefixes.items() if key.startswith(prefix)), "")
     return {"phase": phase, "label": PHASE_NAMES.get(phase, STAGE_NAMES.get(kind, kind))}
 

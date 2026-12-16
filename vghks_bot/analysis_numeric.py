@@ -26,7 +26,7 @@ MODULES = {
         "Fundus Color Photo Picture, eac", "Microsonography", "FAG"]},
     "glaucoma": {"name": "青光眼分析", "numeric": ["Va", "VAcC", "IOP-pneumo", "IOP-recheck", "IOP"],
                  "orders": ["Microsonography", "Visual field octopus (Hunphrey)",
-                            "Fundus Color Photo Picture, eac"]},
+                            "Fundus Color Photo Picture, eac", "Pachometry"]},
     "cataract": {"name": "白內障術前分析", "numeric": list(CATARACT_NUMERIC_EXAMS),
                  "orders": ["DBR, free charge", "Photokeratoscopy (color)",
                             "FUNCTIONAL VISUAL ANALYSIS", "Keratomery",
@@ -53,6 +53,8 @@ def glaucoma_exam(name):
         return "VF"
     if "funduscolorphotopicture" in label.replace("colour", "color"):
         return "Color"
+    if term_match(name, "Pachometry") or term_match(name, "Pachymetry"):
+        return "Pachometry"
     return ""
 
 

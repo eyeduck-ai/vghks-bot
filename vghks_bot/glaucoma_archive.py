@@ -15,7 +15,13 @@ from vghks_sdk.parsing.assets import MAX_BINARY_ASSET_BYTES, parse_binary_asset
 
 from .analysis_fetch import model
 from .analysis_numeric import extract_tables, glaucoma_exam, iso_day
-from .glaucoma import _day, other_exam_warnings_only, project_measurements
+from .glaucoma import (
+    _day,
+    other_exam_warnings_only,
+    project_iridotomy,
+    project_measurements,
+    project_surgeries,
+)
 from .glaucoma_drugs import medications
 from .ophthalmic_orders import is_eye_visit
 from .retina_download.archive import GLAUCOMA_SCHEMA, digest, encoded, filtered, verify_zip
@@ -147,7 +153,10 @@ def _reports(patient, verified, days, issues, assets):
             raise ValueError("無法核對醫囑來源。")
         seen.add(row["id"])
         kind = glaucoma_exam(row["name"])
-        if (not kind or row.get("selection") != "selected" or row.get("report_status") == "not_executed"
+        if not kind:
+            project_iridotomy(row, days, issues)
+            continue
+        if (row.get("selection") != "selected" or row.get("report_status") == "not_executed"
                 or classify_order_execution(row.get("status", "")) == "NOT_EXECUTED"):
             continue
         day = iso_day(row.get("execution_date"))
@@ -217,6 +226,7 @@ class GlaucomaArchive:
             project_measurements(_numeric(patient, unrelated), days, issues)
             _download_issues(patient, unrelated, issues)
             _reports(patient, verified, days, issues, self._assets)
+            project_surgeries(patient.get("surgery"), mrn, days, issues)
             status = "partial" if issues else "completed"
         demographics = {key: patient[key] for key in ("birthday", "age", "sex")
                         if type(patient.get(key)) in (str, int)}

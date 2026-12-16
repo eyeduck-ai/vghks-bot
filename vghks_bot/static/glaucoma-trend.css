@@ -55,7 +55,8 @@
 .gt-divider {stroke:#edf3ef}
 .gt-section {stroke:#ceded7}
 .gt-drug-label rect {fill:var(--rx-line)}
-.gt-axis .gt-drug-sub {font-size:11px}
+.gt-drug-label div {font-size:12px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt-axis .gt-drug-sub {font-size:11px;color:var(--gt-hint)}
 .gt-cursor {fill:var(--selection-bg);opacity:.8}
 .gt-guide {stroke:#618b7b;pointer-events:none}
 .gt-view [data-eye=OD] {color:var(--ctw-od)}
@@ -68,7 +69,10 @@
 .gt-plot [role=button]:is(:hover,:focus-visible) :is(rect,circle,path):not(.gt-hit) {stroke:#254a50;stroke-width:2.3}
 .gt-report rect,.gt-raw rect {fill:#eef5f1;stroke:#abc8b9}
 .gt-report path {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.gt-plot .gt-raw text {font-weight:700;fill:currentColor;font-size:11px}
+.gt-event rect {fill:#f2f0fa;stroke:#9388b8}
+.gt-plot [data-manual=true] :is(rect,path):not(.gt-hit) {stroke-dasharray:4 2}
+.gt-rx[data-manual=true] .gt-part {stroke:#41596f}
+.gt-plot :is(.gt-raw,.gt-event) text {font-weight:700;fill:currentColor;font-size:11px}
 .gt-plot .gt-band {fill:var(--rx-fill);stroke:var(--rx-line);stroke-width:1}
 .gt-run {pointer-events:none}
 .gt-rx .gt-part {fill:transparent}
@@ -79,9 +83,8 @@
   pointer-events:none;stroke-linejoin:round
 }
 .gt-plot .gt-hit {fill:transparent;stroke:none}
-.gt-note {font-size:12px;color:var(--gt-hint);border-top:1px solid #e2ebe6;padding-top:7px;margin-top:3px}
 .gt-view .gt-prescription {
-  display:grid;justify-content:start;gap:4px;text-align:left;background:#fff;border-color:#d1dfd8;
+  display:grid;justify-content:start;gap:4px;text-align:left;background:#fff;border:1px solid #b7cbc0;border-radius:5px;
   padding:7px 8px;color:var(--gt-ink)
 }
 .gt-prescription small {font-size:12px;font-weight:500;color:var(--gt-hint)}

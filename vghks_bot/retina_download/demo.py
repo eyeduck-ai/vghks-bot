@@ -81,11 +81,17 @@ def _tables(*days, glaucoma=False):
                  for name, values in (("Va", ("0.3", "0.5")), ("VAcC", ("0.5", "0.7"))))
 
 
+def glaucoma_labels(mrn, day):
+    if mrn == "DEMO2" and day == _FIRST:
+        return (*_GLAUCOMA_EXAMS[:-1], "Pachometry", "Laser Iridotomy OD")
+    return (*_GLAUCOMA_EXAMS, "眼科檢查文字說明")
+
+
 def _orders(case, *, glaucoma=False):
     day = case.visit_date.isoformat()
     names = (*_EXAMS, _INJECTION) if case.visit_date == _FIRST else _EXAMS
     if glaucoma:
-        names = (*_GLAUCOMA_EXAMS, "眼科檢查文字說明")
+        names = glaucoma_labels(case.mrn, case.visit_date)
     return [m.ClinicalOrder(case.mrn, case.case_no, "O", name, day, day, status="完成",
                             report_ref=m.OrderReportRef(case.mrn, case.case_no, "O", str(i)))
             for i, name in enumerate(names, 1)]
@@ -133,7 +139,8 @@ def connect(login, controller):
         get_numeric_history=lambda mrn, query: m.NumericHistoryReport(
             mrn, _tables(_FIRST, _FOLLOWUP, glaucoma=glaucoma)),
         get_surgery_history=lambda mrn, query: [
-            m.PatientSurgeryRecord(mrn, _FIRST.isoformat(), procedure)],
+            m.PatientSurgeryRecord(mrn, _FOLLOWUP.isoformat(), "Trabeculectomy OS")
+            if glaucoma and mrn == "DEMO2" else m.PatientSurgeryRecord(mrn, _FIRST.isoformat(), procedure)],
     )
     orders = SimpleNamespace(
         get_case_orders=events, get_order_report=partial(_report, glaucoma=True) if glaucoma else _report,

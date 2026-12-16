@@ -249,7 +249,7 @@ window.ClinicalExport = (() => {
     return text;
   }
 
-  async function prepare({rows,filename,tool,build,summary,summaryLines,captionEye,valid=()=>true}) {
+  async function prepare({rows,filename,tool,build,summary,summaryLines,captionEye,customNames=[],valid=()=>true}) {
     if (!rows.length) throw new Error("請先選取要輸出的資料。");
     const sources=rows.flatMap(row=>row.images.map(target=>({date:row.date,target})));
     for (const {target} of sources)
@@ -273,6 +273,15 @@ window.ClinicalExport = (() => {
       dialog.append(details);
     } else dialog.append(el("p",counts));
 
+    const names=el("input");
+    names.type="checkbox";
+    if (customNames.length) {
+      const label=el("label"), list=el("details");
+      label.append(names,"列出自填藥名與手術名稱");
+      list.append(el("summary","核對自填名稱（"+customNames.length+" 項）"),
+        ...customNames.map(name=>el("div",name)));
+      dialog.append(list,label,el("p","預設以代稱顯示。勾選前請確認自填名稱不含個資。"));
+    }
     const dates=el("input"),datesLabel=el("label"),download=el("button","下載單檔網頁");
     dates.type="checkbox";
     datesLabel.append(dates,"另外列出實際日期");
@@ -302,7 +311,7 @@ window.ClinicalExport = (() => {
     const index=()=>select.selectedIndex;
     function lock(value) {
       busy=value;
-      dates.disabled=edit.disabled=download.disabled=select.disabled=busy;
+      names.disabled=dates.disabled=edit.disabled=download.disabled=select.disabled=busy;
       back.disabled=busy || index()<=0;
       next.disabled=busy || index()>=items.length-1;
       undo.disabled=busy || !original || !masks[index()]?.length;
@@ -452,7 +461,7 @@ window.ClinicalExport = (() => {
         }
         const pages=rows.map(row=>({...row,images:row.images.flatMap(image=>rendered.get(image))}));
         if (!dialog.open || !valid()) return dialog.close();
-        const blob=build(pages,dates.checked,{css:[paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend});
+        const blob=build(pages,dates.checked,{css:[paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
         const link=el("a"); link.download=filename;link.href=URL.createObjectURL(blob);
         document.body.append(link);link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);

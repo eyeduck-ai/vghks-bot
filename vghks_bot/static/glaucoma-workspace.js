@@ -52,7 +52,8 @@
     document.title = title+" · VGHKS-bot 離線版";
     $("#toolSelectedCount").textContent = (ivi ? current.retina_count : current.count)+" 位病人";
     summary.textContent = ivi ? "原檔唯讀 · 核對變更僅保留到結束程式" :
-      (current.demo ? "合成示範" : "本機 ZIP") + " · 唯讀" +
+      (current.demo ? "合成示範" : "本機 ZIP") +
+      (current.retina_count ? " · 原檔唯讀，補登僅保留至結束程式" : " · 唯讀") +
       (current.partial ? " · " + current.partial + " 位有缺漏或已略過" : "");
     toggle.textContent = ivi ? "切換至青光眼分析" : "切換至 IVI 分析";
     toggle.setAttribute("aria-controls",ivi ? frame.id : retina.id);

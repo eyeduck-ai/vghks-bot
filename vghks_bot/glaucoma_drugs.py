@@ -69,6 +69,15 @@ _ACETAZOLAMIDE = re.compile(
 )
 
 
+def formulation(drug):
+    return {"drug": drug, "mechanisms": [key for key, _ in _FORMULATIONS[drug]],
+            "ingredients": [name for _, name in _FORMULATIONS[drug]], "oral": drug == "Acetazolamide"}
+
+
+def drug_options():
+    return [formulation(drug) for drug in _FORMULATIONS]
+
+
 def _product(row):
     name = norm(row.get("name") or "").upper().replace("_", " ")
     name = re.sub(r"TAFLOTAN[\s‐–—-]+S\b", "TAFLOTAN-S", name)
@@ -197,9 +206,7 @@ def medications(soap: dict, day: str) -> list[dict]:
         days = (int(match[1]) or None) if match else None
         start, end, period = _period(row, structure, day, days)
         result.append({
-            "drug": drug, "name": row.get("name") or "", "row_index": index,
-            "mechanisms": [key for key, _ in _FORMULATIONS[drug]],
-            "ingredients": [name for _, name in _FORMULATIONS[drug]], "oral": oral,
+            **formulation(drug), "name": row.get("name") or "", "row_index": index,
             "eye": eye, "frequency": row.get("frequency") or "",
             "start": start, "end": end, "days": days,
             "chronic": row.get("prescription_type") == "chronic",

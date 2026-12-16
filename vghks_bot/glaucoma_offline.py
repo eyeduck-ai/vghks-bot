@@ -7,8 +7,9 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__
+from . import __version__, glaucoma_manual
 from .downloads import filename as download_filename
+from .glaucoma import annotate
 from .glaucoma_archive import GlaucomaArchive
 from .retina_workbench import RetinaWorkbench
 from .server import STATIC, WORKSPACE_ASSETS, Handler, LocalServer
@@ -20,7 +21,7 @@ ASSETS = frozenset({
     "/utility-dock.js", "/utility-dock.css", "/clinical-image-viewer.js", "/clinical-timeline.js",
     "/retina.js", "/retina-shell.js", "/retina-export.js", "/retina.css", "/retina-gallery.css",
     "/retina-paper.css", "/retina-trend.css", "/retina-trend.js",
-    "/soap-view.js", "/retina-shell.css", "/glaucoma.js", "/glaucoma.css",
+    "/soap-view.js", "/retina-shell.css", "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css",
     "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
     "/glaucoma-export.js", "/glaucoma-paper.css",
     "/glaucoma-trend.js", "/glaucoma-trend.css", "/glaucoma-workspace.js",
@@ -93,6 +94,7 @@ class Offline:
             if self.archive:
                 self.archive.close()
             self.archive = new
+            self.manual = {}
             self.context = secrets.token_urlsafe(24)
             self.account = secrets.token_hex(16)
             self.cohort = secrets.token_hex(16)
@@ -110,6 +112,7 @@ class Offline:
     def close(self):
         with self.lock:
             self.stopped.set()
+            self.manual.clear()
             self.archive.close()
         if self.retina:
             self.retina.stop(wait=True)
@@ -196,10 +199,18 @@ class ViewerHandler(Handler):
                 return self.reply(404, {})
             mrn = values.get("mrn")
             if path == base + "status":
-                self.reply(200, {"members": app.archive.members, "online": False,
+                members = [{**row, "data_revision": app.manual[row["mrn"]]["version"]}
+                           if row["mrn"] in app.manual else row for row in app.archive.members]
+                self.reply(200, {"members": members, "online": False,
                                  "queue": {"state": "idle", "pending": []}})
-            elif path == base + "read":
-                self.reply(200, app.archive.read(mrn))
+            elif path == base + "read" or (app.retina and path == base + "save"):
+                course = app.archive.read(mrn)
+                scope = (app.context, app.account, app.cohort, mrn)
+                document = app.manual.get(mrn, {})
+                if path == base + "save":
+                    document = glaucoma_manual.changed(scope, document, values)
+                    app.manual[mrn] = document
+                self.reply(200, annotate(course, scope, document, app.retina is not None))
             elif path == base + "soap":
                 self.reply(200, app.archive.soap(mrn, values.get("visit_id"), values.get("updated_at")))
             else:

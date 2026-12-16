@@ -72,7 +72,11 @@ def self_test(app):
         mrn = member["mrn"]
         data = app.archive.read(mrn)
         reports = [r for day in data["dates"] for r in day["reports"]]
-        ok &= {r["kind"] for r in reports} == {"oct", "vf", "color"}
+        expected = {"oct", "vf", "color"}
+        if mrn == "DEMO2":
+            expected.add("pachometry")
+            ok &= {e["kind"] for d in data["dates"] for e in d["events"]} == {"iridotomy", "trabeculectomy"}
+        ok &= {r["kind"] for r in reports} == expected
         ok &= any(m["chronic"] and m["end"] for m in data["medications"])
         ok &= any(m["exam"].startswith("IOP") for d in data["dates"] for m in d["measurements"])
         for report in reports:

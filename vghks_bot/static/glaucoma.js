@@ -10,7 +10,7 @@
   const source = $("#g-source"), body = $("#g-body"), range = $("#r-range");
   const compact = matchMedia("(max-width:1023px)");
   const timeline = $("#g-timeline"), graph = $("#g-trend"), filters = $("#g-filters");
-  const kinds = {oct:"OCT", vf:"VF", color:"Color"};
+  const kinds = GlaucomaTrend.labels;
   const labels = {running:"更新中", queued:"等候中", paused:"暫停", interrupted:"已中斷",
     partial:"部分完成", failed:"未完成", cancelled:"已停止", completed:"已完成", skipped:"已略過", idle:""};
   const embedded = window.parent !== window;
@@ -19,7 +19,7 @@
   const views = state.views ??= new Map();
   let config, queue, online = false, timer, loading = false, retry = false, commandSeq = 0;
   let people = new Map(), current = "", generation = 0, revision, course, view, trend, gallery;
-  let picks, exporting = false;
+  let picks, editor, exporting = false;
   let modalTicket = 0, pending = false, preferred = query.get("focus") || state.current;
   const rowCache = new Map(), patientRows = new Map();
 
@@ -233,6 +233,8 @@
     if (current !== mrn || !mrn) {
       ++generation; current = state.current = mrn;
       revision = null; loading = pending = false;
+      editor = null;
+      $("#g-saved").hidden = true;
       source.close(); range.close(); $(".r-proof")?.close(); error();
       picks = null; $("#g-output").hidden = true;
       trend?.destroy(); trend = course = null;
@@ -249,6 +251,7 @@
       view = views.get(mrn);
       view.collapsed ??= new Set();
       view.expanded ??= new Set();
+      view.eventDrafts ??= new Map();
       for (const input of all("#g-kinds input")) input.checked = input.value==="images" ? view.images : !view.hidden.has(input.value);
       filters.elements.start.value = view.start; filters.elements.end.value = view.end;
       progress(); load(true);
@@ -265,10 +268,9 @@
     try {
       const result = await api("read",{mrn:current});
       if (ticket !== generation || current !== result.mrn) return;
+      if (!first && source.open) {pending = true; return;}
       revision = token; course = result;
       $("#g-toolbar").hidden = false;
-      $("#g-history").disabled = !course.dates.some(day => day.visits.length);
-      $("#g-issues").textContent = course.issues.join(" ");
       if (busy) busy.remove();
       render();
       if (first) window.scrollTo(0,scroll);
@@ -285,12 +287,14 @@
     const {start,end,eye} = view;
     const matches = side => eye === "OU" || !side || side === "OU" || side === eye;
     const dates = course.dates.filter(d => (!start || d.date >= start) && (!end || d.date <= end))
-      .map(d => ({...d,measurements:d.measurements.filter(m => matches(m.side))}))
-      .filter(d => d.measurements.length || d.reports.length || d.visits.length);
+      .map(d=>({...d,measurements:d.measurements.filter(m=>matches(m.side)),
+        events:(d.events || []).filter(event=>matches(event.eye))}));
     const medications = course.medications.filter(m => matches(m.eye) &&
       ((!start || m.date >= start) && (!end || m.date <= end) ||
        (!start || (m.end || m.start) >= start) && (!end || m.start <= end)));
-    return {dates,medications,start,end};
+    const issued = new Set(medications.map(m=>m.date));
+    return {dates:dates.filter(d=>d.measurements.length || d.reports.length || d.visits.length ||
+      d.events.length || issued.has(d.date)),medications,start,end};
   }
   function switchMode(mode, date) {
     if (!course) return;
@@ -457,7 +461,7 @@
       render();
       timeline.querySelector('[data-fold="'+col+'"]')?.focus({preventScroll:true});
     },"rt-column-head");
-    label.append(el("span",kinds[col],"rt-caption"));
+    label.append(el("span",small && col==="pachometry" ? "Pach" : kinds[col],"rt-caption"));
     label.dataset.fold = col;
     label.title = title+(col==="oct" ? "　Microsonography" : "");
     label.setAttribute("aria-label",title);
@@ -468,9 +472,16 @@
     return {key:col,caption:kinds[col],collapsed:small,head:cell};
   }
   function render() {
+    $("#g-add").hidden = !course.can_edit;
+    const manualCount = GlaucomaEvents.manual(course).length;
+    $("#g-manual").hidden = !manualCount;
+    $("#g-manual").textContent = "手動紀錄 "+manualCount;
+    $("#g-history").disabled = !course.dates.some(day=>day.visits.length);
+    $("#g-issues").textContent = course.issues.join(" ");
     const data = filtered(), chart = view.mode === "trend";
+    const eventCount = course.dates.reduce((n,d)=>n+(d.events?.length || 0),0);
     $("#r-summary").textContent = course.dates.length ? course.dates.length + " 日 · " +
-      course.dates.reduce((n,d) => n+d.reports.length,0)+" 份報告 · "+course.medications.length+" 筆處方" : "";
+      course.dates.reduce((n,d) => n+d.reports.length,0)+" 份報告 · "+course.medications.length+" 筆處方"+(eventCount ? " · "+eventCount+" 筆處置" : "") : "";
     for (const tab of tabs) {
       const active = tab.dataset.view===view.mode;
       tab.setAttribute("aria-selected",String(active));
@@ -489,13 +500,16 @@
     graph.hidden = !chart;
     $("#g-output").hidden = chart;
     // Report selections are also editable from a trend marker.
-    const columns = Object.keys(kinds).filter(kind => !view.hidden.has(kind));
+    // Don't reserve an empty fourth column for charts with no corneal thickness reports.
+    const pachometry = course.dates.some(d=>d.reports.some(r=>r.kind==="pachometry"));
+    $("#g-kinds [value=pachometry]").parentElement.hidden = !pachometry;
+    const columns = Object.keys(kinds).filter(kind=>!view.hidden.has(kind) && (kind!=="pachometry" || pachometry));
     const expanded = columns.filter(col=>!view.collapsed.has(col));
     const dates = data.dates.filter(d => !view.images || d.reports.some(r => expanded.includes(r.kind)));
     picks = GlaucomaExport.selection(course,{dates,medications:data.medications},view);
     if (chart) {
       if (trend) trend.update(data);
-      else trend = GlaucomaTrend.mount(graph,data,{report:openReport,soap:openSoap,day:date=>switchMode("timeline",date)},view.trend);
+      else trend = GlaucomaTrend.mount(graph,data,{report:openReport,soap:openSoap,event:openEvent,day:date=>switchMode("timeline",date)},view.trend);
       return;
     }
     const reports = dates.filter(day=>!view.folded.has(day.date)).flatMap(day=>day.reports)
@@ -584,10 +598,8 @@
       link.classList.toggle("rt-closed",view.collapsed.has(col));
       links.append(link);
     }
-    if (links.childElementCount) section.querySelector(".rt-rail").append(links);
-    // All three exams cover both eyes. The two eye labels belong to the
-    // readings, so they share a horizontal strip independent of exam columns.
-    const values = el("div",null,"g-values g-strip");
+    const rail = section.querySelector(".rt-rail");
+    const values = el("div",null,"g-values");
     for (const eye of ["OD","OS","OU",""]) {
       const readings = day.measurements.filter(m => m.side === eye);
       if (!readings.length) continue;
@@ -609,7 +621,8 @@
       group.append(items);
       values.append(group);
     }
-    if (values.childElementCount) section.append(values);
+    if (values.childElementCount) rail.append(values);
+    if (links.childElementCount) rail.append(links);
     if (columns.some(col=>available.has(col) && !view.collapsed.has(col))) {
       columns.forEach((col,index)=>{
         const small = view.collapsed.has(col);
@@ -618,7 +631,7 @@
         cell.dataset.column = col;
         cell.setAttribute("aria-label",kinds[col]);
         if (small && available.has(col)) {
-          const open = button(kinds[col],()=>jumpToExam(day.date,col),"rt-open-column");
+          const open = button(col==="pachometry" ? "Pach" : kinds[col],()=>jumpToExam(day.date,col),"rt-open-column");
           open.title = "展開 "+day.date+" "+kinds[col]+" 欄";
           cell.append(open);
         } else if (!small) {
@@ -631,13 +644,32 @@
         section.append(cell);
       });
     }
+    function selectable(item,control) {
+      const pair = el("div",null,"g-entry");
+      pair.append(check("勾選 "+day.date+" "+GlaucomaEvents.title(item),"event",item.id),control);
+      return pair;
+    }
+    if (day.events.length) {
+      const events = el("div",null,"g-events g-strip");
+      for (const event of day.events) {
+        const item = button("",()=>openEvent(event),"g-procedure");
+        item.append(el("small",GlaucomaEvents.origin(event)),el("strong",GlaucomaEvents.title(event)));
+        item.setAttribute("aria-haspopup","dialog");
+        events.append(selectable(event,item));
+      }
+      section.append(events);
+    }
     if (meds.length) {
       const list = el("div",null,"g-meds g-strip");
-      list.append(check("選取 "+day.date+" 開立藥物","meds",day.date));
-      for (const med of meds.sort(GlaucomaTrend.compareDrugs)) {
-        const item = button("",()=>openSoap(med.visit_id),"g-rx");
-        item.append(el("span","開立"),el("strong",GlaucomaTrend.rxLabel(med)),GlaucomaTrend.badges(med));
-        item.title = GlaucomaTrend.rxTitle(med); list.append(item);
+      if (meds.some(m=>!m.manual)) list.append(check("選取 "+day.date+" 的 SOAP 藥物","meds",day.date));
+      const sorted = meds.sort((a,b)=>Number(!!a.manual)-Number(!!b.manual) || GlaucomaTrend.compareDrugs(a,b));
+      for (const med of sorted) {
+        const item = button("",()=>med.manual ? openEvent(med) : openSoap(med.visit_id),"g-rx");
+        if (!med.manual) item.append(el("span","開立"));
+        item.append(el("strong",GlaucomaTrend.rxLabel(med)),GlaucomaTrend.badges(med));
+        item.title = GlaucomaTrend.rxTitle(med,String,!med.manual);
+        item.setAttribute("aria-haspopup","dialog");
+        list.append(med.manual ? selectable(med,item) : item);
       }
       section.append(list);
     }
@@ -678,6 +710,9 @@
       else {
         const img = el("img");
         img.loading = "lazy"; img.decoding = "async"; img.alt = report.name;
+        if (report.kind==="vf") img.onload = ()=>{
+          main.classList.toggle("g-landscape",img.naturalWidth>=img.naturalHeight);
+        };
         img.onerror = () => {if (main.firstElementChild === img) main.textContent = "預覽無法讀取 · 查看報告";};
         img.src = asset(report,file,true);
         main.replaceChildren(img);
@@ -721,19 +756,65 @@
     ++modalTicket;
     gallery?.dispose(); gallery = null;
     body.replaceChildren();
-    source.classList.remove("g-date-dialog");
+    source.classList.remove("g-date-dialog","g-event-dialog");
+    editor = null;
     $("#g-title").textContent = title;
-    source.showModal();
+    if (!source.open) source.showModal();
     body.scrollTop = 0;
     return modalTicket;
   }
+  source.oncancel = event=>{
+    if (editor?.locked()) event.preventDefault();
+    else editor?.discard();
+  };
   source.onclose = () => {
     if (source.open) return;
+    editor = null;
     ++modalTicket;
     gallery?.dispose(); gallery = null;
     body.replaceChildren();
     if (pending && current && !loading) load();
   };
+  $("#g-add").onclick = ()=>openEvent();
+  $("#g-manual").onclick = ()=>{
+    openSource("手動紀錄");
+    source.classList.add("g-event-dialog");
+    GlaucomaEvents.list(body,course,openEvent);
+    body.querySelector("button")?.focus();
+  };
+  function openEvent(item) {
+    const editable = course.can_edit && (!item || item.manual);
+    const ticket = openSource(!item ? "新增事件" : editable ? "編輯手動紀錄" : "事件來源");
+    source.classList.add("g-event-dialog");
+    if (!editable) return GlaucomaEvents.details(body,item);
+    const mrn = current, snapshot = course;
+    const valid = ()=>source.open && ticket===modalTicket && mrn===current && people.has(mrn) &&
+      snapshot===course && (!embedded || window.frameElement?.isConnected);
+    editor = GlaucomaEvents.editor(body,{
+      item,course,today:config.today,temporary:!!config.retina_count,drafts:view.eventDrafts,
+      close:()=>source.close(),
+      async submit(change,version) {
+        if (!valid()) throw new Error("病人或病程已切換，請重新核對。");
+        let result;
+        try {
+          result = await api("save",{mrn,manual_version:version,change});
+        } catch (error) {
+          if (valid()) pending = true; // Re-read on close, never reissue a failed write.
+          throw error;
+        }
+        if (!valid() || result.mrn!==mrn) return;
+        course = result;
+        source.close();
+        render();
+        const status = $("#g-saved");
+        status.hidden = false;
+        const message = change.type==="delete" ? "已刪除手動紀錄" : "已儲存 "+change.date+" 的手動紀錄";
+        status.textContent = message+(config.retina_count ? "（僅限本次檢閱）" : "");
+        if (change.date && view.mode==="timeline" && !rowCache.has(change.date))
+          status.textContent += "。目前篩選未顯示該日，可從「手動紀錄」查看。";
+      }
+    });
+  }
   async function loadSoap(visit,ticket,target,rxPeriod = "") {
     const busy = ClinicalUI.loading("讀取病歷");
     target.append(busy);
@@ -863,7 +944,11 @@
       } else img.src = url;
     });
   }
-  $("#g-close").onclick = () => source.close();
+  $("#g-close").onclick = ()=>{
+    if (editor?.locked()) return;
+    editor?.discard();
+    source.close();
+  };
 
   const form = range.querySelector("form");
   const from = form.elements.start, to = form.elements.end;
