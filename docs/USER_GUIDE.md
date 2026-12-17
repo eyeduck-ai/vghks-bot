@@ -109,7 +109,7 @@ SOAP 依 A+P、O、S 排列，另有診斷、藥囑、醫囑與原文。院方�
 3. **比較影像。** 同日有多份 VF 時，每份各有一張報告卡。可在卡片翻閱附件，點縮圖後放大、查看報告文字或另開原檔。從同日或不同日期勾「加入比較」，再開「檔案比較」。PDF 縮圖只預覽首頁。按日期旁的「當日 SOAP」查看原文，同日多次門診可分別開啟。按頁籤右側的「歷次病歷」可依日期展開各次 SOAP。
 4. **核對用藥。** 時間軸只列當日開立的藥物，趨勢圖才顯示期間。系統逐次比對 SOAP 藥囑的英文藥名、可辨識的中文品名、院內藥碼及健保碼。一般處方從就診當日算第 1 天，依天數估算迄日。慢箋採該筆藥囑對應的起迄日，不以單次天數乘上假定次數。期限未明時僅標記開立日，重疊處方各自保留。**處方期間不代表實際領藥、持續使用或停藥日期。** 缺漏、未列入辨識的品項與病歷敘述請回看 SOAP。
 5. **核對處置。** 點當日的處置或趨勢圖標記，查看日期、眼別和來源。只從已完成且有執行日的眼科門診醫囑辨識 Iridotomy，從有手術日且手術名稱或標題明列 Trabeculectomy 的手術清單辨識該手術。排程、SOAP 病史與 PDF 內文不作為辨識依據，未出現標記時仍可核對原始紀錄。
-6. **手動補登。** 在「歷次病歷」旁按「新增事件」，選「藥物」或「手術／處置」。藥名可從清單選取或自行輸入。自填時可選一或兩種機轉，期限未明時將結束日期留空。Isobide 和 Mannitol 目前未納入自動辨識，可自填。手術可選 Iridotomy、Trabeculectomy 或「其他」並填寫名稱。儲存前請核對日期及眼別，避免和自動紀錄重複。
+6. **手動補登。** 在「歷次病歷」旁按「新增事件」，選「藥物」或「手術／處置」。藥名可從清單選取或自行輸入。自填時可選一或兩種機轉，期限未明時將結束日期留空。選擇 Isobide 或 Mannitol 時會顯示院內品名，眼別自動停用。手術可選 Iridotomy、Trabeculectomy 或「其他」並填寫名稱。儲存前請核對日期及眼別，避免和自動紀錄重複。
 7. **修改補登。** 點時間軸、趨勢圖的手動項目，或從「手動紀錄」選取，可編輯或確認刪除。主程式將手動紀錄保存在本機此帳號，同一病人在不同清單共用。清除下載快取仍會保留，原始醫囑和病歷不變。唯讀模式不能編輯。
 
 #### 輸出青光眼研討報告
@@ -132,9 +132,19 @@ SOAP 依 A+P、O、S 排列，另有診斷、藥囑、醫囑與原文。院方�
 | β-blocker 藍色 | Mikelan LA、Timoptol XE | Azarga、Combigan、Cosopt、Duotrav、Xalacom |
 | α-agonist 玫瑰色 | Alphagan P | Combigan、Simbrinza |
 | CAI 青綠色 | Azopt、Trusopt、口服 Acetazolamide | Azarga、Cosopt、Simbrinza |
+| 高滲透壓藥物 淡陶色 | Isobide 內用液、Mannitol 注射液 | — |
 | 其他 灰藍色 | Eybelis（EP2）、Pilocarpine（縮瞳劑） | — |
 
-目前比對 21 個點眼品項，另列藥名與口服途徑均明確的 Acetazolamide。口服藥在 OD、OS 都看得到，不指定眼別，用途請回看病歷。僅憑 ATC 前綴不會列入，Miostat、Eyehelp 與 O.N.S.D. 暫未列入。
+**高滲透壓藥物**　依[高榮藥品辨識查詢系統](https://www2.vghks.gov.tw/DIWEB/DIQuery.jsp?value%28hid%29=1A0)的「英文藥名一」及品項代碼比對。兩者不分眼，在 OD、OS、OU 都看得到。點處方可核對當次 SOAP，實際用途請查病歷。
+
+| 顯示名稱 | 英文藥名一 | 院內藥碼 | 健保碼 |
+| --- | --- | --- | --- |
+| Isobide | Isosorbide Solution 70% 1ml | 11405 | BC12963177 |
+| Mannitol | Anol Inj 20% 100ml(Mannitol) | 11423 | AC42601255 |
+
+院內另有近同名錠劑 IsoBIDE Tab 10mg（07331），不列入青光眼分析。只有簡稱、缺少可核對的品項代碼時不自動列入。手動補登前請先核對有無相同日期的自動紀錄。
+
+另外比對 21 個點眼品項，以及藥名與口服途徑均明確的 Acetazolamide。口服藥不分眼。僅憑 ATC 前綴不會列入，Miostat、Eyehelp 與 O.N.S.D. 暫未列入。
 
 點眼藥分組依院內品項成分及[青光眼藥物分類表](https://nclhealthandcare.org.uk/wp-content/uploads/2025/04/11_Glaucoma_prescribing_guideline.pdf#page=3)。Eybelis 的成分依 [ATC S01EX06](https://atcddd.fhi.no/atc_ddd_index/?code=S01EX06) 歸在「其他」。口服 Acetazolamide 的分類與適應症可查閱 [DailyMed 藥品資料](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=07fd0bde-8f7c-47d2-9e81-2c1eee259fa6)。
 

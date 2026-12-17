@@ -12,11 +12,13 @@ window.GlaucomaTrend = (() => {
   }
   const classes = new Map([
     ["prostaglandin","Prostaglandin"], ["beta","β-blocker"], ["alpha","α-agonist"],
-    ["cai","CAI"], ["other","其他"]
+    ["cai","CAI"], ["hyperosmotic","高滲透壓藥物"], ["other","其他"]
   ]);
   const classOrder = [...classes.keys()];
   const classKeys = m => m.mechanisms?.length ? m.mechanisms.filter(key => classes.has(key)) : ["other"];
-  const routeLabel = m => m.oral ? "口服" : eyeLabel(m.eye);
+  // An eye does not apply to a systemic drug. Keep unknown eye-drop routes distinct.
+  const routeLabel = (m, unknown = "眼別未明") =>
+    m.oral ? "口服" : m.mechanisms?.includes("hyperosmotic") ? "" : m.eye || unknown;
   const classLabel = (key, m) => key !== "other" ? classes.get(key) :
     m.drug === "Eybelis" ? "其他 · EP2" : m.drug === "Pilocarpine" ? "其他 · 縮瞳劑" : "其他";
   function badges(m) {
@@ -56,7 +58,7 @@ window.GlaucomaTrend = (() => {
   function prescriptionTracks(items, x) {
     const latest = new Map(), runs = [], tracks = [];
     for (const item of [...items].sort((a,b) => a.m.start.localeCompare(b.m.start))) {
-      const {m} = item, route = m.oral ? "oral" : m.eye;
+      const {m} = item, route = routeLabel(m,"");
       const previous = latest.get(route);
       if (m.end && previous && dayNumber(m.start) - dayNumber(previous.end) <= 7) {
         previous.items.push(item);
@@ -479,10 +481,10 @@ window.GlaucomaTrend = (() => {
               bar.classList.toggle("gt-covered",intersects(m,selected.date));
               if (joined) bar.append(svg("rect",{class:"gt-part",y:-9,width:size,height:18,rx:2}));
               else bar.append(...bands);
-              const tag = rxTag(m), route = m.oral ? "口服" : m.eye || "?";
+              const tag = rxTag(m), route = routeLabel(m,"?");
               const full = [route,tag].filter(Boolean).join(" ");
               const short = tag || route;
-              if (size >= short.length*8+12) text(bar,size/2,4,size >= full.length*8+12 ? full : short);
+              if (short && size >= short.length*8+12) text(bar,size/2,4,size >= full.length*8+12 ? full : short);
             }
           }
         }
@@ -576,5 +578,5 @@ window.GlaucomaTrend = (() => {
     update(data);
     return {update, destroy() {observer.disconnect(); windowControl.destroy(); view.remove();}};
   }
-  return {mount, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label};
+  return {mount, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
 })();

@@ -270,6 +270,10 @@ def viewer(page, preview):
     expect(vf).to_have_count(2)
     expect(find(".rt-column-head .rt-caption")).to_have_text(["OCT", "VF", "Color", "Pachometry"])
     expect(find(".g-cell[data-column=pachometry] .g-photo")).to_have_count(1)
+    systemic = find(".g-rx").filter(has_text="高滲透壓藥物")
+    expect(systemic).to_have_count(2)
+    assert all(not any(side in text for side in ("OD", "OS", "OU", "眼別未明"))
+               for text in systemic.all_text_contents())
     entries = find(".g-procedure")
     expect(entries).to_have_count(2)
     for label, source in [("Iridotomy", "醫囑"), ("Trabeculectomy", "手術紀錄")]:
@@ -281,6 +285,15 @@ def viewer(page, preview):
         find("#g-close").click()
     capture(page, preview, "special-events")
     find("#g-trend-tab").click()
+    find('.gt-class-filter[data-mechanism="hyperosmotic"]').click()
+    for eye in ("OS", "OD", "OU"):
+        find(f'#g-toolbar [data-eye="{eye}"]').click()
+        expect(find(".gt-rx")).to_have_count(2)
+    capture(page, preview, "hyperosmotic")
+    for drug, name in [("Isobide", "Isosorbide Solution 70% 1ml"), ("Mannitol", "Anol Inj 20% 100ml(Mannitol)")]:
+        find(f'.gt-rx[data-drug="{drug}"]').click()
+        expect(find("#g-body .soap-view")).to_contain_text(name)
+        find("#g-close").click()
     find('.gt-report[data-kind="pachometry"]').click()
     expect(images).to_have_count(2)
     find("#g-close").click()

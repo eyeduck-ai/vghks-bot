@@ -39,7 +39,7 @@ def _glaucoma_soap(case):
     lines = ["合成示範，僅供介面測試"]
     rows, periods = [], []
 
-    def add(name, route, frequency="", *, days=28, cycles=1):
+    def add(name, route, frequency="", *, days=28, cycles=1, liquid=False):
         period = None
         if cycles > 1:
             end = case.visit_date + timedelta(days=days * cycles - 1)
@@ -49,6 +49,8 @@ def _glaucoma_soap(case):
                 case.visit_date, end, 0, raw_text=notice, printed_period_count=cycles))
             lines.append(notice)
         dose, unit, quantity = ("", "TAB", "") if route == "PO" else ("1", "DROP", "1")
+        if liquid:
+            dose, unit, quantity = "", "ML", ""
         text = " ".join(filter(None, (name, dose, unit if dose else "", route, frequency, f"{days} 天")))
         lines.append(text)
         rows.append(m.SoapMedication(name, dose, unit, route, frequency, str(days), quantity, raw_text=text,
@@ -58,12 +60,16 @@ def _glaucoma_soap(case):
     if case.visit_date == _FOLLOWUP:
         if case.mrn == "DEMO1":
             add("Eybelis", "OS", "QD")
+        if case.mrn == "DEMO2":
+            add("Anol Inj 20% 100ml(Mannitol)", "IV", days=1, liquid=True)
         add("Cosopt", "OU", "BID", cycles=3)
     else:
         add("Xalatan", "OU", "HS")
         if case.mrn == "DEMO1":
             add("Acetazolamide 250mg Tab", "PO", days=7)
             add("Alphagan P", "OD", "BID", cycles=2)
+        if case.mrn == "DEMO2":
+            add("Isosorbide Solution 70% 1ml", "PO", days=7, liquid=True)
     return m.SoapRecord(case, ("\n".join(lines),), medications=tuple(rows), present_sections=("MEDICATIONS",),
                         chronic_prescription_periods=tuple(periods))
 

@@ -132,6 +132,7 @@ class GlaucomaTests(unittest.TestCase):
         edited = self.save_event(changed, {**request, "id": manual["id"], "drug": "Isobide", "oral": True,
                                           "mechanisms": ["other"], "date": "2024-02-28", "end": "2024-02-29"})
         oral, = [row for row in edited["medications"] if row.get("manual")]
+        self.assertEqual(oral["mechanisms"], ["hyperosmotic"])
         self.assertEqual((oral["drug"], oral["eye"], oral["id"], oral["end"]),
                          ("Isobide", "", manual["id"], "2024-02-29"))
         added = self.save_event(edited, {"type": "surgery", "kind": "other", "label": "合成手術",
@@ -194,11 +195,20 @@ class GlaucomaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已變更"):
             handle(other, "save", {**scope, "change": change, "manual_version": initial["manual_version"]})
 
+    def test_manual_hyperosmotic_never_splits_by_eye(self):
+        view = self.read()
+        for label, drug in [("Anol Inj 20% 100ml(Mannitol)", "Mannitol"), ("自填", "自填")]:
+            view = self.save_event(view, {"type": "medication", "drug": label, "eye": "OS", "date": self.day,
+                                          "mechanisms": ["other" if label != drug else "hyperosmotic"]})
+            item, = [m for m in view["medications"] if m["drug"] == drug]
+            self.assertEqual((item["eye"], item["mechanisms"], item["oral"]), ("", ["hyperosmotic"], False))
+
     def test_manual_validation_and_read_only_do_not_write(self):
         original = self.read()
         drug = {"type": "medication", "date": self.day, "drug": "自填"}
         for invalid in (None, {"type": "delete"}, {"drug": ""}, {"eye": "R"}, {"date": "2025-02-29"},
                         {"end": "0001-01-01"}, {"mechanisms": ["beta", "beta"]}, {"mechanisms": ["test"]},
+                        {"mechanisms": ["hyperosmotic", "other"]},
                         {"mechanisms": [{}]}, {"oral": 1}, {"frequency": "x" * 41}, {"detail": "a" * 501},
                         {"type": "surgery", "kind": "other", "label": " "}, {"type": "surgery", "kind": "bad"}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):

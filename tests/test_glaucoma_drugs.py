@@ -190,6 +190,63 @@ class GlaucomaDrugTests(unittest.TestCase):
             self.assertEqual(row["mechanisms"], ["cai"])
             self.assertEqual(row["ingredients"], ["Acetazolamide"])
 
+    def test_hyperosmotic_products_from_sdk_printout_keep_their_rows_and_dates(self):
+        header = "藥"+"\u3000"*12+"  名\u3000劑量\u3000 單位 途徑 頻次   天數  總發藥量"
+        solution = "Isosorbide Solution 70% 1ml"
+        injection = "Anol Inj 20% 100ml(Mannitol)"
+        block = "\n".join([
+            header,
+            f"{solution:<32}{'1':<7}{'ML':<5}{'PO':<5}{'BID':<7}{'7':<6}1.00",
+            f"{'IsoBIDE Tab 10mg':<32}{'1':<7}{'TAB':<5}{'PO':<5}{'QD':<7}{'7':<6}1.00",
+            f"{injection:<32}{'1':<7}{'ML':<5}{'IV':<5}{'STAT':<7}{'1':<6}1.00",
+        ])
+        rows, _, issues = parse_soap_medications([block])
+        self.assertEqual((len(rows), issues), (3, ()))
+        data = {"soap_structure": {"blocks": [block], "medications": to_jsonable(rows)}}
+        before = copy.deepcopy(data)
+        oral, iv = medications(data, DAY)
+        self.assertEqual((oral["drug"], oral["name"], oral["row_index"], oral["oral"], oral["end"]),
+                         ("Isobide", solution, 0, True, "2026-09-27"))
+        self.assertEqual((iv["drug"], iv["name"], iv["row_index"], iv["oral"], iv["end"]),
+                         ("Mannitol", injection, 2, False, DAY))
+        self.assertEqual((oral["ingredients"], iv["ingredients"]), (["Isosorbide"], ["Mannitol"]))
+        for rx in (oral, iv):
+            self.assertEqual((rx["eye"], rx["mechanisms"], rx["start"]), ("", ["hyperosmotic"], DAY))
+        self.assertEqual(data, before)
+
+    def test_hyperosmotic_hospital_aliases_and_route_consistency(self):
+        candidates = [
+            {"name": "Isosorbide Solution 70％ 1mL", "route": "P.O."},
+            {"name": "施洛得內用液劑"}, {"name": "Isobide", "drug_code": "11405"}, {"nhi_code": "bc12963177"},
+            {"name": "ANOL Inj. 20% 100 mL (mannitol)", "route": "I.V."},
+            {"name": "安露注射液２００公絲/公撮"}, {"drug_code": "11423"}, {"nhi_code": "AC42601255"},
+            {"name": "Anol inj 20% 100ml", "route": "IV drip"},
+        ]
+        result = medications({"medications": candidates}, DAY)
+        self.assertEqual([r["drug"] for r in result], ["Isobide"]*4 + ["Mannitol"]*5)
+        self.assertTrue(all(not r["eye"] and not r["end"] for r in result))
+        period = {"start_date": DAY, "end_date": "2026-11-16", "printed_months": 2}
+        for drug in ("11405", "11423"):
+            row = {"name": drug, "dose": "X2", "prescription_type": "chronic", "chronic_period_index": 0}
+            rx, = medications({"medications": [row], "chronic_prescription_periods": [period]}, DAY)
+            self.assertEqual((rx["months"], rx["end"]), (2, period["end_date"]))
+            self.assertNotIn("double", rx)
+
+    def test_similar_names_contradictory_codes_and_narrative_are_not_prescriptions(self):
+        solution = "Isosorbide Solution 70% 1ml"
+        iv = "Anol Inj 20% 100ml(Mannitol)"
+        data = {"soap": solution, "soap_structure": {"assessment_plan": iv, "medications": [
+            {"name": "IsoBIDE Tab 10mg", "route": "PO"}, {"drug_code": "07331"}, {"nhi_code": "AC27438100"},
+            {"name": "Isobide", "route": "PO"}, {"name": "Isosorbide Dinitrate", "drug_code": "11405"},
+            {"name": "Isosorbide Mononitrate"}, {"name": "Isosorbide Solution 70% 10ml"},
+            {"name": solution, "nhi_code": "AC27438100"}, {"name": solution, "drug_code": "20048"},
+            {"name": solution, "route": "IV"}, {"name": iv, "route": "OD"}, {"name": iv, "route": "IVI"},
+            {"name": iv, "route": "口服"}, {"name": iv, "drug_code": "11405"},
+            {"name": "stop " + iv}, {"name": "mannitol + other"}, {"name": "other", "raw_text": solution},
+            {"name": "114050"}, {"name": "AC426012550"}, {"name": "B05BC01"}, {"name": "S01EX91"},
+        ]}}
+        self.assertEqual(medications(data, DAY), [])
+
     def test_codes_and_chinese_aliases(self):
         rows = medications({"medications": [
             {"name": "BC262604CR"}, {"name": "20642"}, {"name": "複方舒而坦眼藥水"},

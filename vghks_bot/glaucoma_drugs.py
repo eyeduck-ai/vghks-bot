@@ -37,6 +37,23 @@ _KEYS = {key.upper(): drug for drug, aliases in _PRODUCTS.items() for key in (dr
 _NAME = re.compile(r"(?<![A-Z0-9])(?:" + "|".join(
     re.escape(key) for key in sorted(_KEYS, key=len, reverse=True)) + r")(?![A-Z0-9])")
 
+# KSVGH Drug Identification System, English Drug Name 1. "Isobide" alone is
+# ambiguous: IsoBIDE Tab 10mg (07331) is a different product.
+_HYPEROSMOTIC = {
+    "Isobide": ("Isosorbide Solution 70% 1ml", "11405", "BC12963177", "施洛得內用液劑"),
+    "Mannitol": ("Anol Inj 20% 100ml(Mannitol)", "11423", "AC42601255", "安露注射液200公絲/公撮"),
+}
+
+
+def _printed(value):
+    return norm(value or "").upper().replace(" ", "").replace("_", "").replace("INJ.", "INJ")
+
+
+_HYPEROSMOTIC_NAMES = {_printed(value): drug for drug, aliases in _HYPEROSMOTIC.items() for value in aliases}
+_HYPEROSMOTIC_NAMES[_printed("Anol Inj 20% 100ml")] = "Mannitol"
+_HYPEROSMOTIC_NAMES[_printed("Isosorbide Solution 70% 1ml(Isobide)")] = "Isobide"
+
+
 # Order both halves of a fixed combination by the chart's mechanism order.
 # One prescription always stays one source row and one interval.
 _FORMULATIONS = {
@@ -60,10 +77,14 @@ _FORMULATIONS = {
     "Azopt": (("cai", "Brinzolamide"),),
     "Trusopt": (("cai", "Dorzolamide"),),
     "Acetazolamide": (("cai", "Acetazolamide"),),
+    "Isobide": (("hyperosmotic", "Isosorbide"),),
+    "Mannitol": (("hyperosmotic", "Mannitol"),),
     "Eybelis": (("other", "Omidenepag isopropyl"),),  # S01EX06, EP2 agonist
     "Pilocarpine": (("other", "Pilocarpine"),),
 }
 _ORAL = {"PO", "ORAL", "口服"}
+_INTRAVENOUS = {"IV", "IVD", "IVF", "IVPB", "IVP", "IVDRIP", "IVINF", "INTRAVENOUS",
+                "靜脈", "靜脈注射", "靜脈點滴", "靜脈輸注"}
 _ACETAZOLAMIDE = re.compile(
     r"(?:\d+(?:\.\d+)?\s*MG\s+)?ACETAZOLAMIDE(?:\s+\d+(?:\.\d+)?\s*MG)?(?:\s+TAB(?:LET)?S?\.?)?"
 )
@@ -71,11 +92,32 @@ _ACETAZOLAMIDE = re.compile(
 
 def formulation(drug):
     return {"drug": drug, "mechanisms": [key for key, _ in _FORMULATIONS[drug]],
-            "ingredients": [name for _, name in _FORMULATIONS[drug]], "oral": drug == "Acetazolamide"}
+            "ingredients": [name for _, name in _FORMULATIONS[drug]], "oral": drug in {"Acetazolamide", "Isobide"}}
 
 
 def drug_options():
-    return [formulation(drug) for drug in _FORMULATIONS]
+    options = [formulation(drug) for drug in _FORMULATIONS]
+    for item in options:
+        if item["drug"] in _HYPEROSMOTIC:
+            item["hospital_name"] = _HYPEROSMOTIC[item["drug"]][0]
+    return options
+
+
+def _hyperosmotic_product(row, route):
+    """None means unrelated. Reject conflicts without retrying as an eye drop."""
+    name = _printed(row.get("name"))
+    local, nhi = (norm(row.get(field) or "").upper() for field in ("drug_code", "nhi_code"))
+    drug = _HYPEROSMOTIC_NAMES.get(name) or _HYPEROSMOTIC_NAMES.get(local) or _HYPEROSMOTIC_NAMES.get(nhi)
+    if not drug:
+        return None
+    _, code, insurance, _ = _HYPEROSMOTIC[drug]
+    if (local and local != code) or (nhi and nhi != insurance):
+        return ""
+    # A code may disambiguate a short label, but never override a conflicting name.
+    if name and name != drug.upper() and _HYPEROSMOTIC_NAMES.get(name) != drug:
+        return ""
+    routes = _ORAL if drug == "Isobide" else _INTRAVENOUS
+    return drug if not route or route.replace(" ", "") in routes else ""
 
 
 def _product(row):
@@ -153,7 +195,7 @@ def _mark_supplies(items, rows):
     """Annotate unambiguous same-visit pairs without changing source rows or coverage."""
     groups = {}
     for item in items:
-        if item["oral"]:
+        if item["oral"] or item["drug"] in _HYPEROSMOTIC:
             continue
         if item["chronic"] and _packs(rows[item["row_index"]]) == 2:
             item["double"] = True
@@ -191,8 +233,12 @@ def medications(soap: dict, day: str) -> list[dict]:
         if not isinstance(row, dict):
             continue
         route = norm(row.get("route") or "").upper().replace(".", "")
-        oral = route in _ORAL
-        if oral:
+        drug = _hyperosmotic_product(row, route)
+        if drug is not None:
+            if not drug:
+                continue
+            eye = ""
+        elif route in _ORAL:
             # Require both an explicit oral route and an unambiguous product name.
             if not _ACETAZOLAMIDE.fullmatch(norm(row.get("name") or "").upper()):
                 continue

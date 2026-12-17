@@ -134,6 +134,7 @@ def verify(page, preview=None):
     expect(detail).to_contain_text("logMAR")
     expect(picker).to_have_value("2026-01-31")
     verify_events(page, preview)
+    verify_hyperosmotic(page, preview)
     picker.select_option("2026-01-31")
     page.get_by_label("放大時間軸").click()
     assert page.locator(".gt-scroll").evaluate("node=>node.scrollWidth>node.clientWidth")
@@ -233,6 +234,49 @@ def verify_events(page, preview):
     expect(page.locator(".gt-prescription").first).not_to_contain_text("OU")
     expect(page.locator(".gt-drug-label .gt-lane")).to_have_css("text-overflow", "ellipsis")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.evaluate("chart.update(data)")
+
+
+def verify_hyperosmotic(page, preview):
+    category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')
+    expect(category).to_be_disabled()
+    page.evaluate("""() => {
+        const rx = (drug,start,end,visit_id,oral=false) => ({
+            drug,start,end,visit_id,oral,eye:"",date:start,mechanisms:["hyperosmotic"]
+        });
+        chart.update({...data, medications:[...data.medications,
+          rx("Isobide","2026-01-01","2026-01-31","oral",true),
+          rx("Mannitol","2026-01-01","2026-01-01","first"),
+          rx("Mannitol","2026-01-03","2026-01-03","second"),
+          {...rx("客製藥物","2026-01-03","2026-02-03",""),manual:true,id:"custom"}
+        ]});
+    }""")
+    expect(page.locator(".gt-class-filter")).to_have_text([
+        "全部", "Prostaglandin", "β-blocker", "α-agonist", "CAI", "高滲透壓藥物", "其他"
+    ])
+    category.click()
+    expect(page.locator(".gt-rx-count")).to_have_text("4 筆處方")
+    expect(page.locator(".gt-rx")).to_have_count(4)
+    expect(page.locator(".gt-run")).to_have_count(0)
+    expect(page.locator(".gt-report")).to_have_count(5)
+    expect(page.locator('.gt-rx[data-drug="Isobide"]')).to_contain_text("口服")
+    expect(page.locator('.gt-rx[data-manual="true"] text')).to_have_count(0)
+    expect(page.locator('.gt-band[data-mechanism="hyperosmotic"]')).to_have_count(4)
+    bars = page.locator('.gt-rx[data-drug="Mannitol"]')
+    expect(bars).to_have_count(2)
+    for i, source in enumerate(["first", "second"]):
+        bars.nth(i).hover()
+        expect(page.locator(".gt-tip")).to_contain_text("高滲透壓藥物")
+        expect(page.locator(".gt-tip")).not_to_contain_text("口服")
+        expect(page.locator(".gt-tip")).not_to_contain_text("眼別")
+        bars.nth(i).click()
+        assert page.evaluate("opened") == source
+        expect(page.locator(".gt-prescription strong", has_text="Mannitol")).to_have_text("Mannitol")
+    expect(page.locator(".gt-prescription strong", has_text="Isobide")).to_have_text("Isobide · 口服")
+    expect(page.locator(".gt-prescription strong", has_text="客製藥物")).to_have_text("手動 · 客製藥物")
+    if preview:
+        page.screenshot(path=preview / "glaucoma-hyperosmotic.png", full_page=True)
+    category.click()
     page.evaluate("chart.update(data)")
 
 

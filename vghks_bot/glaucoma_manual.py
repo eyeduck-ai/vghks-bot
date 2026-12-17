@@ -9,7 +9,7 @@ from .glaucoma_drugs import drug_options
 
 DOCUMENT = "glaucoma_manual"
 _SURGERIES = {"iridotomy": "Iridotomy", "trabeculectomy": "Trabeculectomy"}
-_MECHANISMS = ("prostaglandin", "beta", "alpha", "cai", "other")
+_MECHANISMS = ("prostaglandin", "beta", "alpha", "cai", "hyperosmotic", "other")
 
 
 def _text(value, limit, *, required=False):
@@ -33,11 +33,13 @@ def _medication(change, start):
     end = change.get("end", "")
     if end != "" and _date(end) < start:
         raise ValueError("用藥結束日不得早於開始日。")
-    product = next((row for row in drug_options() if row["drug"].casefold() == drug.casefold()), None)
+    product = next((row for row in drug_options() if drug.casefold() in (
+        row["drug"].casefold(), row.get("hospital_name", "").casefold())), None)
     if not product:
         mechanisms, oral = change.get("mechanisms", ["other"]), change.get("oral", False)
         if (not isinstance(oral, bool) or not isinstance(mechanisms, list) or not 1 <= len(mechanisms) <= 2
-                or any(key not in _MECHANISMS for key in mechanisms) or len(set(mechanisms)) != len(mechanisms)):
+                or any(key not in _MECHANISMS for key in mechanisms) or len(set(mechanisms)) != len(mechanisms)
+                or "hyperosmotic" in mechanisms and len(mechanisms) != 1):
             raise ValueError("請核對用藥途徑及藥物機轉。")
         product = {"drug": drug, "mechanisms": sorted(mechanisms, key=_MECHANISMS.index),
                    "ingredients": [], "oral": oral}
@@ -53,7 +55,7 @@ def _event(change, key):
              "detail": _text(change.get("detail", ""), 500)}
     if change["type"] == "medication":
         event.update(_medication(change, day))
-        if event["oral"]:
+        if event["oral"] or "hyperosmotic" in event["mechanisms"]:
             event["eye"] = ""
     else:
         kind = change.get("kind")

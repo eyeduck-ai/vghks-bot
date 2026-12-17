@@ -43,7 +43,14 @@ def fixture():
                                               prescription_type="chronic", chronic_period_index=0)
                 periods = (m.SoapChronicPrescriptionPeriod(start, start+timedelta(days=83), 0),)
             text = "合成病歷 " + case.mrn + " / " + case.case_no
-            return m.SoapRecord(case, (text,), objective=text, medications=(medication,),
+            items = [medication]
+            if case.mrn == SECOND and case.case_no == "3":
+                items.extend([
+                    m.SoapMedication("IsoBIDE Tab 10mg", "", "TAB", "PO", "", "7", ""),
+                    m.SoapMedication("Isosorbide Solution 70% 1ml", "", "ML", "PO", "", "7", ""),
+                    m.SoapMedication("Anol Inj 20% 100ml(Mannitol)", "", "ML", "IV", "", "1", ""),
+                ])
+            return m.SoapRecord(case, (text,), objective=text, medications=tuple(items),
                                 chronic_prescription_periods=periods, present_sections=("MEDICATIONS",))
 
         def numeric(self, case):
@@ -216,7 +223,9 @@ def check_events(find, screenshot):
     editor.locator("[name=date]").fill("2023-03-07")
     editor.locator("[name=end]").fill("2023-03-14")
     editor.locator("[name=drug]").fill("Isobide")
-    editor.locator("[name=oral]").check()
+    expect(editor.locator("[name=oral]")).to_be_checked()
+    expect(editor.locator("[name=oral]")).to_be_disabled()
+    expect(editor.locator(".g-known")).to_contain_text("Isosorbide Solution 70% 1ml")
     expect(editor.locator("[name=eye]")).to_be_disabled()
     editor.locator("[name=frequency]").fill("BID")
     screenshot("manual-medication")
@@ -436,6 +445,16 @@ def browser_test(preview):
             find("#r-search").fill(SECOND)
             find("#r-rows button:visible").click()
             expect(find("#r-patient")).to_contain_text(SECOND)
+            expect(find(".g-rx").filter(has_text="高滲透壓藥物")).to_have_count(2)
+            find("#g-trend-tab").click()
+            find('.gt-class-filter[data-mechanism=hyperosmotic]').click()
+            for eye in ("OD", "OS", "OU"):
+                find(f'#g-toolbar [data-eye="{eye}"]').click()
+                expect(find(".gt-rx")).to_have_count(2)
+            screenshot("hyperosmotic")
+            find('.gt-rx[data-drug=Mannitol]').click()
+            expect(find("#g-body .soap-view")).to_contain_text("合成病歷 "+SECOND+" / 3")
+            find("#g-close").click()
             find("#r-search").fill("")
             find("#r-rows button").first.click()
             expect(find("#g-trend")).to_be_visible()

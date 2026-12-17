@@ -498,6 +498,10 @@ def _glaucoma(page):
             medications.push({date,start:date,end:date,drug,eye:"OD",frequency:"PRIVATE_DETAIL",mechanisms:["beta"],
                 source:"manual",manual:true,detail:"PRIVATE_NOTE",id:"PRIVATE_RX"+i,row_index:"PRIVATE_RX"+i,visit_id:""});
         }
+        for (const [i,drug] of ["Isobide","Mannitol"].entries()) {
+            medications.push({date,start:date,end:date,drug,eye:"",oral:drug==="Isobide",mechanisms:["hyperosmotic"],
+                name:"PRIVATE_FORM",row_index:1+i,visit_id:"PRIVATE_VISIT0"});
+        }
         const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
         const view = {folded:new Set(["2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
         const picks = GlaucomaExport.selection(course,course,view);
@@ -511,7 +515,7 @@ def _glaucoma(page):
         window.done = exportCourse();
         return picks.summary();
     }""")
-    assert selected == {"count": 17, "hidden": 1}
+    assert selected == {"count": 19, "hidden": 1}
     names = page.get_by_label("列出自填藥名與手術名稱")
     expect(names).not_to_be_checked()
     expect(page.locator(".r-proof")).not_to_contain_text("PRIVATE_")
@@ -541,11 +545,19 @@ def _glaucoma(page):
         "醫囑 · Iridotomy · OS", "手術紀錄 · Trabeculectomy · OD", "手動 · 其他手術 1 · OU"
     ])
     expect(page.locator(".values").first).to_contain_text("手動 · Timoptol · OD")
+    expect(page.locator('.rx [data-mechanism="hyperosmotic"]')).to_have_text(["高滲透壓藥物"] * 2)
+    expect(page.locator(".rx b", has_text="Mannitol")).to_have_text("Mannitol")
+    expect(page.locator(".rx b", has_text="Isobide")).to_have_text("Isobide · 口服")
     expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
     expect(page.locator("script[nonce]")).to_have_count(1)
     page.get_by_role("tab", name="影像時間軸").press("End")
     expect(page.locator(".gt-point")).to_have_count(4)
-    expect(page.locator(".gt-rx")).to_have_count(4)
+    expect(page.locator(".gt-rx")).to_have_count(6)
+    category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')
+    category.click()
+    expect(page.locator(".gt-rx")).to_have_count(2)
+    expect(page.locator(".gt-prescription strong")).to_have_text(["Isobide · 口服", "Mannitol"])
+    category.click()
     expect(page.locator(".gt-report")).to_have_count(4)
     expect(page.locator(".gt-event")).to_have_count(3)
     page.locator('.gt-event[data-kind="other"]').click()

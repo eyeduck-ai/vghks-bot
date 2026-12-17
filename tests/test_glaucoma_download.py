@@ -134,6 +134,11 @@ class GlaucomaDownloadTests(unittest.TestCase):
                         self.assertEqual({key for m in drugs for key in m["mechanisms"]},
                                          {"prostaglandin", "beta", "alpha", "cai", "other"})
                         self.assertEqual([m["drug"] for m in drugs if m.get("oral")], ["Acetazolamide"])
+                    if data["mrn"] == DEMO[1]:
+                        expected.extend([("Isobide", "2025-01-20", 7, False), ("Mannitol", "2025-02-25", 1, False)])
+                        self.assertCountEqual([(m["drug"], m["oral"], m["eye"]) for m in drugs
+                                               if m["mechanisms"] == ["hyperosmotic"]],
+                                              [("Isobide", True, ""), ("Mannitol", False, "")])
                     self.assertCountEqual([(m["drug"], m["end"], m["days"], m["chronic"]) for m in drugs],
                                           expected)
                     for source in [data["numeric_history"], *(r["numeric"] for r in data["visits"])]:

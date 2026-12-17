@@ -75,6 +75,8 @@ def self_test(app):
         expected = {"oct", "vf", "color"}
         if mrn == "DEMO2":
             expected.add("pachometry")
+            ok &= {m["drug"] for m in data["medications"] if m["mechanisms"] == ["hyperosmotic"]
+                   and not m["eye"]} == {"Isobide", "Mannitol"}
             ok &= {e["kind"] for d in data["dates"] for e in d["events"]} == {"iridotomy", "trabeculectomy"}
         ok &= {r["kind"] for r in reports} == expected
         ok &= any(m["chronic"] and m["end"] for m in data["medications"])

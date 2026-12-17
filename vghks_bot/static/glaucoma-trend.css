@@ -3,6 +3,7 @@
 [data-mechanism=beta] {--rx-ink:#235883;--rx-line:#5685b5;--rx-fill:#bcd9f1;--rx-bg:#edf5fc}
 [data-mechanism=alpha] {--rx-ink:#8c3d60;--rx-line:#ba7092;--rx-fill:#f0c9d9;--rx-bg:#fcf0f5}
 [data-mechanism=cai] {--rx-ink:#17675e;--rx-line:#388f86;--rx-fill:#a8dfd5;--rx-bg:#e7f7f3}
+[data-mechanism=hyperosmotic] {--rx-ink:#804226;--rx-line:#b67450;--rx-fill:#efc4a7;--rx-bg:#fcf1e9}
 [data-mechanism=other] {--rx-ink:#445368;--rx-line:#77869b;--rx-fill:#d0d9e2;--rx-bg:#eff2f6}
 .g-classes {display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center}
 .g-classes .g-class {

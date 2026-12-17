@@ -3,7 +3,7 @@
 // Source data stays in the course. A form may only write the current patient's
 // manual version, never an order, an operative record or a SOAP prescription.
 window.GlaucomaEvents = (() => {
-  const mechanisms = {prostaglandin:"Prostaglandin", beta:"β-blocker", alpha:"α-agonist", cai:"CAI", other:"其他"};
+  const {mechanisms} = GlaucomaTrend;
   const origins = {order:"醫囑",surgery:"手術紀錄",manual:"手動"};
   const origin = item => origins[item.source] || "待核對";
   const title = item => item.drug ? GlaucomaTrend.rxLabel(item) :
@@ -41,14 +41,18 @@ window.GlaucomaEvents = (() => {
     const fields = form.elements;
     function options(select,defaultLabel) {
       if (defaultLabel) select.add(new Option(defaultLabel,""));
-      for (const [value,name] of Object.entries(mechanisms)) select.add(new Option(name,value));
+      for (const [value,name] of mechanisms) {
+        if (select===fields.second && value==="hyperosmotic") continue;
+        select.add(new Option(name,value));
+      }
     }
     options(fields.first);
     options(fields.second,"無");
     const catalog = new Map();
     for (const product of course.manual_drugs) {
       catalog.set(product.drug.toLowerCase(),product);
-      $("#g-products").append(new Option(product.drug,product.drug));
+      if (product.hospital_name) catalog.set(product.hospital_name.toLowerCase(),product);
+      $("#g-products").append(new Option(product.hospital_name || product.drug,product.drug));
     }
     const editing = !!item;
     fields.type.value = initial.type || (initial.kind ? "surgery" : "medication");
@@ -82,12 +86,17 @@ window.GlaucomaEvents = (() => {
       fields.end.min = fields.date.value;
       fields.oral.checked = product ? !!product.oral : customOral;
       fields.oral.disabled = !!product;
-      const oral = med && fields.oral.checked;
+      const hyperosmotic = (product?.mechanisms[0] || fields.first.value)==="hyperosmotic";
+      if (!product && hyperosmotic) fields.second.value = "";
+      fields.second.disabled = hyperosmotic;
+      const noEye = med && (fields.oral.checked || hyperosmotic);
       if (!fields.eye.disabled) previousEye = fields.eye.value;
-      fields.eye.disabled = oral;
-      fields.eye.value = oral ? "" : previousEye;
+      fields.eye.disabled = noEye;
+      fields.eye.options[0].textContent = noEye ? "不適用" : "未指定";
+      fields.eye.value = noEye ? "" : previousEye;
       $(".g-mechanisms").hidden = !!product;
-      $(".g-known").textContent = product ? product.mechanisms.map(k=>mechanisms[k]).join(" + ") : "";
+      $(".g-known").textContent = product ?
+        [product.mechanisms.map(k=>mechanisms.get(k)).join(" + "),product.hospital_name].filter(Boolean).join(" · ") : "";
     }
     function data() {
       const change = {type:fields.type.value,date:fields.date.value,eye:fields.eye.value,detail:fields.detail.value.trim()};
