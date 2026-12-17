@@ -265,7 +265,7 @@ window.RetinaExport = (() => {
   }
 
   function build(rows,data,dates,assets) {
-    const {doc,nonce,main,head,timeline,chart,headings,zero}=
+    const {doc,nonce,main,head,timeline,chart,headings,board,zero}=
       paperFor("IVI 病程",rows,assets.css,dates?"就診日期":"追蹤時間");
     chart.className="rt";
     const eyes=div("paper-eyes");
@@ -302,7 +302,7 @@ window.RetinaExport = (() => {
         for (const event of items) cell.append(injection(event,history));
       }));
       block.append(when,results);
-      timeline.append(block);
+      board.append(block);
     }
     timelineOptions(head,timeline);
     const notes = [];

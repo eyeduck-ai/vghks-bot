@@ -9,7 +9,8 @@
   }
   article:not(.compact,.day-folded):has(.treatments) .values {grid-row:1 / span 2}
   article:not(.compact) .treatments {grid-row:2;border-top:1px solid var(--rule)}
-  .treatments {grid-column:2/-1;border-left:1px solid var(--rule)}
+  .treatments {grid-column:2/-1;border-left:1px solid var(--rule);
+    position:sticky;left:var(--rail);width:calc(100cqw - var(--rail));justify-self:start}
   .compact .treatments {align-self:start;margin-block:5px}
   article:not(.day-folded) .exam.empty {display:grid}
   .exam.folded {padding:6px 4px;background:#f4f8f6}
@@ -65,7 +66,7 @@ figcaption strong {font-weight:500}
   main:has(#expand:checked) .ready .photo {display:block}
   main:has(#expand:checked) .ready .photo+.photo {margin-top:6px}
   main:has(#expand:checked) .ready .pager {display:none}
-  :is([data-kind=vf],[data-kind=pachometry]) .ready .photo img {height:clamp(275px,31vw,80dvh);max-height:80dvh}
+  [data-kind=pachometry] .ready .photo img {height:clamp(275px,31vw,80dvh);max-height:80dvh}
 }
 @media screen and (max-width:900px) {
   article {display:flex;flex-wrap:wrap}
@@ -73,10 +74,13 @@ figcaption strong {font-weight:500}
   .values h2 {display:block}
   .readings {grid-template-columns:repeat(auto-fit,minmax(136px,1fr))}
   .exam {flex:1 0 50%;max-width:100%;border-top:1px solid var(--rule);border-left:0}
-  .exam[data-kind] .ready .photo img {height:auto;max-height:70vh}
+  .exam:not([data-kind=vf]) .ready .photo img {height:auto;max-height:70vh}
 }
 @media screen and (max-width:540px) {
   .exam {flex-basis:100%}
+}
+@media screen {
+  .exam[data-kind=vf] .photo img {height:auto;max-height:none;aspect-ratio:auto 1 / 1.414}
 }
 @media print {
   .gt-classes {display:none!important}

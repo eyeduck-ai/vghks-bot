@@ -20,11 +20,15 @@ def _dual_dates(page):
     assert options.evaluate_all("items=>items.map(item=>item.value)") == DATES
 
 
-def _mount(page):
+def _load_export(page, *scripts):
     page.goto("http://retina.test/")
     page.add_style_tag(path=STATIC / "retina-shell.css")
-    page.add_script_tag(path=STATIC / "clinical-export.js")
-    page.add_script_tag(path=STATIC / "retina-export.js")
+    for script in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-export.js", *scripts):
+        page.add_script_tag(path=STATIC / script)
+
+
+def _mount(page):
+    _load_export(page, "retina-export.js")
     page.evaluate("""async () => {
         // The first masked PNG must span several base64 chunks.
         const canvas = document.createElement("canvas");
@@ -323,10 +327,10 @@ def _trend(page, preview):
     first.click()
     dialog = page.locator(".paper-viewer[open]")
     expect(dialog.locator("strong")).to_have_text("2024-01-01 · 0 週　OD OCT")
-    expect(dialog.locator("span")).to_have_text("1 / 4")
+    expect(dialog.locator(".paper-position")).to_have_text("1 / 4")
     page.keyboard.press("ArrowLeft")
     expect(dialog.locator("strong")).to_contain_text("OS OCT")
-    expect(dialog.locator("span")).to_have_text("4 / 4")
+    expect(dialog.locator(".paper-position")).to_have_text("4 / 4")
     page.keyboard.press("Escape")
     expect(page.locator("#timeline img")).to_have_count(8)
     page.locator(".paper-eyes [data-eye=OS]").click()
@@ -334,7 +338,7 @@ def _trend(page, preview):
     expect(page.locator('.tr-point[data-eye="OD"]')).to_have_count(0)
     page.locator('.tr-point[data-metric="CST"]').first.click()
     expect(dialog.locator("strong")).to_contain_text("OS OCT")
-    expect(dialog.locator("span")).to_have_text("1 / 2")
+    expect(dialog.locator(".paper-position")).to_have_text("1 / 2")
     dialog.get_by_role("button", name="關閉").click()
     page.get_by_role("button", name="logMAR").click()
     expect(page.locator('.tr-point[data-metric="VA"]').first).to_have_attribute("data-value", "0.30")
@@ -346,13 +350,52 @@ def _trend(page, preview):
     expect(page.locator("#timeline img")).to_have_count(8)
 
 
+def _zoom(page):
+    """Exercise the self-contained controls on a two-image report, returning to its first page."""
+    viewer = page.locator(".paper-viewer[open]")
+    image = viewer.locator("img")
+    pages = viewer.locator(".paper-position")
+    percent = viewer.locator(".rt-zoom .rt-percent")
+    steps = viewer.locator(".rt-zoom-step")
+    expect(steps).to_have_count(2)
+    expect(viewer.locator("[data-fit=best]")).to_have_attribute("aria-pressed", "true")
+    percent.fill("125")
+    percent.press("ArrowRight")
+    expect(pages).to_have_text("1 / 2")
+    percent.press("Enter")
+    expect(percent).to_have_value("125%")
+    steps.last.click()
+    expect(percent).to_have_value("150%")
+    steps.first.click()
+    expect(percent).to_have_value("125%")
+    for key, number in (("End", 2), ("Home", 1)):
+        page.keyboard.press(key)
+        expect(pages).to_have_text(f"{number} / 2")
+        expect(percent).to_have_value("125%")
+        assert image.evaluate("""async img=>{
+            await img.decode();
+            return Math.abs(img.getBoundingClientRect().width-img.naturalWidth*1.25)<1;
+        }""")
+    before = page.viewport_size
+    page.set_viewport_size({"width": 360, "height": 640})
+    assert viewer.evaluate("v=>v.scrollWidth<=v.clientWidth+1 && v.offsetWidth<=innerWidth")
+    for mode in ("width", "height", "best"):
+        button = viewer.locator(f"[data-fit={mode}]")
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        assert image.evaluate("""(img,mode)=>{
+            const viewport=img.parentElement, box=img.getBoundingClientRect();
+            if (mode==="width") return Math.abs(box.width-viewport.clientWidth)<2;
+            if (mode==="height") return Math.abs(box.height-viewport.clientHeight)<2;
+            return box.width<=viewport.clientWidth+1 && box.height<=viewport.clientHeight+1;
+        }""", mode), mode
+    page.set_viewport_size(before)
+
+
 def _course(page, preview):
     """Exercise the real export workflow with deterministic illustrations, never patient files."""
     page.set_viewport_size({"width": 1200, "height": 855})
-    page.goto("http://retina.test/")
-    page.add_style_tag(path=STATIC / "retina-shell.css")
-    page.add_script_tag(path=STATIC / "clinical-export.js")
-    page.add_script_tag(path=STATIC / "retina-export.js")
+    _load_export(page, "retina-export.js")
     count = page.evaluate("""async () => {
         let seed = 42;
         const noise = ()=> (seed=seed*16807%2147483647)/2147483647;
@@ -477,11 +520,12 @@ def _course(page, preview):
     photo.click()
     viewer = page.locator(".paper-viewer[open]")
     expect(viewer.locator("strong")).to_contain_text("OD OCT")
-    expect(viewer.locator("span")).to_have_text("1 / 2")
+    expect(viewer.locator(".paper-position")).to_have_text("1 / 2")
+    _zoom(page)
     viewer.locator("img").click()
     expect(viewer.locator(".original")).to_be_visible()
     page.keyboard.press("ArrowRight")
-    expect(viewer.locator("span")).to_have_text("2 / 2")
+    expect(viewer.locator(".paper-position")).to_have_text("2 / 2")
     expect(viewer.locator(".original")).to_have_count(0)
     page.keyboard.press("Escape")
     expect(deck.locator(".slide").last).to_be_checked()
@@ -489,7 +533,7 @@ def _course(page, preview):
     page.keyboard.press("ArrowLeft")
     expect(deck.locator(".slide").first).to_be_checked()
     page.keyboard.press("Enter")
-    expect(viewer.locator("span")).to_have_text("1 / 2")
+    expect(viewer.locator(".paper-position")).to_have_text("1 / 2")
     page.keyboard.press("Escape")
     expect(deck.locator("img")).to_have_count(2)
     page.locator("#expand").check()
@@ -512,12 +556,78 @@ def _course(page, preview):
         page.screenshot(path=build / "rt-report-new.png", full_page=True)
 
 
+def _paper_pan(page, width, count, preview):
+    """Keep visit dates fixed and exam headers aligned through pan, fold and resize."""
+    pan = page.locator(".paper-pan")
+    left, right = pan.locator("button").all()
+    board = page.locator(".paper-scroll")
+    columns = page.locator(".columns > button")
+    before = page.viewport_size
+
+    def aligned():
+        return board.evaluate("""board=>{
+            const headers=[...document.querySelectorAll('.columns > button')].map(n=>n.getBoundingClientRect());
+            const start=board.getBoundingClientRect().left;
+            const rails=[...document.querySelectorAll('.columns > .when, article > h2, article > .values')];
+            return rails.every(n=>!n.offsetWidth || Math.abs(n.getBoundingClientRect().left-start)<2) &&
+                headers.every(h=>h.width>=320) && [...board.querySelectorAll('[data-col]')].every(cell=>{
+                    const col=Number(cell.dataset.col), box=cell.getBoundingClientRect();
+                    const last=cell.dataset.eye==="OU" ? col+1 : col;
+                    return Math.abs(box.left-headers[col].left)<2 && Math.abs(box.right-headers[last].right)<2;
+                });
+        }""")
+
+    expect(pan).to_be_hidden()
+    assert aligned()
+    page.set_viewport_size({"width": width, "height": 820})
+    expect(pan).to_be_visible()
+    expect(pan.locator("span")).to_contain_text("往右")
+    expect(left).to_be_disabled()
+    assert board.evaluate("el=>el.scrollWidth>el.clientWidth && document.body.scrollWidth<=innerWidth+1")
+    right.click()
+    expect(right).to_be_disabled()
+    expect(pan.locator("span")).to_contain_text("往左")
+    assert board.evaluate("el=>el.scrollLeft>0 && el.scrollLeft+el.clientWidth>=el.scrollWidth-1")
+    assert aligned()
+    if preview:
+        page.screenshot(path=STATIC.parents[1] / ".build" / (preview+"-pan.png"))
+    left.click()
+    expect(left).to_be_disabled()
+    assert aligned()
+    right.click()
+    columns.last.click()
+    expect(pan).to_be_hidden()
+    assert board.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && !el.scrollLeft")
+    page.locator(".columns .restore").click()
+    expect(pan).to_be_visible()
+    assert aligned()
+    page.set_viewport_size({"width": 901, "height": 820})
+    board.dispatch_event("wheel", {"shiftKey": True, "deltaY": 120})
+    expect(pan.locator("span")).to_contain_text("左右")
+    assert board.evaluate("el=>el.scrollLeft>0")
+    assert aligned()
+    columns.last.focus()
+    expect(right).to_be_disabled()
+    assert aligned()
+    page.emulate_media(media="print")
+    expect(pan).to_be_hidden()
+    expect(board.locator("img:visible")).to_have_count(count)
+    assert board.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    page.emulate_media(media="screen")
+    for narrow in (900, 380):
+        page.set_viewport_size({"width": narrow, "height": 820})
+        expect(pan).to_be_hidden()
+        expect(page.locator(".columns")).to_be_hidden()
+        assert board.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && document.body.scrollWidth<=innerWidth+1")
+    page.set_viewport_size(before)
+    expect(pan).to_be_hidden()
+    assert aligned()
+
+
 def _ivi_columns(page, preview):
     """Keep shared images, exam columns, and multiple reports of one kind distinct."""
-    page.set_viewport_size({"width": 1700, "height": 920})
-    page.goto("http://retina.test/")
-    for script in ("clinical-export.js", "retina-export.js"):
-        page.add_script_tag(path=STATIC / script)
+    page.set_viewport_size({"width": 1920, "height": 920})
+    _load_export(page, "retina-export.js")
     page.evaluate("""async () => {
         const reports=[], date="2024-01-01", images=[];
         for(const [name,sides] of [
@@ -581,15 +691,7 @@ def _ivi_columns(page, preview):
     for i, eye in enumerate(("OD", "OS")):
         expect(fag.nth(i)).to_be_visible()
         expect(fag.nth(i)).to_have_attribute("alt", eye+" FAG")
-    assert page.evaluate("""() => {
-        const headers=[...document.querySelectorAll('.columns > button')];
-        return [...document.querySelectorAll('.images .cell')].every(cell=>{
-            const col=Number(cell.dataset.col), box=cell.getBoundingClientRect();
-            const last=cell.dataset.eye==="OU" ? col+1 : col;
-            return Math.abs(box.left-headers[col].getBoundingClientRect().left)<2 &&
-                   Math.abs(box.right-headers[last].getBoundingClientRect().right)<2;
-        });
-    }""")
+    _paper_pan(page, 1650, 7, "rt-export" if preview else None)
     if preview:
         page.screenshot(path=STATIC.parents[1] / ".build" / "rt-export-columns.png", full_page=True)
     columns.first.click()
@@ -601,7 +703,7 @@ def _ivi_columns(page, preview):
     expect(od).to_have_count(2)
     od.first.click()
     viewer = page.locator(".paper-viewer[open]")
-    expect(viewer.locator("span")).to_have_text("1 / 2")
+    expect(viewer.locator(".paper-position")).to_have_text("1 / 2")
     expect(viewer.locator("img")).to_have_js_property("naturalWidth", 400)
     page.keyboard.press("ArrowRight")
     expect(viewer.locator("strong")).to_contain_text("OU OCT")
@@ -609,7 +711,7 @@ def _ivi_columns(page, preview):
     page.keyboard.press("Escape")
     expect(shared).to_be_visible()
     od.last.click()
-    expect(viewer.locator("span")).to_have_text("1 / 1")
+    expect(viewer.locator(".paper-position")).to_have_text("1 / 1")
     expect(viewer.locator("img")).to_have_js_property("naturalWidth", 403)
     page.keyboard.press("Escape")
     page.locator("h2 button").first.click()
@@ -696,7 +798,7 @@ def _glaucoma_filters(page):
 
 def _glaucoma_timeline(page, preview):
     """One column per exam and independent paging for reports from the same visit."""
-    page.set_viewport_size({"width": 1440, "height": 900})
+    page.set_viewport_size({"width": 1920, "height": 900})
     days = page.locator("#timeline article")
     expect(days).to_have_count(3)
     expect(page.locator(".columns > button[aria-expanded]")).to_have_text(["OCT", "VF", "Color", "Pachometry"])
@@ -726,6 +828,17 @@ def _glaucoma_timeline(page, preview):
     expect(days.locator("figure")).to_have_count(6)
     expect(days.locator("figure img")).to_have_count(9)
     expect(days.locator("figure img:visible")).to_have_count(6)
+    _paper_pan(page, 1380, 9, "glaucoma-export" if preview else None)
+    vf = days.first.locator('.exam[data-kind="vf"] img')
+    expect(vf).to_have_js_property("naturalWidth", 160)
+    for width in (2400, 360):
+        page.set_viewport_size({"width": width, "height": 420})
+        assert vf.evaluate("""img=>{
+            const box=img.getBoundingClientRect(), frame=img.closest("figure").getBoundingClientRect();
+            return Math.abs(box.width-frame.width)<1 && Math.abs(box.height-box.width*1.5)<1 &&
+                box.height>innerHeight && Math.abs(img.parentElement.getBoundingClientRect().height-box.height)<1;
+        }"""), width
+    page.set_viewport_size({"width": 1920, "height": 900})
     if preview:
         page.screenshot(path=STATIC.parents[1] / ".build" / "glaucoma-export.png", full_page=True)
     octs = days.first.locator('.exam[data-kind="oct"] figure')
@@ -738,11 +851,12 @@ def _glaucoma_timeline(page, preview):
     expect(photos.last).to_be_visible()
     expect(pdf.first).to_be_visible()
     photos.last.click()
-    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
+    expect(page.locator(".paper-position")).to_have_text("2 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 160)
     page.keyboard.press("ArrowLeft")
-    expect(page.locator("dialog.paper-viewer span")).to_have_text("1 / 2")
+    expect(page.locator(".paper-position")).to_have_text("1 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 300)
+    _zoom(page)
     page.keyboard.press("Escape")
     expect(photos.first).to_be_visible()
     forward.press("ArrowRight")
@@ -770,9 +884,7 @@ def _glaucoma_timeline(page, preview):
 
 
 def _glaucoma(page, preview):
-    page.goto("http://retina.test/")
-    for script in ("clinical-export.js", "glaucoma-trend.js", "glaucoma-export.js"):
-        page.add_script_tag(path=STATIC / script)
+    _load_export(page, "glaucoma-trend.js", "glaucoma-export.js")
     selected = page.evaluate("""async () => {
         const canvas = document.createElement("canvas");
         const url = URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
@@ -955,13 +1067,13 @@ def _glaucoma(page, preview):
     page.keyboard.press("Escape")
     expect(page.locator(".ctw-range")).to_contain_text(DATES[-1])
     page.locator('.gt-report[data-kind="oct"]').nth(1).click()
-    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
+    expect(page.locator(".paper-position")).to_have_text("2 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 50)
     page.keyboard.press("Escape")
     page.locator(".gt-report").first.click()
     expect(page.locator("dialog")).to_be_visible()
     page.keyboard.press("ArrowRight")
-    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
+    expect(page.locator(".paper-position")).to_have_text("2 / 2")
     page.keyboard.press("Escape")
     _print_and_jump(page)
 
@@ -1020,7 +1132,7 @@ def main():
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: IVI and glaucoma reports, offline charts, selected images, masks, PDF and print")
+    print("PASS: IVI and glaucoma reports, column panning, VF, zoom, offline charts, selected images, masks, PDF and print")
 
 
 if __name__ == "__main__":

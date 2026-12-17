@@ -40,11 +40,7 @@ window.ClinicalImageViewer = (() => {
     const fitButtons = box("rt-zoom-modes");
     for (const [key,mode] of [["best","比例"],["width","寬度"],["height","高度"]]) {
       const name = "最適"+mode;
-      const button = action(mode,()=>{
-        view.fit = key;
-        viewport.scrollTop = viewport.scrollLeft = 0;
-        apply();
-      },"",key==="best" ? "回到最適比例" : name);
+      const button = action(mode,()=>fit(key),"",key==="best" ? "回到最適比例" : name);
       button.prepend(el("span","rt-fit-prefix","最適"));
       button.dataset.fit = key;
       fitButtons.append(button);
@@ -52,11 +48,19 @@ window.ClinicalImageViewer = (() => {
     group.append(fitButtons);
     const controls = [less,percent,more,...fitButtons.children];
     for (const control of controls) control.disabled = true;
+    function fit(key) {
+      view.fit = key;
+      viewport.scrollTop = viewport.scrollLeft = 0;
+      apply();
+    }
     function apply() {
       if (!img.isConnected || !img.naturalWidth || !img.naturalHeight ||
           !viewport.clientWidth || !viewport.clientHeight) return;
       const w = viewport.clientWidth/img.naturalWidth, h = viewport.clientHeight/img.naturalHeight;
-      if (view.fit) view.scale = view.fit==="width" ? w : view.fit==="height" ? h : Math.min(1,w,h);
+      // The portable report's click-to-enlarge mode keeps small images at least as wide as the pane.
+      if (view.fit==="original") view.scale = Math.max(1,w);
+      else if (view.fit) view.scale = view.fit==="width" ? w : view.fit==="height" ? h : Math.min(1,w,h);
+      viewport.classList.toggle("original",view.fit==="original");
       img.style.width = Math.floor(img.naturalWidth*view.scale*100)/100+"px";
       percent.showScale(view.scale);
       for (const control of controls) control.disabled = false;
@@ -83,10 +87,16 @@ window.ClinicalImageViewer = (() => {
     const observer = new ResizeObserver(apply);
     observer.observe(viewport);
     img.addEventListener("load",apply);
-    return {group,destroy() {
+    return {group,fit,destroy() {
       observer.disconnect();
       img.removeEventListener("load",apply);
     }};
+  }
+
+  // Embed just the zoom controls in a standalone report, without the workspace or attachment APIs.
+  function zoomSource() {
+    return ["const imageZoom=(()=>{",el,box,action,"const ClinicalUI={zoomInput:"+ClinicalUI.zoomInput+"};",
+      imageZoom,"return imageZoom;})();"].join("\n");
   }
 
   // The dialog and the inline viewer share navigation, but not their current page.
@@ -174,5 +184,5 @@ window.ClinicalImageViewer = (() => {
     }
     return {pages,preview,dispose};
   }
-  return {create,pager};
+  return {create,pager,zoomSource};
 })();

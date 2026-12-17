@@ -163,9 +163,16 @@ window.ClinicalExport = (() => {
     restoreDays.className="restore-days";
     restoreDays.hidden=true;
     const headings=div("columns",div("when",el("span",firstColumn),restore));
-    timeline.append(restoreDays,headings);
+    const pan=div("paper-pan",el("button","‹ 上一欄"),el("span"),el("button","下一欄 ›"));
+    pan.hidden=true;
+    pan.setAttribute("role","group");
+    pan.setAttribute("aria-label","橫向捲動檢查欄");
+    const board=div("paper-scroll");
+    board.setAttribute("role","region");
+    board.setAttribute("aria-label","就診紀錄與檢查影像");
+    timeline.append(restoreDays,div("paper-sticky",pan,div("paper-head",headings)),board);
     main.append(head,timeline,chart);
-    return {doc,nonce,main,head,timeline,chart,headings,zero:rows[0].date};
+    return {doc,nonce,main,head,timeline,chart,headings,board,zero:rows[0].date};
   }
 
   function visitFor(row,zero,absolute) {
@@ -197,6 +204,48 @@ window.ClinicalExport = (() => {
     const headers=all(timeline,".columns > button");
     const reset=one(timeline,".restore");
     reset.hidden=!headers.length;
+    // Only the body scrolls horizontally. Keeping the header outside that
+    // viewport lets it follow vertical page scrolling even on long courses.
+    const board=one(timeline,".paper-scroll"),head=one(timeline,".paper-head");
+    const pan=one(timeline,".paper-pan"),[prev,hint,next]=pan.children;
+    function sync() {
+      if (!board.clientWidth) return;
+      const end=board.scrollWidth-board.clientWidth;
+      head.scrollLeft=board.scrollLeft;
+      pan.hidden=end<=1 || !head.offsetHeight;
+      if (pan.hidden) return;
+      prev.disabled=board.scrollLeft<1;
+      next.disabled=board.scrollLeft>=end-1;
+      const direction=prev.disabled?"往右":next.disabled?"往左":"左右";
+      const message=direction+"捲動查看更多檢查欄 · Shift ＋ 滾輪";
+      if (hint.textContent!==message) hint.textContent=message;
+    }
+    function move(left) {
+      board.scrollLeft=left;
+      sync();
+    }
+    const offset=button=>button.offsetLeft-headers[0].offsetLeft;
+    prev.onclick=()=>move(headers.map(offset).findLast(x=>x<board.scrollLeft-1) ?? 0);
+    next.onclick=()=>move(headers.map(offset).find(x=>x>board.scrollLeft+1) ?? board.scrollWidth);
+    board.onscroll=sync;
+    head.addEventListener("focusin",event=>{
+      const button=event.target;
+      if (!headers.includes(button)) return;
+      const start=offset(button), end=button.offsetLeft+button.offsetWidth-board.clientWidth;
+      if (start<board.scrollLeft) move(start);
+      else if (end>board.scrollLeft) move(end);
+      else sync();
+    });
+    function wheel(event) {
+      if (pan.hidden || event.ctrlKey || event.metaKey || event.altKey) return;
+      const before=board.scrollLeft;
+      const amount=Math.abs(event.deltaX)>Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      move(before+amount*(event.deltaMode===1?32:event.deltaMode===2?board.clientWidth:1));
+      if (board.scrollLeft!==before) event.preventDefault();
+    }
+    head.onwheel=wheel;
+    board.onwheel=event=>{if (event.shiftKey) wheel(event);};
+    new ResizeObserver(sync).observe(board);
     const columns=headers.map((button,index)=>{
       const cells=all(timeline,'[data-col="'+index+'"]');
       for (const cell of cells) {
@@ -215,13 +264,17 @@ window.ClinicalExport = (() => {
     });
     function layout() {
       const folded=columns.map(c=>c.button.getAttribute("aria-expanded")==="false");
-      const sizes=folded.map(small=>small?"74px":"minmax(0,1fr)");
+      const sizes=folded.map(small=>small?"var(--fold)":"minmax(0,1fr)");
+      const closed=folded.filter(Boolean).length;
+      timeline.style.setProperty("--exams-min","calc("+closed+" * var(--fold) + "+
+        (columns.length-closed)+" * var(--exam-min))");
       timeline.style.setProperty("--tracks",sizes.join(" "));
       timeline.classList.toggle("detached",folded[0] || folded[1]);
       columns.forEach(({cells},i)=>{
         for (const cell of cells) cell.classList.toggle("folded",folded[i] && (cell.dataset.eye!=="OU" || folded[i+1]));
       });
       reset.disabled=!folded.some(Boolean);
+      sync();
     }
     reset.onclick=()=>{
       for (const button of headers) button.setAttribute("aria-expanded","true");
@@ -352,6 +405,7 @@ window.ClinicalExport = (() => {
     dialog.setAttribute("aria-label","影像報告");
     const toolbar=document.createElement("header"),title=document.createElement("strong");
     const position=document.createElement("span"),holder=document.createElement("div");
+    position.className="paper-position";
     position.setAttribute("aria-live","polite");
     const control=(text,label,run)=>{
       const button=document.createElement("button");
@@ -367,12 +421,21 @@ window.ClinicalExport = (() => {
     toolbar.append(title,prior,position,next,close);
     dialog.append(toolbar,holder);
     document.body.append(dialog);
-    let index,home;
+    const view={fit:"best",scale:1};
+    let index,home,zoom;
     function restore() {
-      if (home) home.append(holder.firstElementChild);
+      if (!home) return;
+      zoom?.destroy();
+      zoom?.group.remove();
+      const img=holder.firstElementChild;
+      img.style.removeProperty("width");
+      home.append(img);
     }
     function draw(n) {
+      if (index===(n+count)%count) return;
+      if (zoom?.group.contains(document.activeElement)) holder.focus({preventScroll:true});
       restore();
+      if (view.fit==="original") view.fit="best";
       holder.classList.remove("original");
       index=(n+count)%count;
       const selected=select(index);
@@ -382,20 +445,29 @@ window.ClinicalExport = (() => {
       const img=home.querySelector("img");
       img.loading="eager";
       holder.append(img);
+      if (imageZoom) {
+        zoom=imageZoom(holder,img,view);
+        toolbar.insertBefore(zoom.group,prior);
+      }
       holder.scrollTo(0,0);
     }
     dialog.onkeydown=e=>{
-      if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
-        e.preventDefault();
-        draw(index+(e.key==="ArrowLeft"?-1:1));
-      }
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
+          e.target.closest("input,select,textarea,[contenteditable=true]")) return;
+      const target={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:count-1}[e.key];
+      if (!Number.isInteger(target)) return;
+      e.preventDefault();
+      draw(target);
     };
     dialog.onclose=()=>{
       restore();
       dialog.remove();
       if (fromTimeline) (home.querySelector("input") || home).focus({preventScroll:true});
     };
-    holder.onclick=()=>holder.classList.toggle("original");
+    holder.onclick=()=>{
+      if (zoom) zoom.fit(view.fit==="original" ? "best" : "original");
+      else holder.classList.toggle("original");
+    };
     draw(start);
     dialog.showModal();
   }
@@ -403,7 +475,8 @@ window.ClinicalExport = (() => {
   function scriptFor(nonce,trend,init,...vocabulary) {
     const args=vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"));
     // Serialize the same self-contained timeline and viewer into each HTML.
-    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,viewPhotos,
+    const zoom=window.ClinicalUI?.zoomInput && window.ClinicalImageViewer?.zoomSource?.();
+    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,zoom || "const imageZoom=null;",viewPhotos,
       "("+init.toString()+")("+args.join(",")+");","})();"].join("\n");
     const script=el("script",trend+"\n"+program);
     script.setAttribute("nonce",nonce);

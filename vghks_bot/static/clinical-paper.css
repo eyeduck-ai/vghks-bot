@@ -34,26 +34,63 @@ body:has(.paper-viewer[open]){overflow:hidden}
   width:97vw;max-width:97vw;height:95dvh;max-height:95dvh
 }
 .paper-viewer::backdrop{background:#10261cca}
-.paper-viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.paper-viewer[open]{display:grid;grid-template: auto minmax(0,1fr) / minmax(0,1fr)}
 .paper-viewer header{padding:7px 12px;gap:6px 10px}
-.paper-viewer strong{flex:1;min-width:120px}
-.paper-viewer button{font-size:23px;width:32px;line-height:1;padding:0 0 3px;color:var(--green)}
-.paper-viewer button:last-child{border-color:transparent}
-.paper-viewer>div{min-height:0;min-width:0;overflow:auto;background:#101918;cursor:zoom-in}
+.paper-viewer strong{flex:1;min-width:0}
+.paper-viewer .paper-position{font-size:14px;white-space:nowrap}
+.paper-viewer header>button{font-size:23px;width:32px;line-height:1;padding:0 0 3px;color:var(--green)}
+.paper-viewer header>button:last-child{border-color:transparent}
+.paper-viewer .rt-zoom,.paper-viewer .rt-zoom-steps,.paper-viewer .rt-zoom-modes{display:flex;gap:3px}
+.paper-viewer .rt-zoom{flex-wrap:wrap;justify-content:center;gap:5px 8px}
+.paper-viewer .rt-zoom button{gap:0;padding-inline:8px;white-space:nowrap}
+.paper-viewer .rt-zoom .rt-zoom-step{width:31px;padding:1px;font-size:18px;line-height:1}
+.paper-viewer .rt-zoom button[aria-pressed=true]{color:var(--green);border-color:var(--selection-border);background:var(--selection-bg)}
+.paper-viewer .rt-percent{width:72px;padding:1px 3px;text-align:center;color:inherit;border:1px solid var(--rule);
+  border-radius:5px;font:inherit;font-size:13px;font-variant-numeric:tabular-nums}
+.paper-viewer>div{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;background:#101918;cursor:zoom-in}
 .paper-viewer>div.original{cursor:zoom-out}
-.paper-viewer .original img{width:auto;height:auto;min-width:100%;margin:auto}
+.paper-viewer>div[role=region]{display:flex}
+.paper-viewer>div[role=region] img{flex:none;width:auto;height:auto;max-width:none;max-height:none;margin:auto}
+.paper-viewer .original:not([role]) img{width:auto;height:auto;min-width:100%;margin:auto}
+@media (max-width:850px){
+  .paper-viewer .rt-zoom{order:1;flex-basis:100%}
+}
+@media (max-width:460px){
+  .paper-viewer header{padding:6px;gap:5px;font-size:13px}
+  .paper-viewer .rt-fit-prefix{display:none}
+  .paper-viewer .rt-zoom button{padding-inline:4px}
+  .paper-viewer .rt-zoom .rt-zoom-step{width:28px}
+  .paper-viewer .rt-percent{width:66px}
+}
 header label+label{margin-left:0}
 main:has(#timeline[hidden])>header label{display:none}
 @media screen{
   main:has(#reports-only:checked) article.compact{display:none}
 }
 #expand,#reports-only{margin:0;width:16px;height:16px;accent-color:var(--green)}
+.paper-timeline{--fold:74px;--exam-min:320px}
 .columns,article{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);border-top:1px solid var(--rule)}
 article{scroll-margin-top:70px}
 article:focus-visible{outline-offset:-2px}
 .columns{
-  position:sticky;top:0;z-index:1;background:#f4f8f6;grid-template-columns:var(--rail) var(--tracks);
-  box-shadow:0 1px var(--rule)
+  position:relative;background:#f4f8f6;grid-template-columns:var(--rail) var(--tracks)
+}
+.paper-pan{display:none}
+@media screen and (min-width:901px){
+  .paper-sticky{position:sticky;top:0;z-index:3;background:white;box-shadow:0 1px var(--rule)}
+  .paper-pan{display:flex;align-items:center;justify-content:center;gap:12px;
+    color:var(--muted);padding:4px 10px;font-size:13px;background:#f7faf8;border-top:1px solid var(--rule)}
+  .paper-pan button{min-height:27px;padding:2px 9px;color:var(--green)}
+  .paper-head{overflow:hidden}
+  .paper-scroll{container-type:inline-size;overflow-x:auto;overscroll-behavior-x:contain;
+    scrollbar-color:#92b3a4 #eff5f1;scroll-padding-left:var(--rail)}
+  .paper-timeline:has(.paper-pan:not([hidden])) article{scroll-margin-top:110px}
+  .columns,article{min-width:calc(var(--rail) + var(--exams-min,0px))}
+  .columns .when:first-child,article>h2,article>.values{
+    position:sticky;left:0;z-index:2;box-shadow:1px 0 var(--rule)
+  }
+  .columns .when:first-child{background:#f4f8f6}
+  .day-folded>h2,.day-folded>.values{width:100cqw}
 }
 .when{display:flex;gap:2px 6px;align-items:center;justify-content:center;flex-direction:column;padding:5px;
   color:var(--muted);font-size:13px}

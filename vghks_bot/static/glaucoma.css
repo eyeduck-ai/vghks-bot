@@ -35,8 +35,12 @@ body {
   min-height:23px;font-size:12px;font-weight:500;overflow-wrap:anywhere;
 }
 .rt .g-value b {font-size:14px}
-.rt.rt #g-timeline [data-column=vf] .g-photo:has(img):not(.g-landscape) {
-  aspect-ratio:0.72;max-height:max(315px,72dvh);
+.rt.rt #g-timeline [data-column=vf] .g-photo:has(img) {
+  display:block;aspect-ratio:auto;
+}
+.rt #g-timeline [data-column=vf] .g-photo img {
+  /* Reserve a portrait page until the preview supplies its own ratio. */
+  height:auto;aspect-ratio:auto 1 / 1.414;
 }
 .rt .g-day .g-events {grid-row:calc(var(--rt-start) + 3);align-items:center;gap:6px;padding:5px 10px;background:#f4f3fa}
 .rt .g-day .g-entry {display:inline-flex;align-items:center;gap:5px;max-width:100%}

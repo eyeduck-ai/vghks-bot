@@ -263,7 +263,7 @@ window.GlaucomaExport = (() => {
   }
 
   function build(rows,absolute,assets,aliases) {
-    const {doc,nonce,main,head,timeline,chart,headings,zero}=
+    const {doc,nonce,main,head,timeline,chart,headings,board,zero}=
       paperFor("青光眼病程",rows,assets.css,"日期與量測");
     const offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
@@ -292,7 +292,7 @@ window.GlaucomaExport = (() => {
       info.append(heading);
       if (measurements.length) info.append(readingsFor(measurements));
       article.append(info);
-      timeline.append(article);
+      board.append(article);
       const exams=row.images.length ? columns : [];
       for (const [col,kind] of exams.entries()) {
         const cell=div("exam"), groups=new Map();

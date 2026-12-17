@@ -710,9 +710,6 @@
       else {
         const img = el("img");
         img.loading = "lazy"; img.decoding = "async"; img.alt = report.name;
-        if (report.kind==="vf") img.onload = ()=>{
-          main.classList.toggle("g-landscape",img.naturalWidth>=img.naturalHeight);
-        };
         img.onerror = () => {if (main.firstElementChild === img) main.textContent = "預覽無法讀取 · 查看報告";};
         img.src = asset(report,file,true);
         main.replaceChildren(img);

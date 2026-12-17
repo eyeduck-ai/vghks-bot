@@ -21,12 +21,20 @@ def fixture():
     from vghks_bot.selftest_bot import BotSyntheticSDK
     from vghks_bot.settings import today
 
+    def image(ref):
+        asset = demo._image(ref)
+        if int(ref.request_no) % 3 != 2:
+            return asset
+        # Keep the demo's single 8x8 JPEG block, framing VF as landscape then portrait.
+        size = b"\x00\x04\x00\x08" if ref.uid == "1" else b"\x00\x08\x00\x04"
+        return m.BinaryAsset(asset.content.replace(b"\x00\x08\x00\x08", size, 1), asset.media_type)
+
     class Synthetic(BotSyntheticSDK):
         def __init__(self, settings):
             super().__init__(settings)
             self.orders.get_order_history = self.order_list
             self.orders.get_pacs_study = demo._study
-            self.orders.download_pacs_image = demo._image
+            self.orders.download_pacs_image = image
 
         def visits(self, mrn):
             self.context = mrn
@@ -68,6 +76,18 @@ def fixture():
     return Synthetic
 
 
+def check_vf(image, *, portrait=True):
+    """The entire VF fills its card, including tall pages exceeding the viewport."""
+    assert image.evaluate("""async (img,portrait)=>{
+        await img.decode();
+        const box=img.getBoundingClientRect(), photo=img.parentElement.getBoundingClientRect();
+        return (img.naturalHeight>img.naturalWidth)===portrait &&
+            Math.abs(box.width-photo.width)<1 && Math.abs(box.height-photo.height)<1 &&
+            Math.abs(box.width-img.closest('.rt-photo,figure').getBoundingClientRect().width)<1 &&
+            Math.abs(box.height-box.width*img.naturalHeight/img.naturalWidth)<1;
+    }""", portrait)
+
+
 def check_report(page, find, preview):
     """Select one VF file, pressure, and prescriptions. Reopen with no server or identity."""
     from playwright.sync_api import expect
@@ -102,6 +122,7 @@ def check_report(page, find, preview):
     assert vf.locator(".g-report-pick input").evaluate("node=>node.indeterminate")
     vf.locator(".g-expand-report").click()
     expect(vf.locator(".g-sheets .g-photo")).to_have_count(2)
+    check_vf(vf.locator(".g-sheets .g-photo img").last)
     expect(vf.locator(".g-sheets input").first).not_to_be_checked()
     expect(vf.locator(".g-sheets input").last).to_be_checked()
     vf.locator(".g-sheets input").first.check()
@@ -143,6 +164,8 @@ def check_report(page, find, preview):
             expect(report.locator("article")).to_have_count(2)
             expect(report.locator("figure img")).to_have_count(1)
             expect(report.locator("figure figcaption")).to_contain_text("VF")
+            check_vf(report.locator("figure img"))
+            expect(report.locator(".paper-pan")).to_be_hidden()
             selected = report.locator("#course").evaluate("node=>JSON.parse(node.textContent)")
             assert len(selected["medications"]) == 2
             assert sum(len(day["measurements"]) for day in selected["dates"]) == 1
@@ -319,6 +342,7 @@ def browser_test(preview):
             oct_image = find('.g-cell[data-column=oct] .g-photo img').first.element_handle()
             vf = find(".g-cell[data-column=vf]").first
             expect(vf.locator(".g-pager")).to_contain_text("1 / 2")
+            check_vf(vf.locator(".g-photo img"), portrait=False)
             dots = vf.locator(".rt-dot")
             expect(dots).to_have_count(2)
             dots.last.click()
@@ -331,6 +355,7 @@ def browser_test(preview):
             expect(vf.locator(".rt-num")).to_have_text("1 / 2")
             vf.get_by_label("下一張").click()
             expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            check_vf(vf.locator(".g-photo img"))
             vf.locator(".g-photo").click()
             dialog = find("#g-source.rt-image-modal")
             image = dialog.locator(".rt-original img")
@@ -477,6 +502,7 @@ def browser_test(preview):
             expect(find(".g-day")).to_have_count(4)
             expect(find(".g-cell[data-column=vf] .g-photo")).to_have_count(4)
             expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            check_vf(vf.locator(".g-photo img"))
             screenshot("narrow")
             check_headers(find, narrow=True)
             assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")
