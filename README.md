@@ -6,6 +6,8 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.38.1**，提供門診
 
 ## 下載與更新
 
+每個 GitHub Release 依功能整理自上一個正式版以來的主要更新，並附上一般版、OCR 版 ZIP 和 SHA-256 校驗碼。逐版細節可查閱[版本紀錄](CHANGELOG.md)，發布前可依[開發指南](docs/DEVELOPMENT.md#github-release-說明)預覽說明。
+
 1. 從 [Releases](https://github.com/eyeduck-ai/vghks-bot/releases/latest) 下載 Windows x64 版，放在可寫入的資料夾。標準版 `VGHKS-bot.exe` 支援文字型 PDF，已取代舊 PDF 版。需要掃描 PDF 或 OCT 厚度辨識時選 `VGHKS-bot-ocr.exe`。
 2. 執行 EXE 開啟本機瀏覽器介面。院內功能需要醫院網路及有效帳號。勾選病人後可按「送至進階工具」，背景下載會優先讓出名額給看診操作。
 3. 更新或切換版本前，從登入頁或側欄按「結束程式」，保留同層完整的 `VGHKS-bot-data/`。只關閉瀏覽器時程式仍在執行，重新執行 EXE 可再開介面。

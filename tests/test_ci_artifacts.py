@@ -194,7 +194,12 @@ class ArtifactTests(unittest.TestCase):
     def test_release_checksums_zip_executables_and_frozen_reports(self):
         release = self.public_files(package=False)
         (release / "VGHKS-bot-pdf.exe").write_bytes(b"previous local build")
+        (self.directory / "CHANGELOG.md").write_text(
+            "## 1.2.3\n- 修正匯出檔名。\n\n## 1.2.0\n- 新增「影像檢閱」。\n", encoding="utf-8")
         self.package_release()
+        notes = (release / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+        for item in ("修正匯出檔名", "新增「影像檢閱」", "VGHKS-bot-ocr-v1.2.3-windows-x64.zip"):
+            self.assertIn(item, notes)
         files = ci.verify_files(release, "1.2.3")
         self.assertEqual(set(files), {
             "VGHKS-bot.exe", "VGHKS-bot-ocr.exe", "SHA256SUMS.txt", "RELEASE_NOTES.md",

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = ("vghks_bot", "run.py", "pyproject.toml", "requirements-build.lock.txt",
            "tools/build_exe.py", "tools/exe_profiles.py", "tools/pyinstaller_hooks")
 LEVELS = ("auto", "patch", "minor", "major")
+DEFAULT_SUMMARIES = ("調整不相容的介面或資料格式，升級前請備份資料。", "新增主程式功能。", "修正主程式問題。")
 NUMBER = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 FIELDS = {
     "pyproject.toml": rf'(?m)^version\s*=\s*["\']({NUMBER})["\']',
@@ -114,14 +115,13 @@ def release_notes(text, current, target, head):
     newline = "\r\n" if "\r\n" in text else "\n"
     new = parts(target)
     # Commit text can contain private context. Never copy it into release ZIPs.
-    summaries = ("調整不相容的介面或資料格式，升級前請備份資料。", "新增主程式功能。", "修正主程式問題。")
-    summary = summaries[0 if new[0] != head[0] else 1 if new[1] != head[1] else 2]
+    summary = DEFAULT_SUMMARIES[0 if new[0] != head[0] else 1 if new[1] != head[1] else 2]
     start = titles[0].start()
     if parts(current) > head:
         # Raising the impact of a pending batch should not invent an extra
         # release. Keep the user's draft, replacing only our own default text.
         end = titles[1].start() if len(titles) > 1 else len(text)
-        if text[titles[0].end():end].strip() not in {"- " + line for line in summaries}:
+        if text[titles[0].end():end].strip() not in {"- " + line for line in DEFAULT_SUMMARIES}:
             return text[:titles[0].start(1)] + target + text[titles[0].end(1):]
         text = text[:start] + text[end:]
     return text[:start] + newline.join([f"## {target}", "", f"- {summary}", "", ""]) + text[start:]

@@ -33,12 +33,14 @@ jobs:
           python-version: '3.11'
       - name: Download and verify the exact successful main build
         run: python tools/ci_artifacts.py download-release --tag "$RELEASE_TAG" --wait-seconds 1200
+      - name: Summarize changes since the previous published release
+        run: python -m tools.release_notes --github "$GH_REPO" --output "$RUNNER_TEMP/release-body.md"
       - name: Publish the verified files without rebuilding
         working-directory: release
         run: |
           sha256sum --check SHA256SUMS.txt
           gh release create "$RELEASE_TAG" --verify-tag \
-            --title "VGHKS-bot $RELEASE_TAG" --notes-file RELEASE_NOTES.md \
+            --title "VGHKS-bot $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-body.md" \
             VGHKS-bot.exe VGHKS-bot-ocr.exe \
             VGHKS-bot-v*-windows-x64.zip \
             VGHKS-bot-ocr-v*-windows-x64.zip SHA256SUMS.txt

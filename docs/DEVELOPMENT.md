@@ -166,9 +166,56 @@ py -3.11 -m venv .venv
 | --- | --- |
 | PR 到 `main`、手動 `windows.yml` | 完整 Windows 驗證、來源自測及固定契約 |
 | `main` push | 驗證後建置、自測、封裝與上傳 Artifact |
-| `v*` 標籤 | 核對同 commit 已成功的 `main` 產物再發布，不重新建置 |
+| `v*` 標籤 | 核對同 commit 已成功的 `main` 產物，整理[跨版本說明](#github-release-說明)並發布，不重新建置 |
 
 發布版不可覆蓋。Artifact 保留 14 天，過期時完整重跑同 commit。
+
+### GitHub Release 說明
+
+發布頁會整理從上一個正式版到本版的主要更新。以 `v6.25.0` 到 `v6.38.1` 為例，最後一次修正是 ZIP 重名，但摘要也要涵蓋新增的青光眼分析、IVI 趨勢圖縮放和研究報告輸出。
+
+**撰寫 CHANGELOG。** 在每個 `## X.Y.Z` 章節下，用繁中條列使用者可見的變更。一項只寫一件事，指明功能、操作和結果。可用 `###` 指定主題，讓不同內測版的同名主題合併。影響較大的更新可在條目開頭用粗體標示。下例為合成版本。
+
+```markdown
+## 7.2.1
+
+### 研究報告輸出
+
+- 修正連續匯出時的檔名重複問題。
+
+## 7.2.0
+
+### 研究報告輸出
+
+- **相對週數** 以最早勾選的日期為第 0 週，可同時顯示實際日期。
+
+### 青光眼分析
+
+- 新增「處方篩選」，可依藥物機轉檢視趨勢。
+```
+
+**選取範圍與重點**
+
+1. 推送標籤後，`release.yml` 用 GitHub CLI 分頁讀取已發布的 Release。只採計在本次提交歷史內、版號較低的 `vX.Y.Z` 正式版，依發布時間取最近一筆。忽略草稿、預發版、只有標籤的內測版和其他分支。首次發布涵蓋現有版本紀錄。
+2. `tools/release_notes.py` 比對前後兩份完整的 `CHANGELOG.md`。合併分支時，舊版號章節新增的條目也會入選。排除高於目標版號的章節、相同內容及自動升版的預設文字。正式發布讀取標籤所指的版本紀錄，本機預覽也會包含尚未提交的版本紀錄修改。摘要不採用 Git 提交訊息或個案檔案。
+3. 未指定主題的條目依功能關鍵字分組。每個主題最多顯示五項，優先保留以粗體、`新增「功能名稱」`、不相容或重大變更開頭的條目，再選不同操作的更新。摘要沿用公開條目原文，請在預覽時核對術語、舊行為和適用版本。發布頁另附兩版 ZIP、校驗碼、更新注意事項、完整版本紀錄與跨版本比較連結。
+
+**發布前預覽**
+
+在專案根目錄執行。加上 `--github` 需安裝並登入 GitHub CLI，使用與正式發布相同的篩選方式。預覽不會建立標籤或修改 GitHub，亦不會回寫已發布的說明。
+
+```powershell
+# 離線預覽，依本機已合併、版號較低的最高 vX.Y.Z 標籤估算
+python -m tools.release_notes
+# 使用 GitHub 正式版清單，將預覽存到 .build
+New-Item -ItemType Directory -Force .build | Out-Null
+python -m tools.release_notes --github eyeduck-ai/vghks-bot --output .build/release-body-preview.md
+python -m unittest discover -s tests -p test_release_notes.py -v
+```
+
+`tools/package_release.py` 會將離線預覽寫入 `dist/RELEASE_NOTES.md`。本機標籤可能不完整，也無法看出是否為草稿或預發版。正式發布先驗證同一提交的 Windows 產物與 `BUILD_INFO.json`，再以當下的正式版清單產生另一份 Markdown 到 runner 暫存目錄，交給 `gh release create`。已驗證的說明檔、兩個 ZIP、兩支 EXE 與校驗碼都保持原樣。
+
+若 GitHub 查詢失敗、有舊正式版但無可追溯的標籤、目標章節缺漏或重複，或比對後沒有具體更新，流程會停止。請核對完整歷史、標籤、讀取權限和版本紀錄。本機缺少正式標籤時先執行 `git fetch --tags` 再預覽。網路問題排除後可重跑尚未發布的工作。請勿移動已發布的標籤。
 
 ### 青光眼研究工具建置
 

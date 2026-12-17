@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from tools.release_notes import render_notes  # noqa: E402
 from tools.release_variants import VARIANTS, digest, verify_report  # noqa: E402
 from tools.verify_repository import tracked_directory  # noqa: E402
 from vghks_bot import __version__  # noqa: E402
@@ -25,11 +26,7 @@ def main(root=ROOT, version=__version__):
             verify_report(report, name, variant, checksum, version)
         sums[variant.executable] = checksum
 
-    changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    heading = f"## {version}\n"
-    if heading not in changes:
-        raise ValueError("Add release notes to CHANGELOG.md before publishing")
-    notes = changes.split(heading, 1)[1].split("\n## ", 1)[0].strip()
+    notes = render_notes(root, version)
     files = [root / "README.md", root / "CHANGELOG.md", *tracked_directory("docs", root=root, suffixes={".md"})]
     notices = root / ".build/licenses/THIRD_PARTY_NOTICES.txt"
     for variant in VARIANTS:
@@ -45,10 +42,7 @@ def main(root=ROOT, version=__version__):
         print(f"Packaged {archive.name}")
     (output / "SHA256SUMS.txt").write_text(
         "".join(f"{checksum}  {name}\n" for name, checksum in sums.items()), encoding="utf-8")
-    (output / "RELEASE_NOTES.md").write_text(notes + "\n\nWindows x64 主程式。ZIP 附操作文件、第三方授權與合成測試結果。\n"
-        "\n`VGHKS-bot.exe` 提供 PDF 預覽、比較與文字型 PDF 結構化擷取。"
-        "`VGHKS-bot-ocr.exe` 另內建 OCR 模型，可離線辨識影像型掃描 PDF。\n"
-        "\n更新時先關閉舊程式，再更換 EXE；保留完整 VGHKS-bot-data。日曆監控由獨立 vghks-sheet2cal 提供。院內功能需連線院內網路。\n", encoding="utf-8")
+    (output / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
     print("SHA256SUMS.txt is ready")
 
 
