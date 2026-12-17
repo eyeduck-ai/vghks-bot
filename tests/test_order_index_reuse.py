@@ -5,6 +5,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -213,9 +214,13 @@ class OrderReuseTests(unittest.TestCase):
 
     def test_new_execution_reuses_only_newer_metadata_and_does_not_download_the_same_pdf(self):
         original = MixedOrdersSDK.order(MRN, "ONE")
-        self.review()
         task = {"mrn": MRN, "resource": "order_report", "reference": order_identity(clean(original))}
-        self.assertEqual(self.history.execute(task)["status"], "ready")
+        # A Windows clock tick can span all writes. The old report must strictly
+        # predate both the execution update and IVI's refreshed detail.
+        before = datetime.fromisoformat(timestamp()) - timedelta(seconds=1)
+        with patch("vghks_bot.analysis_store.timestamp", return_value=before.isoformat(timespec="microseconds")):
+            self.review()
+            self.assertEqual(self.history.execute(task)["status"], "ready")
         cases = self.work.review.cases(MRN)[0]
         day = today().isoformat()
         OrderIndexes(self.work, MRN, cases).save_recent(
