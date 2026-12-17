@@ -59,7 +59,7 @@ def sample(folder, *, glaucoma=False):
               demo=True, connector=demo.connect, glaucoma=glaucoma)
     job.sleep = lambda _: None
     with Server(job) as server:
-        if b"accessReason" not in server.panel:
+        if b"accessReason" not in server.panel or b"--ui-accent:" not in server.panel:
             raise RuntimeError("下載介面未完整封裝。")
     job.action("start", {"username": "demo", "password": "demo"})
     with job.cv:

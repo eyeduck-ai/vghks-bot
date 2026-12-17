@@ -4,7 +4,7 @@
   min-block-size: 100vh;
   min-block-size: 100dvh;
   padding-inline: clamp(18px, 5vw, 72px);
-  background: radial-gradient(ellipse at 15% 48%, var(--ui-accent-soft), transparent 64%), var(--ui-canvas);
+  background: var(--ui-canvas);
 }
 
 .entry-header,
@@ -108,7 +108,7 @@
   border: 1px solid var(--ui-border);
   border-radius: 16px;
   background: var(--ui-surface);
-  box-shadow: 0 16px 38px rgb(34 64 48 / 7%);
+  box-shadow: 0 16px 38px rgb(35 41 51 / 7%);
 }
 
 .login-card h2 {

@@ -1,6 +1,4 @@
 body {
-  --line:#d3e1da; --muted:#52685e; --canvas:#f5f8f6; --accent:var(--green);
-  --accent-soft:var(--selection-bg); --border:var(--line);
   font-variant-numeric:tabular-nums;
 }
 #g-reason {font-size:12px;color:var(--muted)}
@@ -9,7 +7,7 @@ body {
 #g-issues {margin-block:8px}
 #g-kinds {display:grid;gap:10px}
 #g-source.g-date-dialog:not(.rt-image-modal) {width:min(660px,95vw)}
-#g-trend {padding:0 clamp(8px,1.3vw,22px) 14px;background:white;border:1px solid #d6e2dc;border-top:0;border-radius:0 0 9px 9px}
+#g-trend {padding:0 clamp(8px,1.3vw,22px) 14px;background:white;border:1px solid var(--ui-border);border-top:0;border-radius:0 0 9px 9px}
 #r-content:has(#g-trend:not([hidden]))>.rt {border-bottom:0;border-radius:9px 9px 0 0;padding-bottom:0}
 
 /* One column per exam, using the shared IVI grid and its mobile rail. */
@@ -26,8 +24,9 @@ body {
 .rt .g-values .rt-acuity {display:block;grid-row:auto}
 .rt .g-values .rt-va {
   display:grid;grid-template-columns:24px minmax(0,1fr);padding:3px 4px;
-  gap:0 4px;align-items:baseline;background:#e9f4ee;border:0;border-radius:4px;
+  gap:0 4px;align-items:baseline;background:var(--ui-surface);border:0;border-radius:4px;
 }
+.rt .g-values .rt-acuity[data-eye=OD] .rt-va {background:#e9f4ee}
 .rt .g-values .rt-acuity[data-eye=OS] .rt-va {background:#edf2fb}
 .rt .g-values .rt-eye {grid-column:1;grid-row:1;align-self:start;padding-top:2px;font-size:12px}
 .rt.rt .g-values label.g-value {
@@ -57,14 +56,14 @@ body {
   flex-wrap:wrap;justify-content:flex-start;gap:3px 8px;min-height:29px;
   padding:3px 7px;background:#fcfefd;border-color:#9ebfaf;font-size:14px;text-align:left;
 }
-.rt.rt .g-rx:hover:enabled {background:white;border-color:var(--rt-green)}
+.rt.rt .g-rx:hover:enabled {background:var(--ui-surface);border-color:var(--ui-accent)}
 .rt .g-day .g-meds {align-items:center;gap:5px 7px}
 .rt .g-meds .g-entry {margin-left:3px}
-.rt #g-saved {margin-top:5px;color:var(--rt-green)}
+.rt #g-saved {margin-top:5px;color:var(--rt-confirmed)}
 
-.rt .g-rx>span:not(.g-classes) {color:var(--rt-muted);font-size:12px;font-weight:500}
+.rt .g-rx>span:not(.g-classes) {color:var(--ui-muted);font-size:12px;font-weight:500}
 .rt .g-rx span {font-size:12px}
-.rt.rt .g-photo:not(:has(img)) {aspect-ratio:auto;min-height:80px;padding:8px;font-size:13px;background:var(--rt-wash);color:var(--rt-green);cursor:pointer}
+.rt.rt .g-photo:not(:has(img)) {aspect-ratio:auto;min-height:80px;padding:8px;font-size:13px;background:var(--ui-subtle);color:var(--ui-accent);cursor:pointer}
 .rt .g-day .rt-report .rt-photo-actions {padding-inline:4px}
 .rt .g-day .rt-photo-tools {gap:10px}
 @container (min-width:841px) {
@@ -88,16 +87,16 @@ body {
 #g-body .rt-image-edit {gap:5px 8px}
 .rt-image-modal #g-body details {flex:none;max-height:30dvh;overflow:auto}
 #g-body .g-pdf-pages {display:inline-flex;align-items:center;gap:4px;font-size:13px}
-#g-body summary {cursor:pointer; color:var(--green); font-weight:600}
+#g-body summary {cursor:pointer; color:var(--ui-accent); font-weight:600}
 #g-body pre {white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:6px 0}
 #g-body .rt-history {display:grid;grid-template-columns:minmax(0,1fr)}
 #g-body .soap-view {max-width:1050px; margin:auto}
-#g-body h4 {margin:8px 0 3px; color:var(--green)}
+#g-body h4 {margin:8px 0 3px; color:var(--ui-ink)}
 #g-body .soap-section {border-bottom:1px solid var(--line); padding:5px 0 9px}
 #g-body .table-wrap {overflow:auto}
 #g-body table {border-collapse:collapse; width:100%; font-size:13px}
 #g-body :is(th,td) {border:1px solid var(--line); padding:4px 8px; text-align:left}
-#g-body th {white-space:nowrap; background:#edf4ef}
+#g-body th {white-space:nowrap; background:var(--ui-subtle)}
 #g-body .soap-prescription-period {margin-left:8px}
 #g-body .soap-notice,#g-body .soap-issues {color:#8b4d11}
 @media(max-width:780px) {
@@ -109,21 +108,21 @@ body {
 #g-source.g-event-dialog>.utility-dock {display:none}
 #g-source.g-event-dialog:not(.rt-image-modal) {width:min(540px,96vw)}
 .g-editor fieldset {margin:0;padding:0;min-width:0;border:none}
-.g-event-types {display:flex;margin-bottom:14px;padding:3px;gap:4px;background:#edf3ef;border-radius:7px}
+.g-event-types {display:flex;margin-bottom:14px;padding:3px;gap:4px;background:var(--ui-subtle);border-radius:7px}
 .g-event-types label {
   flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
-  padding:6px;color:var(--rt-muted);border-radius:5px;font-weight:600;cursor:pointer;
+  padding:6px;color:var(--ui-muted);border-radius:5px;font-weight:600;cursor:pointer;
 }
-.rt.rt .g-event-types input {min-height:16px;accent-color:var(--rt-green)}
-.g-event-types label:has(:checked) {background:white;color:var(--rt-green);box-shadow:0 1px 3px #163e301f}
+.rt.rt .g-event-types input {min-height:16px;accent-color:var(--ui-accent)}
+.g-event-types label:has(:checked) {background:white;color:var(--ui-accent);box-shadow:0 1px 3px #2329331f}
 .g-event-types label:has(:disabled) {cursor:default}
 .g-editor-fields,.g-mechanisms {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
-.g-editor-fields label:not(.rt-check) {display:grid;gap:3px;color:var(--rt-ink);font-size:13px;font-weight:600}
+.g-editor-fields label:not(.rt-check) {display:grid;gap:3px;color:var(--ui-ink);font-size:13px;font-weight:600}
 .rt .g-editor-fields :is(input:not([type=checkbox]),select,textarea) {
-  width:100%;min-width:0;padding:6px 8px;background:white;color:var(--rt-ink);
-  font:inherit;font-weight:400;font-size:14px;border:1px solid #afc3b7;border-radius:6px;resize:vertical;
+  width:100%;min-width:0;padding:6px 8px;background:white;color:var(--ui-ink);
+  font:inherit;font-weight:400;font-size:14px;border:1px solid var(--ui-control-border);border-radius:6px;resize:vertical;
 }
-.rt .g-editor-fields select:disabled {background:var(--rt-wash);color:var(--rt-muted)}
+.rt .g-editor-fields select:disabled {background:var(--ui-subtle);color:var(--ui-muted)}
 .g-wide {grid-column:1/-1}
 .g-rx-options {display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .g-mechanisms {flex:1 1 280px}
@@ -134,7 +133,7 @@ body {
 .g-editor .g-editor-error {margin-top:8px;font-size:13px}
 .rt.rt .g-record {
   width:100%;display:grid;gap:10px;grid-template-columns:auto minmax(0,1fr) auto;text-align:left;
-  padding:9px 12px;font-size:14px;border-color:var(--rt-line);
+  padding:9px 12px;font-size:14px;border-color:var(--ui-border);
 }
 @media(max-width:410px) {
   .g-editor-fields,.g-mechanisms {grid-template-columns:minmax(0,1fr)}

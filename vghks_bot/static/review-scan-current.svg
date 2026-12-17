@@ -2,31 +2,31 @@
   <title>單次掃描紀錄</title>
   <defs>
     <linearGradient id="scan-current-ink" x1="285" y1="259" x2="970" y2="1020" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#05788C"/>
-      <stop offset="1" stop-color="#006F82"/>
+      <stop stop-color="#263850"/>
+      <stop offset="1" stop-color="#192B42"/>
     </linearGradient>
     <linearGradient id="scan-current-paper" x1="627" y1="359" x2="627" y2="940" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FFFFFF"/>
       <stop offset=".29" stop-color="#FFFFFF"/>
-      <stop offset=".49" stop-color="#F0FEFA"/>
-      <stop offset=".72" stop-color="#F9FFFD"/>
+      <stop offset=".49" stop-color="#E8EDF3"/>
+      <stop offset=".72" stop-color="#F4F5F7"/>
       <stop offset="1" stop-color="#FFFFFF"/>
     </linearGradient>
     <radialGradient id="scan-current-glow" cx="626" cy="597" r="276" gradientTransform="translate(0 238.8) scale(1 .6)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4CE6D8" stop-opacity=".25"/>
-      <stop offset="1" stop-color="#4CE6D8" stop-opacity="0"/>
+      <stop stop-color="#709FD3" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#709FD3" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="scan-current-beam" x1="363" y1="597" x2="892" y2="597" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#00778A"/>
-      <stop offset=".12" stop-color="#10B9BE"/>
-      <stop offset=".23" stop-color="#68E5DD"/>
-      <stop offset=".77" stop-color="#68E5DD"/>
-      <stop offset=".9" stop-color="#10B9BE"/>
-      <stop offset="1" stop-color="#00778A"/>
+      <stop stop-color="#263850"/>
+      <stop offset=".12" stop-color="#386399"/>
+      <stop offset=".23" stop-color="#8CB1D9"/>
+      <stop offset=".77" stop-color="#8CB1D9"/>
+      <stop offset=".9" stop-color="#386399"/>
+      <stop offset="1" stop-color="#263850"/>
     </linearGradient>
     <linearGradient id="scan-current-light" x1="627" y1="580" x2="627" y2="614" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#ECFFF5"/>
-      <stop offset="1" stop-color="#DBFCF0"/>
+      <stop stop-color="#F4F5F7"/>
+      <stop offset="1" stop-color="#E8EDF3"/>
     </linearGradient>
     <clipPath id="scan-current-page-clip" clipPathUnits="userSpaceOnUse">
       <path d="M458 335H722L856 470V902Q856 960 798 960H456Q398 960 398 902V393Q398 335 458 335Z"/>

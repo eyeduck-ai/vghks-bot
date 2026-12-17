@@ -11,7 +11,7 @@
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--ui-surface);
 }
 
 .cataract-scans-workspace > :is(.cataract-soap, .cataract-scans-catalog) {
@@ -115,7 +115,7 @@ html[data-density=compact] .tool-embedded .cataract-pdf-category select {
   white-space: nowrap;
   cursor: pointer;
 }
-.cataract-pdf-pages .check-label:has(input:checked) { background: var(--selection-bg, var(--soft)); }
+.cataract-pdf-pages .check-label:has(input:checked) { background: var(--selection-bg); }
 html[data-density=compact] .tool-embedded .cataract-pdf-pages input {
   width: 14px;
   height: 14px;

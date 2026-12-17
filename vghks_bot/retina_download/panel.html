@@ -6,11 +6,11 @@
 <meta name="referrer" content="no-referrer">
 <title>病歷資料下載 · VGHKS</title>
 <style>
+/* palette.css */
 :root {
-  --ink:#1c342b; --muted:#52665c; --edge:#d7e1d9; --outline:#879b8e;
-  --green:#225b49; --mint:#e7f0ea; --danger:#8b342d; --amber:#884812;
+  --amber:#884812;
   font:15px/1.5 "Segoe UI","Microsoft JhengHei UI","Microsoft JhengHei",sans-serif;
-  color:var(--ink); background:#f4f7f4; font-variant-numeric:tabular-nums;
+  color:var(--ink); background:var(--ui-canvas); font-variant-numeric:tabular-nums;
 }
 * {box-sizing:border-box}
 [hidden] {display:none!important}
@@ -19,38 +19,38 @@ h1 {font-size:1.23rem; letter-spacing:.02em}
 h2 {font-size:1.06rem}
 .muted,small,footer {color:var(--muted);font-size:.9rem}
 small {display:block}
-button,input,select {font:inherit;color:inherit;border:1px solid var(--outline);padding:7px 11px;border-radius:7px;background:white;min-height:38px}
+button,input,select {font:inherit;color:inherit;border:1px solid var(--ui-control-border);padding:7px 11px;border-radius:7px;background:white;min-height:38px}
 button {font-weight:600;cursor:pointer;display:inline-flex;gap:7px;align-items:center;justify-content:center}
-button:hover:enabled {background:var(--mint);border-color:var(--green)}
+button:hover:enabled {background:var(--ui-accent-soft);border-color:var(--ui-accent)}
 button:disabled {cursor:default;opacity:.55}
-.primary {background:var(--green);color:white;border-color:var(--green)}
-.primary:hover:enabled {background:#174638}
+.primary {background:var(--ui-accent);color:white;border-color:var(--ui-accent)}
+.primary:hover:enabled {background:var(--ui-accent-hover)}
 input {min-width:0;width:100%}
-input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;flex:none;accent-color:var(--green);cursor:pointer}
-:focus-visible {outline:2px solid #28735c;outline-offset:3px}
+input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;flex:none;accent-color:var(--ui-accent);cursor:pointer}
+:focus-visible {outline:2px solid var(--ui-focus);outline-offset:3px}
 .wrap {width:min(1080px,96%);margin:auto}
 .line {display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap}
 .apart {justify-content:space-between}
-header {background:white;border-bottom:1px solid var(--edge)}
+header {background:white;border-bottom:1px solid var(--ui-border)}
 header>.wrap {min-height:62px;padding-block:10px}
 .brand {gap:9px}
-.brand b {color:var(--green);font-size:1.05rem;letter-spacing:.025em}
-.brand h1 {padding-left:12px;border-left:1px solid var(--edge)}
-#exit {color:var(--danger);background:transparent;border-color:#bd938b;font-size:.91rem}
-#exit:hover {background:#f9efeb}
+.brand b {color:var(--ui-accent);font-size:1.05rem;letter-spacing:.025em}
+.brand h1 {padding-left:12px;border-left:1px solid var(--ui-border)}
+#exit {color:var(--danger);background:transparent;border-color:var(--ui-danger-border);font-size:.91rem}
+#exit:hover {background:var(--ui-danger-soft)}
 main {padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #steps {display:flex;list-style:none;padding:0}
 #steps li {display:flex;align-items:center;gap:8px;font-weight:600;color:var(--muted);font-size:.95rem}
 #steps li:not(:last-child){flex:1}
-#steps li:not(:last-child)::after {content:"";flex:1;background:var(--edge);height:2px;margin:0 12px 0 4px}
-#steps span {width:26px;height:26px;display:grid;place-items:center;background:white;border:1px solid var(--edge);border-radius:50%}
-#steps .passed::after {background:#8cb4a1!important}
-#steps .passed span {background:var(--mint);border-color:#98bdab}
-#steps [aria-current] {color:var(--green)}
-#steps [aria-current] span {background:var(--green);border-color:var(--green);color:white}
-.panel {border:1px solid var(--edge);background:white;border-radius:9px;overflow:hidden}
+#steps li:not(:last-child)::after {content:"";flex:1;background:var(--ui-border);height:2px;margin:0 12px 0 4px}
+#steps span {width:26px;height:26px;display:grid;place-items:center;background:white;border:1px solid var(--ui-border);border-radius:50%}
+#steps .passed::after {background:var(--ui-control-border)!important}
+#steps .passed span {background:var(--ui-accent-soft);border-color:var(--ui-control-border)}
+#steps [aria-current] {color:var(--ui-accent)}
+#steps [aria-current] span {background:var(--ui-accent);border-color:var(--ui-accent);color:white}
+.panel {border:1px solid var(--ui-border);background:white;border-radius:9px;overflow:hidden}
 .inset {padding:16px 20px}
-#work {border-top:3px solid var(--green);display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#work {border-top:3px solid var(--ui-accent);display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 #status {display:flex;gap:4px;flex-direction:column;flex:1;min-width:min(100%,260px)}
 #message,#notice,#output,#folder {overflow-wrap:anywhere}
 #message {white-space:pre-line}
@@ -59,43 +59,44 @@ main {padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);g
 #login {display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
 #login label {font-weight:600}
 #roster {display:grid;gap:10px}
-#roster textarea {display:block;width:100%;margin-top:5px;min-height:76px;font:inherit;color:inherit;padding:7px 10px;resize:vertical;border:1px solid var(--outline);border-radius:7px}
+#roster textarea {display:block;width:100%;margin-top:5px;min-height:76px;font:inherit;color:inherit;padding:7px 10px;resize:vertical;border:1px solid var(--ui-control-border);border-radius:7px}
 #roster label {font-weight:600}
 #login input {display:block;margin-top:4px;font-weight:400}
 #accessReason {display:block;width:100%;margin-top:5px}
 #accessPanel .line {margin-top:12px}
-#accessPatient {color:var(--green)}
-progress {display:block;width:100%;accent-color:var(--green);height:8px}
-.toolbar {border-top:1px solid var(--edge);padding-top:12px;margin-top:12px}
+#accessPatient {color:var(--ui-accent)}
+progress {display:block;width:100%;accent-color:var(--ui-accent);height:8px}
+.toolbar {border-top:1px solid var(--ui-border);padding-top:12px;margin-top:12px}
 #filter {max-width:310px;flex:1 1 180px}
-#options {margin:10px 0 0;max-height:clamp(150px,34vh,380px);overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));border:1px solid var(--edge);border-radius:6px;align-items:stretch}
-#options label {min-height:43px;display:flex;gap:10px;align-items:center;cursor:pointer;padding:8px 12px;border-bottom:1px solid var(--edge)}
-#options label:hover,#options label:has(:checked) {background:#f0f6f1}
-#options label:focus-within {box-shadow:inset 0 0 0 2px var(--green)}
+#options {margin:10px 0 0;max-height:clamp(150px,34vh,380px);overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));border:1px solid var(--ui-border);border-radius:6px;align-items:stretch}
+#options label {min-height:43px;display:flex;gap:10px;align-items:center;cursor:pointer;padding:8px 12px;border-bottom:1px solid var(--ui-border)}
+#options label:hover {background:var(--ui-subtle)}
+#options label:has(:checked) {background:var(--selection-bg)}
+#options label:focus-within {box-shadow:inset 0 0 0 2px var(--ui-accent)}
 #options span {flex:1;overflow-wrap:anywhere}
-#options label:has(:checked) span {font-weight:600;color:var(--green)}
+#options label:has(:checked) span {font-weight:600;color:var(--ui-accent)}
 #options small {white-space:nowrap}
 #empty {margin-top:8px}
 #selected {font-weight:600}
-#summary {border-top:1px solid var(--edge);background:#f8faf8;padding:10px 20px;display:flex;gap:6px 24px;flex-wrap:wrap;color:var(--muted);font-size:.92rem}
+#summary {border-top:1px solid var(--ui-border);background:var(--ui-subtle);padding:10px 20px;display:flex;gap:6px 24px;flex-wrap:wrap;color:var(--muted);font-size:.92rem}
 #summary b {color:var(--ink);margin-left:5px}
 #summary .missing,.missing {color:var(--amber);font-weight:700}
-#problems details {border-top:1px solid var(--edge);padding:8px 20px;background:#fffaf1}
+#problems details {border-top:1px solid var(--ui-border);padding:8px 20px;background:#fffaf1}
 #problems summary {cursor:pointer;color:var(--amber);font-size:.92rem;font-weight:600}
 #problems ul {margin:5px 0;padding-left:22px;overflow-wrap:anywhere;font-size:.91rem}
 .caution {display:flex;gap:8px;color:#76410c;align-items:baseline}
 .caution strong {white-space:nowrap}
-#output {background:var(--mint);border-radius:6px;padding:11px 14px;font-weight:600;user-select:all}
+#output {background:var(--ui-accent-soft);border-radius:6px;padding:11px 14px;font-weight:600;user-select:all}
 #folder {user-select:all}
 .table-head {padding:13px 20px}
 table {border-collapse:collapse;width:100%;font-size:.94rem}
-th,td {padding:9px 10px;border-top:1px solid var(--edge);text-align:right}
+th,td {padding:9px 10px;border-top:1px solid var(--ui-border);text-align:right}
 th:first-child {text-align:left;padding-left:20px}
-thead th {font-size:.88rem;font-weight:600;color:var(--muted);background:#f5f8f5;white-space:nowrap}
+thead th {font-size:.88rem;font-weight:600;color:var(--muted);background:var(--ui-subtle);white-space:nowrap}
 th:last-child,td:last-child {text-align:left;padding-left:20px;padding-right:20px;overflow-wrap:anywhere;max-width:260px}
 tbody th {letter-spacing:.015em}
 tbody th small {display:block;font-size:.76rem;color:var(--muted);font-weight:400;letter-spacing:0}
-tbody tr:hover {background:#f9fbfa}
+tbody tr:hover {background:var(--ui-subtle)}
 footer {display:grid;gap:7px}
 #demo {background:#fff3ce;color:#72420b;padding:8px 12px;font-weight:600;border-radius:6px}
 @media(max-width:860px) {
@@ -113,7 +114,7 @@ footer {display:grid;gap:7px}
   #start {grid-column:1/-1}
   table,tbody {display:block}
   thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  tbody tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 12px;border-top:1px solid var(--edge);gap:5px}
+  tbody tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 12px;border-top:1px solid var(--ui-border);gap:5px}
   tbody th,tbody td {border:none;padding:0!important;text-align:left}
   tbody th {grid-area:1/1/2/3}
   tbody td:last-child {grid-area:1/3/2/5;text-align:right;max-width:none}
@@ -141,7 +142,7 @@ footer {display:grid;gap:7px}
   <div class="wrap line apart">
     <div class="brand line">
       <svg width="31" height="31" viewBox="0 0 64 64" aria-hidden="true">
-        <rect width="64" height="64" rx="16" fill="#225c4d"/>
+        <rect width="64" height="64" rx="16" fill="var(--ui-accent)"/>
         <path d="M27 15l-6 34m22-34l-6 34M15 26h36M13 39h36" stroke="white" stroke-width="5"/>
       </svg>
       <b>VGHKS</b><h1 id="toolName">病歷資料下載</h1>

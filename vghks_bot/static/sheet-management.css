@@ -4,16 +4,16 @@
 .sheet-management-alert,.sheet-management-archive-note{padding:12px 14px;border-inline-start:3px solid #ab7c35;background:#fff4df;color:#745221;margin:10px 0}
 .sheet-management-message{min-height:1.5em;margin:12px 0;overflow-wrap:anywhere}
 .sheet-management-grid{display:grid;grid-template-columns:minmax(220px,.7fr) minmax(420px,1.3fr);gap:20px;align-items:start}
-.sheet-management-panel{border:1px solid var(--line);background:white;padding:18px;border-radius:5px;min-width:0}
+.sheet-management-panel{border:1px solid var(--line);background:var(--ui-surface);padding:18px;border-radius:5px;min-width:0}
 .sheet-management-panel h2{font-size:17px}.sheet-management-panel h3{font-size:14px;margin:17px 0 9px}
 .sheet-management-panel>.caption{margin:8px 0 14px}.sheet-management-panel summary{cursor:pointer}
 .sheet-management-month{border-bottom:1px solid var(--line);padding-block:10px}.sheet-management-month summary{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .sheet-management-month ul,.sheet-management-plan ul{padding-inline-start:22px;margin-block:10px;line-height:1.65}
 .sheet-management-operations{border:0;padding:0;margin:0 0 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .sheet-management-operations legend{font-size:12px;color:var(--muted);margin-bottom:8px}
-.sheet-management-operations label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);padding:9px 11px;background:#fafbf8;border-radius:4px;cursor:pointer}
-.sheet-management-operations label:has(input:checked){border-color:var(--green);background:#edf4e8;color:var(--green)}
-#sheetManagementOperationForm input[type="radio"],#sheetManagementArchiveMonths input[type="checkbox"]{margin:0;width:17px;height:17px;min-width:0;padding:0;flex:0 0 auto;accent-color:var(--green)}
+.sheet-management-operations label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);padding:9px 11px;background:var(--ui-subtle);border-radius:4px;cursor:pointer}
+.sheet-management-operations label:has(input:checked){border-color:var(--selection-border);background:var(--selection-bg);color:var(--ui-accent)}
+#sheetManagementOperationForm input[type="radio"],#sheetManagementArchiveMonths input[type="checkbox"]{margin:0;width:17px;height:17px;min-width:0;padding:0;flex:0 0 auto;accent-color:var(--ui-accent)}
 #sheetManagementOperationForm [data-sheet-fields]{border:0;padding:0;margin:0 0 14px;min-width:0}
 #sheetManagementOperationForm [data-sheet-fields] label{margin-block:10px}
 #sheetManagementArchiveMonths{display:flex;gap:8px 20px;flex-wrap:wrap;margin-top:12px}
@@ -26,6 +26,6 @@
 .sheet-management-report-panel td{overflow-wrap:anywhere}.sheet-management-report-panel th{position:sticky;top:0}
 .sheet-management-report-panel .table-wrap{max-height:55vh}.sheet-management-report-panel table{min-width:400px}
 #sheetManagementGoogleForm label{margin-block:14px}#sheetManagementGoogleStatus{overflow-wrap:anywhere}
-#sheetManagementPage input:user-invalid{border-color:#a04429}#sheetManagementPage button:focus-visible,#sheetManagementPage summary:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+#sheetManagementPage input:user-invalid{border-color:#a04429}#sheetManagementPage button:focus-visible,#sheetManagementPage summary:focus-visible{outline:2px solid var(--ui-focus);outline-offset:3px}
 @media(max-width:1050px){.sheet-management-grid{grid-template-columns:1fr}.sheet-management-grid>aside{order:2}}
 @media(max-width:600px){.sheet-management-panel{padding:13px}.sheet-management-operations{grid-template-columns:1fr}.sheet-management-plan>summary>.caption{margin-inline-start:0}.sheet-management-report-panel .toolbar label{width:100%}.sheet-management-report-panel .toolbar input{width:100%}}

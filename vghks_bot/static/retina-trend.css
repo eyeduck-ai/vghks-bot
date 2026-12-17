@@ -1,7 +1,7 @@
-.rt .tr-ranges {display:inline-flex;align-items:center;max-width:100%;flex-wrap:wrap;gap:2px;padding:2px;border-radius:7px;background:#edf3ef}
+.rt .tr-ranges {display:inline-flex;align-items:center;max-width:100%;flex-wrap:wrap;gap:2px;padding:2px;border-radius:7px;background:var(--ui-subtle)}
 .rt.rt .tr-ranges button {border:0;min-height:29px;padding:4px 9px;background:transparent;font-size:13px;font-weight:600;white-space:nowrap}
-.rt.rt .tr-ranges button[aria-pressed=true] {background:var(--rt-green);color:white}
-.rt .tr-ranges::before,.rt .tr-ranges ~ .ctw-controls::before {content:"顯示範圍";font-size:12px;color:var(--ctw-muted);padding-inline:6px}
+.rt.rt .tr-ranges button[aria-pressed=true] {background:var(--ui-accent);color:white}
+.rt .tr-ranges::before,.rt .tr-ranges ~ .ctw-controls::before {content:"顯示範圍";font-size:12px;color:var(--ui-muted);padding-inline:6px}
 .rt .tr-ranges ~ .ctw-controls::before {content:"縮放"}
 .rt .tr-edges:not(:has(.rt-jump)) {display:none}
 .rt .tr-edges .rt-after {margin-left:auto;justify-content:flex-end}
@@ -16,26 +16,26 @@
 }
 .rt .tr-chart {--ctw-axis:68px}
 .rt .tr-stage {display:grid;position:relative;grid-template-columns:var(--ctw-axis) minmax(0,1fr);align-items:start}
-.rt .tr-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:#afc5b7 #f2f6f3}
+.rt .tr-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:var(--ui-control-border) var(--ui-subtle)}
 .rt .tr-stage svg {display:block;max-width:none;overflow:visible}
-.rt .tr-stage text {font:12px "Segoe UI","Microsoft JhengHei UI",sans-serif;fill:#50675c;font-variant-numeric:tabular-nums}
+.rt .tr-stage text {font:12px "Segoe UI","Microsoft JhengHei UI",sans-serif;fill:var(--ui-muted);font-variant-numeric:tabular-nums}
 .rt .tr-axis .tr-tick {text-anchor:end}
-.rt .tr-axis :is(.tr-scale,.tr-lane) {font-weight:700;fill:#1f3b30}
+.rt .tr-axis :is(.tr-scale,.tr-lane) {font-weight:700;fill:var(--ui-ink)}
 .rt .tr-plot {cursor:crosshair;touch-action:pan-x pan-y}
 .rt .tr-plot .tr-center,.rt .tr-plot g[role=button] text {text-anchor:middle}
-.rt .tr-rule {stroke:#dce7e1}
+.rt .tr-rule {stroke:var(--ui-border)}
 .rt .tr-plot .tr-reference {stroke:#ae4760;stroke-width:2;stroke-dasharray:9 4}
 .rt .tr-axis .tr-reference {fill:#9f2f4f;font-weight:750}
-.rt .tr-leader {fill:none;stroke:#8ba69a}
-.rt .tr-low-band {fill:#f5f8f7;fill-opacity:.72}
+.rt .tr-leader {fill:none;stroke:var(--ui-control-border)}
+.rt .tr-low-band {fill:var(--ui-subtle);fill-opacity:.72}
 .rt .tr-low-rule {stroke-dasharray:3 4}
 .rt .tr-axis .tr-va-level {font-size:11px;font-weight:650}
-.rt .tr-vrule {stroke:#e5ede9;stroke-dasharray:2 4}
+.rt .tr-vrule {stroke:var(--ui-border);stroke-dasharray:2 4}
 .rt .tr-guide {stroke:#bf863c;stroke-width:1.2;stroke-dasharray:4 4;opacity:.78}
-.rt .tr-cursor {fill:#dbe9e4;opacity:.69}
-.rt .tr-hover {stroke:#365e53;stroke-width:1;pointer-events:none}
-.rt .tr-plot [data-eye=OD] {color:var(--ctw-od)}
-.rt .tr-plot [data-eye=OS] {color:var(--ctw-os)}
+.rt .tr-cursor {fill:var(--selection-bg);opacity:.69}
+.rt .tr-hover {stroke:var(--selection-border);stroke-width:1;pointer-events:none}
+.rt .tr-plot [data-eye=OD] {color:var(--eye-od)}
+.rt .tr-plot [data-eye=OS] {color:var(--eye-os)}
 .rt .tr-series {stroke:currentColor;stroke-width:2.1;stroke-linecap:round}
 .rt .tr-series.tr-pending {stroke-dasharray:5 4}
 .rt .tr-point {fill:currentColor;stroke:white;stroke-width:1.6}
@@ -43,8 +43,8 @@
 .rt .tr-plot g[role=button] {cursor:pointer;outline:none}
 .rt .tr-plot g[role=button]:is(:focus-visible,:hover) :is(rect,circle):not(.tr-hit) {stroke:#b97013;stroke-width:3px}
 .rt .tr-hit {fill:transparent;stroke:none}
-.rt .tr-exam rect,.rt .tr-raw rect {fill:#f2f6f5;stroke:#bacdc4}
-.rt .tr-exam path {fill:none;stroke:#306151;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.rt .tr-exam rect,.rt .tr-raw rect {fill:var(--ui-subtle);stroke:var(--ui-control-border)}
+.rt .tr-exam path {fill:none;stroke:var(--ui-accent);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
 .rt .tr-exam[data-exam=OCT] path {stroke-width:1.35}
 .rt .tr-exam[data-exam=FAG] path {stroke-width:1.15}
 .rt .tr-syringe {fill:none;stroke:var(--rt-ivi-ink);stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
@@ -57,6 +57,6 @@
 .rt.rt .tr-detail button.tr-ivi-detail:hover {border-color:var(--rt-ivi-ink)}
 .rt .tr-plot .tr-raw text {fill:currentColor;font-weight:600}
 .rt .tr-tip {
-  z-index:2;position:absolute;pointer-events:none;max-width:230px;white-space:pre-line;background:#142e27f5;
-  border-radius:6px;padding:8px 11px;line-height:1.55;font-size:12px;color:white;box-shadow:0 4px 12px #112c2229
+  z-index:2;position:absolute;pointer-events:none;max-width:230px;white-space:pre-line;background:#232933f5;
+  border-radius:6px;padding:8px 11px;line-height:1.55;font-size:12px;color:white;box-shadow:0 4px 12px #23293329
 }

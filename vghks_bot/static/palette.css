@@ -1,0 +1,36 @@
+/* 主程式、獨立工具與離線報告共用。此檔也會直接嵌入匯出的網頁。 */
+:root {
+  --ui-canvas: #f7f6f2;
+  --ui-surface: #fff;
+  --ui-subtle: #f4f5f7;
+  --ui-ink: #232933;
+  --ui-muted: #59616b;
+  --ui-border: #dbdde0;
+  --ui-control-border: #8793a2;
+
+  --ui-accent: #263850;
+  --ui-accent-hover: #192b42;
+  --ui-accent-soft: #e8edf3;
+  --ui-focus: #386399;
+  --selection-bg: var(--ui-accent-soft);
+  --selection-border: #526b89;
+
+  /* 臨床標記和警示獨立於操作色。 */
+  --eye-od: #09705b;
+  --eye-os: #2f60ae;
+  --rt-ivi-bg: #ffedaa;
+  --rt-ivi-edge: #d29a18;
+  --rt-ivi-ink: #503909;
+  --ui-danger: #8b342d;
+  --ui-danger-border: #a97d76;
+  --ui-danger-soft: #f9efeb;
+
+  --ink: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --line: var(--ui-border);
+  --paper: var(--ui-surface);
+  --canvas: var(--ui-canvas);
+  --danger: var(--ui-danger);
+  --red: var(--ui-danger);
+  accent-color: var(--ui-accent);
+}

@@ -98,6 +98,7 @@ def _dual_dates(page):
 
 def _load_export(page, *scripts):
     page.goto("http://retina.test/")
+    page.add_style_tag(path=STATIC / "palette.css")
     page.add_style_tag(path=STATIC / "retina-shell.css")
     for script in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-export.js", *scripts):
         page.add_script_tag(path=STATIC / script)
@@ -477,8 +478,10 @@ def _trend(page, preview):
     expect(page.locator(".tr-exam")).to_have_count(3)
     expect(page.locator('.tr-point[data-metric="VA"]')).to_have_count(6)
     expect(page.locator('.tr-point[data-metric="CST"]')).to_have_count(6)
+    expect(page.locator('.tr-point[data-eye="OD"] circle:not(.tr-hit)').first).to_have_css("fill", "rgb(9, 112, 91)")
+    expect(page.locator('.tr-point[data-eye="OS"] rect').first).to_have_css("fill", "rgb(47, 96, 174)")
     expect(page.locator(".tr-axis .tr-reference")).to_have_text("300")
-    expect(page.locator(".paper-eyes button[aria-pressed=true]")).to_have_css("background-color", "rgb(32, 88, 67)")
+    expect(page.locator(".paper-eyes button[aria-pressed=true]")).to_have_css("background-color", "rgb(38, 56, 80)")
     expect(page.locator(".tr-caption")).to_contain_text("2024-01-01")
     _dual_dates(page)
     expect(page.locator(".tr-navigation select")).to_have_value(DATES[0])
@@ -1420,7 +1423,7 @@ def main():
                 elif url == JPEG_URL+"&rotate=6":
                     request.fulfill(content_type="image/jpeg", body=rotated)
                 elif url.removeprefix("http://retina.test/") in {
-                    "clinical-time-window.css", "clinical-time-window.js", "clinical-paper.css",
+                    "palette.css", "clinical-time-window.css", "clinical-time-window.js", "clinical-paper.css",
                     "retina-paper.css", "retina-trend.css", "retina-trend.js",
                     "glaucoma-paper.css", "glaucoma-trend.css", "glaucoma-trend.js",
                 }:

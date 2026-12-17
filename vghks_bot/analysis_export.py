@@ -116,7 +116,7 @@ def _csv(rows):
 def _page(title, prefix="../_viewer/"):
     return f'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{escape(title)}</title><link rel="stylesheet" href="{prefix}report.css">
+<title>{escape(title)}</title><link rel="stylesheet" href="{prefix}palette.css"><link rel="stylesheet" href="{prefix}report.css">
 <script defer src="{prefix}soap-view.js"></script>
 <script defer src="{prefix}cataract-numeric.js"></script>
 <script defer src="data.js"></script><script defer src="{prefix}report.js"></script>
@@ -140,7 +140,7 @@ def archive(analysis, values):
         path = Path(folder) / "report.zip"
         manifest = {"format": 1, "exported_at": exported_at, "patients": []}
         with ZipFile(path, "w", ZIP_DEFLATED) as output:
-            for asset_name in ("soap-view.js", "cataract-numeric.js", "report.js", "report.css"):
+            for asset_name in ("soap-view.js", "cataract-numeric.js", "report.js", "palette.css", "report.css"):
                 source = "export-" + asset_name if asset_name.startswith("report.") else asset_name
                 output.write(STATIC / source, "_viewer/" + asset_name)
             for result in results:
@@ -202,7 +202,8 @@ def archive(analysis, values):
                             for row in manifest["patients"])
             output.writestr("index.html", '<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                            '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                           '<title>白內障術前報告</title><link rel="stylesheet" href="_viewer/report.css">'
+                           '<title>白內障術前報告</title><link rel="stylesheet" href="_viewer/palette.css">'
+                           '<link rel="stylesheet" href="_viewer/report.css">'
                            f'<main><h1>白內障術前報告</h1><p>匯出時間 {escape(exported_at)}</p>'
                            f'<p>解壓縮後可離線開啟；附件保留原始格式。此為已保存資料快照。</p><ul>{links}</ul></main></html>')
             output.writestr("manifest.json", _json(manifest).encode("utf-8"))

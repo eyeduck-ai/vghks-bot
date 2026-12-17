@@ -9,7 +9,7 @@ STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
 
 def verify(page, preview=None):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><main></main></html>')
-    for name in ("clinical-ui.css", "retina-shell.css", "clinical-time-window.css", "glaucoma-trend.css"):
+    for name in ("palette.css", "clinical-ui.css", "retina-shell.css", "clinical-time-window.css", "glaucoma-trend.css"):
         page.add_style_tag(path=STATIC / name)
     page.add_script_tag(path=STATIC / "clinical-time-window.js")
     page.add_script_tag(path=STATIC / "glaucoma-trend.js")

@@ -43,7 +43,8 @@ def build(which, release, directory):
     ]
     if which == "downloader":
         panel = ROOT / "vghks_bot" / "retina_download" / "panel.html"
-        command.extend(["--hidden-import", "truststore", "--add-data", f"{panel};vghks_bot/retina_download"])
+        command.extend(["--hidden-import", "truststore", "--add-data", f"{panel};vghks_bot/retina_download",
+                        "--add-data", f"{STATIC / 'palette.css'};vghks_bot/static"])
         for module in EXCLUDED_MODULES["basic"]:
             command.extend(["--exclude-module", module])
     else:

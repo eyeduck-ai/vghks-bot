@@ -2,16 +2,16 @@
   <title>歷年醫囑清單</title>
   <defs>
     <linearGradient id="orders-history-ink" x1="54" y1="44" x2="199" y2="217" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#246253" />
-      <stop offset="1" stop-color="#1A5548" />
+      <stop stop-color="#263850" />
+      <stop offset="1" stop-color="#192B42" />
     </linearGradient>
     <linearGradient id="orders-history-paper" x1="65" y1="48" x2="191" y2="216" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FFFFFF" />
       <stop offset="1" stop-color="#FAFBFC" />
     </linearGradient>
     <linearGradient id="orders-history-accent" x1="84" y1="69" x2="166" y2="194" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#24836A" />
-      <stop offset="1" stop-color="#08744F" />
+      <stop stop-color="#526B89" />
+      <stop offset="1" stop-color="#386399" />
     </linearGradient>
     <linearGradient id="orders-history-muted" x1="85" y1="148" x2="177" y2="196" gradientUnits="userSpaceOnUse">
       <stop stop-color="#B8C3C8" />

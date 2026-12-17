@@ -3,7 +3,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--paper, #fff);
+  background: var(--ui-surface);
   border: 1px solid var(--line);
   border-radius: 7px;
 }
@@ -19,7 +19,7 @@
 }
 
 .cataract-biometry-review h3 {
-  color: var(--green);
+  color: var(--ui-ink);
   font-size: 14px;
 }
 
@@ -59,7 +59,7 @@
 }
 
 .cataract-biometry-review-tabs [aria-pressed="true"] {
-  color: var(--green);
+  color: var(--ui-accent);
   background: var(--selection-bg);
   border-color: var(--selection-border);
 }
@@ -137,7 +137,7 @@
 .cataract-biometry-review .cataract-biometry-review-page {
   min-height: 24px;
   padding: 2px 3px;
-  color: var(--green);
+  color: var(--ui-accent);
   font-size: 11px;
 }
 

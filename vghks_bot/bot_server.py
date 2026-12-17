@@ -118,6 +118,7 @@ class BotHandler(Handler):
                   "/review-notes.js": ("review-notes.js", "text/javascript; charset=utf-8"),
                   "/task-activity.js": ("task-activity.js", "text/javascript; charset=utf-8"),
                   "/soap-view.js": ("soap-view.js", "text/javascript; charset=utf-8"),
+                  "/palette.css": ("palette.css", "text/css; charset=utf-8"),
                   "/app-design.css": ("app-design.css", "text/css; charset=utf-8"),
                   "/entry-layout.css": ("entry-layout.css", "text/css; charset=utf-8"),
                   "/choices.js": ("choices.js", "text/javascript; charset=utf-8"),

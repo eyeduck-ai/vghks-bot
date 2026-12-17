@@ -1,6 +1,6 @@
-#chart {padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid var(--rule)}
+#chart {padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid var(--ui-border)}
 .course-table {--rail:clamp(224px,18vw,266px);--tracks:repeat(var(--count,1),minmax(0,1fr));font-size:14px}
-.course-table article+article {border-top:2px solid #b2cbc0}
+.course-table article+article {border-top:2px solid var(--ui-border)}
 @media screen and (min-width:901px) {
   .course-table article {grid-template-columns:var(--rail) var(--tracks)}
   /* Keep the treatment strip full width even if every exam is collapsed. */
@@ -8,16 +8,16 @@
     grid-template-columns:var(--rail) var(--tracks) minmax(0,1fr)
   }
   article:not(.compact,.day-folded):has(.treatments) .values {grid-row:1 / span 2}
-  article:not(.compact) .treatments {grid-row:2;border-top:1px solid var(--rule)}
-  .treatments {grid-column:2/-1;border-left:1px solid var(--rule);
+  article:not(.compact) .treatments {grid-row:2;border-top:1px solid var(--ui-border)}
+  .treatments {grid-column:2/-1;border-left:1px solid var(--ui-border);
     position:sticky;left:var(--rail);width:calc(100cqw - var(--rail));justify-self:start}
   .compact .treatments {align-self:start;margin-block:5px}
   article:not(.day-folded) .exam.empty {display:grid}
-  .exam.folded {padding:6px 4px;background:#f4f8f6}
+  .exam.folded {padding:6px 4px;background:var(--ui-subtle)}
   .exam.folded figure {display:none}
   .exam.folded .reveal {display:flex;width:100%;padding-inline:2px}
 }
-.values {display:flex;flex-direction:column;gap:6px;min-width:0;background:#f8fbf9}
+.values {display:flex;flex-direction:column;gap:6px;min-width:0;background:var(--ui-subtle)}
 .values h2 {border:0;padding-block:8px}
 .values h2 button {display:flex;justify-content:flex-start;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
 .values h2:after {top:19px}
@@ -26,10 +26,10 @@
 .readings {display:grid;gap:5px}
 .acuity {display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 9px;align-content:start;
   border-radius:4px;border-left:3px solid currentColor;padding:5px 8px;color:#5a4875;background:#f2f0f8}
-.acuity[data-eye=OD] {color:#006b58;background:#e7f4ee}
-.acuity[data-eye=OS] {color:#2b58a5;background:#eaf1fb}
+.acuity[data-eye=OD] {color:var(--eye-od);background:#e7f4ee}
+.acuity[data-eye=OS] {color:var(--eye-os);background:#eaf1fb}
 .acuity span {grid-column:2}
-.acuity b {color:#1c343d}
+.acuity b {color:var(--ui-ink)}
 .treatments {flex:1 0 100%;min-width:0}
 .procedures,.prescriptions {display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:6px 10px}
 .procedures {background:#f4f3fa;box-shadow:inset 4px 0 #a497ca}
@@ -39,17 +39,17 @@
 .rx b,.rx .g-classes {min-width:0}
 .rx small {font-size:12px}
 .procedure {color:#483879;border:1px solid #c4b9df;font-weight:600}
-.exam {min-width:0;border-left:1px solid var(--rule);padding:8px}
-.exam.empty {place-items:center;background:#fafcfb;color:#92a69d}
+.exam {min-width:0;border-left:1px solid var(--ui-border);padding:8px}
+.exam.empty {place-items:center;background:var(--ui-surface);color:var(--ui-muted)}
 .exam.empty::after {content:"—"}
-figure+figure {margin-top:10px;border-top:1px solid var(--rule);padding-top:8px}
+figure+figure {margin-top:10px;border-top:1px solid var(--ui-border);padding-top:8px}
 figcaption {display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:4px;
-  min-height:32px;margin-bottom:6px;color:#506d62;font-size:12px}
+  min-height:32px;margin-bottom:6px;color:var(--ui-muted);font-size:12px}
 figcaption strong {font-weight:500}
 .pager {display:none;align-items:center;gap:4px;margin-left:auto}
-.pager button {font-size:22px;line-height:1;width:31px;min-height:31px;padding:0 0 3px;color:var(--green)}
+.pager button {font-size:22px;line-height:1;width:31px;min-height:31px;padding:0 0 3px;color:var(--ui-accent)}
 .pager output {text-align:center;min-width:46px;font-weight:600;font-size:13px}
-.pager button:hover,dialog button:hover {background:var(--selection-bg);border-color:#81b09b}
+.pager button:hover,dialog button:hover {background:var(--selection-bg);border-color:var(--selection-border)}
 .photo {display:block;width:100%;padding:0;border:0;cursor:zoom-in}
 .photo img {display:block;width:100%;max-height:72vh;object-fit:contain;border-radius:5px}
 @media screen {
@@ -73,7 +73,7 @@ figcaption strong {font-weight:500}
   .values {flex:1 0 100%}
   .values h2 {display:block}
   .readings {grid-template-columns:repeat(auto-fit,minmax(136px,1fr))}
-  .exam {flex:1 0 50%;max-width:100%;border-top:1px solid var(--rule);border-left:0}
+  .exam {flex:1 0 50%;max-width:100%;border-top:1px solid var(--ui-border);border-left:0}
   .exam:not([data-kind=vf]) .ready .photo img {height:auto;max-height:70vh}
 }
 @media screen and (max-width:540px) {

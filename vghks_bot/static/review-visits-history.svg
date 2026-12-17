@@ -2,13 +2,13 @@
   <title>歷次就診</title>
   <defs>
     <linearGradient id="visits-history-ink" x1="290" y1="230" x2="1000" y2="1030" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#05728A"/><stop offset="1" stop-color="#006B80"/>
+      <stop stop-color="#263850"/><stop offset="1" stop-color="#192B42"/>
     </linearGradient>
     <linearGradient id="visits-history-paper" x1="330" y1="280" x2="850" y2="1000" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FDFDFE"/>
     </linearGradient>
     <linearGradient id="visits-history-light" x1="400" y1="320" x2="970" y2="1040" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#F4FCFC"/><stop offset="1" stop-color="#ECF8F8"/>
+      <stop stop-color="#F4F5F7"/><stop offset="1" stop-color="#E8EDF3"/>
     </linearGradient>
   </defs>
   <g transform="translate(-13.2413793 -13.2413793) scale(.2206896552)">

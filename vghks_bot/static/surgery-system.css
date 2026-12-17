@@ -10,24 +10,24 @@
 .schedule-meta{padding:9px 0 12px;border-bottom:1px solid var(--line)}
 .schedule-search{display:flex;gap:10px;align-items:center;margin:12px 0}
 .schedule-search input{width:min(100%,350px)}
-.schedule-group{border:1px solid var(--line);border-radius:7px;margin:10px 0;background:var(--paper,#fff)}
-.schedule-group>summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:9px 12px;background:#edf3e7;border-radius:6px;color:var(--ink)}
+.schedule-group{border:1px solid var(--line);border-radius:7px;margin:10px 0;background:var(--ui-surface)}
+.schedule-group>summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:9px 12px;background:var(--ui-subtle);border-radius:6px;color:var(--ink)}
 .schedule-group>summary::before{content:"›";display:inline-block;transform:rotate(0deg);font-size:18px;line-height:16px}
 .schedule-group[open]>summary::before{transform:rotate(90deg)}
-.schedule-group>summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.schedule-group>summary:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
 .schedule-group .table-wrap{border:0;border-radius:0;margin:0}
 .schedule-group .patient-table th{position:static}
 .schedule-group .patient-table td{vertical-align:middle}
 .schedule-group .patient-table td:nth-child(1),.schedule-group .patient-table td:nth-child(2),.schedule-group .patient-table td:nth-child(3),.schedule-group .patient-table td:nth-child(4){white-space:nowrap}
 .schedule-group .patient-table td:last-child{width:42px}
 .schedule-procedure{display:block;min-width:140px;max-width:360px;overflow-wrap:anywhere}
-.schedule-past>summary{background:#eeefeb;color:#586150}
-.schedule-past .patient-table{background:#f7f8f4}
+.schedule-past>summary{background:var(--ui-subtle);color:var(--ui-muted)}
+.schedule-past .patient-table{background:var(--ui-canvas)}
 .schedule-unconfirmed>summary{background:#f6efdb}
 .schedule-warning{display:block;color:#826424;margin-top:3px}
 .schedule-group .empty{padding:18px}
-.board-placeholder{display:grid;place-items:center;min-height:320px;border:1px dashed #bacbb2;border-radius:8px;background:#f5f7f1}
-#operatingRoomFrame{display:block;width:100%;height:clamp(320px,60dvh,650px);margin-top:10px;border:1px solid var(--line);border-radius:6px;background:white}
+.board-placeholder{display:grid;place-items:center;min-height:320px;border:1px dashed var(--ui-border);border-radius:8px;background:var(--ui-subtle)}
+#operatingRoomFrame{display:block;width:100%;height:clamp(320px,60dvh,650px);margin-top:10px;border:1px solid var(--line);border-radius:6px;background:var(--ui-surface)}
 #surgeryConnection:empty{display:none}
 @media(max-width:700px){.surgery-query .actions{margin-left:0}.surgery-query label{min-width:0}.surgery-query input[type=date]{width:145px}.surgery-heading h1{font-size:21px}.schedule-group .patient-table{min-width:850px}.board-placeholder{min-height:180px}#operatingRoomFrame{height:clamp(260px,56dvh,500px)}}
 .surgery-heading{margin-bottom:7px}

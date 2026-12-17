@@ -12,7 +12,9 @@ from vghks_sdk.core.errors import SDKError
 
 class Server(ThreadingHTTPServer):
     def __init__(self, job):
-        self.panel = Path(__file__).with_name("panel.html").read_bytes()
+        directory = Path(__file__).parent
+        palette = (directory.parent / "static" / "palette.css").read_bytes()
+        self.panel = (directory / "panel.html").read_bytes().replace(b"/* palette.css */", palette, 1)
         self.job = job
         self.token = secrets.token_urlsafe(32)
         self.last_seen = time.monotonic()

@@ -42,6 +42,7 @@ def main():
             tmp, "--distpath", str(ROOT / "dist"), "--log-level", "WARN", "--hidden-import",
             "truststore", "--copy-metadata", "vghks-sdk", "--add-data", f"{roster};.",
             "--add-data", f"{panel};vghks_bot/retina_download",
+            "--add-data", f"{ROOT / 'vghks_bot/static/palette.css'};vghks_bot/static",
             "--add-data", f"{license_path};vghks_bot/licenses",
         ]
         for module in (*EXCLUDED_MODULES["basic"], "tkinter", "pytest"):

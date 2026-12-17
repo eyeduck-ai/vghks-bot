@@ -1,28 +1,5 @@
 :root {
-  --ui-ink: #1c342b;
-  --ui-muted: #52665c;
-  --ui-border: #d7e1d9;
-  --ui-control-border: #879b8e;
-  --ui-surface: #fff;
-  --ui-canvas: #f4f7f4;
-  --ui-accent: #225b49;
-  --ui-accent-hover: #174638;
-  --ui-accent-soft: #e7f0ea;
-  --ui-focus: #28735c;
-  --ui-danger: #8b342d;
-  --ui-danger-border: #a97d76;
-  --ui-danger-soft: #f9efeb;
   --ui-radius: 8px;
-
-  --ink: var(--ui-ink);
-  --muted: var(--ui-muted);
-  --line: var(--ui-border);
-  --paper: var(--ui-surface);
-  --canvas: var(--ui-canvas);
-  --soft: var(--ui-accent-soft);
-  --green: var(--ui-accent);
-  --danger: var(--ui-danger);
-  --red: var(--ui-danger);
 
   font-family: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
   color: var(--ui-ink);
@@ -55,8 +32,8 @@
   padding: 0 4px;
   border: 1px solid var(--ui-border);
   border-radius: 4px;
-  color: var(--ui-accent);
-  background: var(--ui-accent-soft);
+  color: var(--ui-muted);
+  background: var(--ui-subtle);
   font-size: .68rem;
   font-weight: 700;
 }
@@ -85,7 +62,7 @@ button.app-command,
 }
 
 :root button.app-command:active:not(:disabled) {
-  box-shadow: inset 0 1px 3px rgb(28 52 43 / 15%);
+  box-shadow: inset 0 1px 3px rgb(35 41 51 / 15%);
 }
 
 :root button.app-command.app-command--danger {

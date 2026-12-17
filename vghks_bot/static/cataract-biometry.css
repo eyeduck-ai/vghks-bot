@@ -10,7 +10,7 @@
   min-height: 26px;
   padding: 2px 7px;
   border-color: var(--line);
-  color: var(--green);
+  color: var(--ui-accent);
   font-size: 12px;
 }
 
@@ -35,7 +35,7 @@
 .cataract-biometry-heading h2 {
   flex: 1;
   min-width: min(12rem, 100%);
-  color: var(--green);
+  color: var(--ui-ink);
   font-size: 1rem;
   overflow-wrap: anywhere;
 }
@@ -70,11 +70,11 @@
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--paper, white);
+  background: var(--ui-surface);
 }
 
 .cataract-biometry-selection h4, .cataract-biometry-source h3 {
-  color: var(--green);
+  color: var(--ui-ink);
 }
 
 .cataract-biometry-source {
@@ -174,7 +174,7 @@
 }
 
 .cataract-biometry-document:has(.cataract-biometry-document-info input:checked) {
-  background: var(--soft);
+  background: var(--selection-bg);
 }
 
 .cataract-biometry-pages {

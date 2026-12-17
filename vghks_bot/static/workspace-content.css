@@ -60,7 +60,7 @@
 
 .patient-date-toolbar .choice-options {
   border-color: var(--ui-border);
-  background: var(--ui-accent-soft);
+  background: var(--ui-subtle);
 }
 
 .patient-date-toolbar .choice-options span { min-height: 28px; }
@@ -103,8 +103,9 @@
 .patient-results .tabs button:hover { background: var(--ui-canvas); }
 
 .patient-results .tabs button[aria-selected="true"] {
-  border-color: var(--ui-border);
-  background: var(--ui-accent-soft);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--ui-accent);
 }
 
 .patient-results #listQuery {
@@ -125,14 +126,14 @@
 
 .patient-results #listJob:empty { display: none; }
 .patient-results #registrationGroups { padding: 10px 12px 0; }
-.patient-results .registration-day > summary { background: var(--ui-accent-soft); }
+.patient-results .registration-day > summary { background: var(--ui-subtle); }
 .patient-results .registration-groups > .empty { padding: 38px 14px 48px; text-wrap: balance; }
 
 #patientsPage .collection-bar {
   margin: 16px 0;
   border-color: var(--ui-border);
   border-radius: var(--ui-radius);
-  background: var(--ui-accent-soft);
+  background: var(--ui-surface);
 }
 
 #patientsPage .saved-sets {
@@ -150,7 +151,7 @@
   padding: clamp(14px, 3vw, 24px);
   border-radius: 12px;
   background: var(--ui-surface);
-  box-shadow: 0 16px 48px rgb(18 49 38 / 14%);
+  box-shadow: 0 16px 48px rgb(35 41 51 / 14%);
 }
 
 #databaseDialog > .dialog-heading { margin-bottom: 12px; }
@@ -185,7 +186,7 @@
   padding: 16px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
-  background: var(--ui-accent-soft);
+  background: var(--ui-subtle);
 }
 
 #databaseImportPreview p { margin: 10px 0; }

@@ -65,7 +65,10 @@ def check_saved_export(workspace, other):
                 file = next(row for row in patient["files"] if row["sha256"] == asset["digest"])
                 assert saved.read(base + "/" + file["file"]) == workspace.analysis.store.asset(asset["digest"])[0].read_bytes()
             assert b"</script>" not in saved.read(base + "/data.js")
-            for file in ("_viewer/soap-view.js", "_viewer/cataract-numeric.js", "_viewer/report.js", "_viewer/report.css"):
+            assert b'href="_viewer/palette.css"' in saved.read("index.html")
+            assert b'href="../_viewer/palette.css"' in saved.read(patient["index"])
+            for file in ("_viewer/soap-view.js", "_viewer/cataract-numeric.js", "_viewer/report.js",
+                         "_viewer/palette.css", "_viewer/report.css"):
                 assert saved.read(file)
     assert not path.exists()
     try:

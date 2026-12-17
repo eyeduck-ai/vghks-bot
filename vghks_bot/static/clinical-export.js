@@ -740,8 +740,8 @@ window.ClinicalExport = (() => {
     const sources=rows.flatMap(row=>row.images.map(target=>({date:row.date,target})));
     for (const {target} of sources)
       if (new URL(target.url,location.href).origin!==location.origin) throw new Error("附件網址異常。");
-    const [common,paper,windowCss,windowJs,css,trend]=await Promise.all([
-      asset("/clinical-paper.css"),
+    const [palette,common,paper,windowCss,windowJs,css,trend]=await Promise.all([
+      asset("/palette.css"),asset("/clinical-paper.css"),
       asset("/"+tool+"-paper.css"),asset("/clinical-time-window.css"),asset("/clinical-time-window.js"),
       asset("/"+tool+"-trend.css"),asset("/"+tool+"-trend.js")]);
     if (!valid()) return;
@@ -967,7 +967,7 @@ window.ClinicalExport = (() => {
         }
         const pages=rows.map(row=>({...row,images:row.images.flatMap(image=>rendered.get(image))}));
         if (!dialog.open || !valid()) return dialog.close();
-        const blob=build(pages,dates.checked,{css:[common,paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
+        const blob=build(pages,dates.checked,{css:[palette,common,paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
         const link=el("a"); link.download=filename;link.href=URL.createObjectURL(blob);
         document.body.append(link);link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);

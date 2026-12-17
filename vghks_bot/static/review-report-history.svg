@@ -2,16 +2,16 @@
   <title>歷年數值類報告</title>
   <defs>
     <linearGradient id="report-history-ink" x1="54" y1="44" x2="199" y2="217" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#284D60" />
-      <stop offset="1" stop-color="#1F4154" />
+      <stop stop-color="#263850" />
+      <stop offset="1" stop-color="#192B42" />
     </linearGradient>
     <linearGradient id="report-history-paper" x1="65" y1="48" x2="191" y2="216" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FFFFFF" />
       <stop offset="1" stop-color="#FAFBFC" />
     </linearGradient>
     <linearGradient id="report-history-accent" x1="84" y1="69" x2="166" y2="194" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#45A0EB" />
-      <stop offset="1" stop-color="#348EDD" />
+      <stop stop-color="#5080BA" />
+      <stop offset="1" stop-color="#386399" />
     </linearGradient>
     <linearGradient id="report-history-muted" x1="85" y1="148" x2="177" y2="196" gradientUnits="userSpaceOnUse">
       <stop stop-color="#B8C3C8" />

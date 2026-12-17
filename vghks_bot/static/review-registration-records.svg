@@ -2,13 +2,13 @@
   <title>掛號紀錄</title>
   <defs>
     <linearGradient id="registration-records-ink" x1="290" y1="230" x2="1000" y2="1030" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#00716F"/><stop offset="1" stop-color="#006768"/>
+      <stop stop-color="#263850"/><stop offset="1" stop-color="#192B42"/>
     </linearGradient>
     <linearGradient id="registration-records-paper" x1="330" y1="280" x2="850" y2="1000" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FDFDFE"/>
     </linearGradient>
     <linearGradient id="registration-records-light" x1="400" y1="320" x2="970" y2="1040" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#D2F4E7"/><stop offset="1" stop-color="#BEEDDE"/>
+      <stop stop-color="#E8EDF3"/><stop offset="1" stop-color="#D8E1ED"/>
     </linearGradient>
   </defs>
   <g transform="translate(-13.2413793 -13.2413793) scale(.2206896552)">
@@ -27,7 +27,7 @@
     <rect x="527" y="772" width="112" height="110" rx="23"/>
     <rect x="679" y="772" width="112" height="110" rx="23"/>
   </g>
-  <rect x="680" y="617" width="111" height="110" rx="23" fill="#35B4A1"/>
+  <rect x="680" y="617" width="111" height="110" rx="23" fill="#386399"/>
   <circle cx="895" cy="875" r="150" fill="url(#registration-records-light)" stroke="url(#registration-records-ink)" stroke-width="40"/>
   <path d="M830 879L872 921L961 835" stroke="url(#registration-records-ink)" stroke-width="43" stroke-linecap="round" stroke-linejoin="round"/>
   </g>

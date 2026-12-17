@@ -51,7 +51,7 @@ def _fixture():
 def _mount(page, fixture=None):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for name in ("retina-shell.css", "retina.css", "retina-gallery.css",
+    for name in ("palette.css", "retina-shell.css", "retina.css", "retina-gallery.css",
                  "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
     for name in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js",

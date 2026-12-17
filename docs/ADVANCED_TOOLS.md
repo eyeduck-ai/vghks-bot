@@ -67,11 +67,14 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 | 操作 | 沿用方式 |
 | --- | --- |
-| 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。主色與選取狀態沿用 `--green`、`--selection-bg`、`--selection-border`。 |
+| 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。 |
+| 配色 | 先載入 `palette.css`。畫布、卡片、表頭依序使用 `--ui-canvas`、`--ui-surface`、`--ui-subtle`。主要操作用 `--ui-accent`，選取用 `--selection-bg`、`--selection-border`，鍵盤焦點用 `--ui-focus`。眼別用 `--eye-od`、`--eye-os` 搭配文字或形狀。注射、處置、處方與警示保留各自語意色。 |
 | 換人及勾選 | `.patient-workspace` 配窄版 `.patient-rail` 與主區。列內分開 `.patient-rail-check` 和 `.patient-rail-item`，以 `aria-current` 標示目前病人。搜尋、換人、收合不清掉勾選。收合後整條窄欄可展開。 |
 | 轉送 | 參照 `static/retina-shell.js` 的 `bot:analysis-handoff`。外框核對同源、目前 frame、帳號、工具及清單，再送 `/tools/handoff`。伺服器重建成員、去重、保留來源，拒絕跨帳號、已移除、回送自己及唯讀寫入。提供「加入待處理」與「加入並開啟」。 |
 | 快速判讀 | `ClinicalUI` 提供姓名、病歷號、年齡和比例元件。低頻選項收進設定，警示用數字或可存取圖示。參考 `progress.js` 區分等待、部分完成、無資料及失敗。只更新變動列，延遲回應須比對目前帳號、病人、條件與請求序號。 |
 | 開啟來源 | 沿用 `report-gallery.js`、`file-compare.js`、`soap-view.js`。單欄圖片不可裁切，放大後仍能切換同份報告。關閉詳細來源後回原列，保留捲動、篩選、勾選和未儲存草稿。外部文字用 `textContent`。 |
+
+獨立頁面與工具框架須各自載入色票。單檔研討報告和研究下載器會內嵌色票，白內障術前 ZIP 則在 `_viewer/` 內附上同一份色票。驗收時請斷開外部連線，檢查解壓後的首頁和病人頁、單檔報告與趨勢圖。
 
 ### IVI 與青光眼共用的檢閱流程
 

@@ -16,7 +16,7 @@ EYES = ("OD", "OS", "OU", "", "OS", "OD", "OS")
 def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for stylesheet in ("retina-shell.css", "retina.css", "retina-gallery.css",
+    for stylesheet in ("palette.css", "retina-shell.css", "retina.css", "retina-gallery.css",
                        "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / stylesheet)
     for script in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js",

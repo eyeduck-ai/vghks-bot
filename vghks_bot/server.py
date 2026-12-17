@@ -17,6 +17,7 @@ STATIC = Path(__file__).with_name("static")
 SESSION_HEADER = "X-VGHKS-Session"
 RESOURCE_QUERY = "access"
 WORKSPACE_ASSETS = {
+    "/palette.css": ("palette.css", "text/css; charset=utf-8"),
     "/bot.css": ("bot.css", "text/css; charset=utf-8"),
     "/workspace-shell.css": ("workspace-shell.css", "text/css; charset=utf-8"),
     "/workspace-content.css": ("workspace-content.css", "text/css; charset=utf-8"),

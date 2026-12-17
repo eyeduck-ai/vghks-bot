@@ -170,7 +170,7 @@
 }
 
 :root[data-density] .workspace-nav-button.active {
-  background: var(--ui-accent-soft);
+  background: var(--selection-bg);
   color: var(--ui-accent);
   box-shadow: inset 2px 0 var(--ui-accent);
   font-weight: 700;
