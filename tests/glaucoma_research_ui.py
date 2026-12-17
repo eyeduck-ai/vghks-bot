@@ -405,7 +405,7 @@ def main():
                 with page.expect_download() as event:
                     proof.get_by_text("下載單檔網頁").click()
                 content = event.value.path().read_text(encoding="utf-8")
-                assert "data:image/png;base64," in content and "/analysis/asset" not in content
+                assert "data:image/jpeg;base64," in content and "/analysis/asset" not in content
             setting.unlink()
             assert hashlib.sha256(archive.read_bytes()).digest() == before
             with app_page(browser, folder, reader) as page:

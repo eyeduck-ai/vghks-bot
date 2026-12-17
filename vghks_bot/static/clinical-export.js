@@ -84,14 +84,111 @@ window.ClinicalExport = (() => {
     }
   }
 
-  // Re-encode pages from pixels, excluding original file metadata. A multiple of
-  // three bytes keeps all but the last base64 chunk free of padding.
+  // JPEG's first TIFF directory may specify a rotation or reflection. Never
+  // discard it when the orientation is non-default or cannot be determined.
+  function uprightExif(segment) {
+    const view=new DataView(segment.buffer,segment.byteOffset,segment.length);
+    if (view.byteLength<8) return false;
+    const order=view.getUint16(0), little=order===0x4949;
+    if ((!little && order!==0x4d4d) || view.getUint16(2,little)!==42) return false;
+    const start=view.getUint32(4,little);
+    if (start<8 || start+2>view.byteLength) return false;
+    const end=start+2+12*view.getUint16(start,little);
+    if (end>view.byteLength) return false;
+    for (let p=start+2;p<end;p+=12) {
+      if (view.getUint16(p,little)===0x112)
+        return view.getUint16(p+2,little)===3 && view.getUint32(p+4,little)===1 && view.getUint16(p+8,little)===1;
+    }
+    return true;
+  }
+
+  // Keep the compressed scan(s), including byte stuffing and restart markers.
+  // APP/COM may contain identifiers, thumbnails or a second picture. Only copy
+  // known coding segments through EOI. Other cases use the rendered pixels.
+  function reportJPEG(bytes) {
+    if (bytes[0]!==0xff || bytes[1]!==0xd8) return null;
+    const chunks=[];
+    let keep=0, pos=2, frame=false, scan=false;
+    while (pos<bytes.length) {
+      const marker=pos;
+      if (bytes[pos++]!==0xff) return null;
+      while (bytes[pos]===0xff) pos++;
+      const code=bytes[pos++];
+      if (code===0xd9 && scan) {
+        chunks.push(bytes.subarray(keep,pos));
+        return new Blob(chunks,{type:"image/jpeg"});
+      }
+      if (pos+2>bytes.length) return null;
+      const size=bytes[pos]*256+bytes[pos+1],end=pos+size;
+      if (size<2 || end>bytes.length) return null;
+      if ((code>=0xe0 && code<=0xef) || code===0xfe) {
+        const payload=bytes.subarray(pos+2,end);
+        const name=String.fromCharCode(...payload.subarray(0,12));
+        if ((code===0xe1 && name.startsWith("Exif\0\0") && !uprightExif(payload.subarray(6))) ||
+            (code===0xe2 && name.startsWith("ICC_PROFILE")) ||
+            (code===0xee && name.startsWith("Adobe"))) return null;
+        if (keep<marker) chunks.push(bytes.subarray(keep,marker));
+        keep=end;
+      } else if (code===0xc0 || code===0xc1 || code===0xc2) {
+        const channels=bytes[pos+7];
+        if (frame || ![1,3].includes(channels) || size!==8+3*channels) return null;
+        // Without JFIF, other component IDs may change the interpretation to RGB.
+        if (channels===3 && (bytes[pos+8]!==1 || bytes[pos+11]!==2 || bytes[pos+14]!==3)) return null;
+        frame=true;
+      } else if (code===0xda) {
+        if (!frame || size<8 || size!==6+2*bytes[pos+2]) return null;
+        scan=true;
+        pos=end;
+        while (pos<bytes.length) {
+          const ff=bytes.indexOf(0xff,pos);
+          if (ff<0) return null;
+          pos=ff+1;
+          while (bytes[pos]===0xff) pos++;
+          if (bytes[pos]!==0 && !(bytes[pos]>=0xd0 && bytes[pos]<=0xd7)) {
+            pos=ff;
+            break;
+          }
+          pos++;
+        }
+        continue;
+      } else if (code!==0xdb && code!==0xc4 && code!==0xdd) return null;
+      pos=end;
+    }
+    return null;
+  }
+
+  // Quality 1 can still mean lossy WebP in some browsers. Verify the actual
+  // RIFF chunks (an ICC profile can precede VP8L) rather than trusting MIME.
+  async function losslessWebP(blob) {
+    if (blob?.type!=="image/webp" || blob.size<20) return false;
+    // Browser-generated WebP headers are small. Bound the extra copy even for a full PDF page.
+    const view=new DataView(await blob.slice(0,4096).arrayBuffer());
+    const tag=p=>view.getUint32(p);
+    if (tag(0)!==0x52494646 || tag(8)!==0x57454250 || view.getUint32(4,true)+8!==blob.size) return false;
+    for (let p=12;p+8<=view.byteLength;) {
+      const type=tag(p), size=view.getUint32(p+4,true);
+      if (p+8+size>blob.size) return false;
+      if (type===0x5650384c)
+        return size>=5 && p+8<view.byteLength && view.getUint8(p+8)===0x2f && p+8+size+size%2===blob.size; // VP8L
+      if (type!==0x56503858 && type!==0x49434350) return false; // VP8X, ICCP
+      p+=8+size+(size%2);
+    }
+    return false;
+  }
+
   async function encodedPixels(canvas) {
-    const png = await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
-    if (!png?.size) throw new Error("無法編碼這張影像，請縮小勾選範圍後再試。");
+    const webp=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",1)).catch(()=>null);
+    if (await losslessWebP(webp)) return encodedImage(webp);
+    const png=webp?.type==="image/png" ? webp : await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+    if (!png?.size || png.type!=="image/png") throw new Error("無法編碼這張影像，請縮小勾選範圍後再試。");
+    return encodedImage(png);
+  }
+
+  // A multiple of three bytes keeps all but the last base64 chunk unpadded.
+  async function encodedImage(image) {
     const chunks = [], step = 3 * 1024 * 1024;
-    for (let i=0; i<png.size; i+=step) {
-      const chunk = png.slice(i,i+step);
+    for (let i=0; i<image.size; i+=step) {
+      const chunk = image.slice(i,i+step);
       chunks.push(await new Promise((resolve,reject)=>{
         const reader = new FileReader();
         reader.onerror = ()=>reject(reader.error);
@@ -99,7 +196,7 @@ window.ClinicalExport = (() => {
         reader.readAsDataURL(chunk);
       }));
     }
-    return new Blob(chunks);
+    return {mime:image.type,base64:new Blob(chunks)};
   }
 
   function div(cls,...children) {
@@ -397,7 +494,7 @@ window.ClinicalExport = (() => {
     return {jump,dayLabel};
   }
 
-  // Move the existing masked PNG into the viewer, restoring it on each page
+  // Move the exported image into the viewer, restoring it on each page
   // turn. Never clone a whole data URL or request an original file.
   function viewPhotos(count,start,fromTimeline,select) {
     const dialog=document.createElement("dialog");
@@ -489,7 +586,12 @@ window.ClinicalExport = (() => {
     const parts = doc.documentElement.outerHTML.split('<img data-pixels=""');
     if (parts.length !== pixels.length+1) throw new Error("輸出影像數量不符，請重新核對。");
     const output = ["<!doctype html>\n",parts[0]];
-    pixels.forEach((blob,i)=>output.push('<img src="data:image/png;base64,',blob,'"',parts[i+1]));
+    pixels.forEach((image,i)=>{
+      const {mime,base64}=image || {};
+      if (!["image/jpeg","image/webp","image/png"].includes(mime) || !(base64 instanceof Blob) || !base64.size)
+        throw new Error("影像編碼未完成，請重新匯出。");
+      output.push('<img src="data:',mime,';base64,',base64,'"',parts[i+1]);
+    });
     return new Blob(output,{type:"text/html;charset=utf-8"});
   }
 
@@ -550,7 +652,7 @@ window.ClinicalExport = (() => {
     footer.append(datesLabel,download);
     if (sources.length) {
       edit.setAttribute("aria-expanded","false");
-      const hint=el("span","圖中的文字會保留，可選擇遮蔽。");
+      const hint=el("span","預設保留 JPEG 原始編碼。圖中文字會保留，可選擇遮蔽。");
       dialog.append(group(edit,hint));
       frame.append(canvas);
       editor.hidden=true;
@@ -576,16 +678,34 @@ window.ClinicalExport = (() => {
       ctx.fillStyle="#111";
       for(const rect of [...rects,extra]) if(rect) ctx.fillRect(...rect);
     }
-    async function load(target,i,rects) {
+    async function load(target,i,rects,{exporting=false}={}) {
       const img=new Image();
-      img.src=target.url;
-      try { await img.decode(); }
-      catch {throw new Error("無法載入第 "+(i+1)+" 張影像，請確認來源或取消勾選。");}
+      let url,jpeg;
+      try {
+        const response=await fetch(target.url,{redirect:"error",signal:controller.signal});
+        if (!response.ok) throw new Error();
+        const source=await response.blob();
+        // The attachment's MIME hint may be stale. Never put original bytes in a masked export.
+        if (exporting && !rects.length) {
+          const magic=new Uint8Array(await source.slice(0,2).arrayBuffer());
+          if (magic[0]===0xff && magic[1]===0xd8)
+            jpeg=reportJPEG(new Uint8Array(await source.arrayBuffer()));
+        }
+        // Validate the actual output, even when there is no need for a canvas.
+        url=URL.createObjectURL(jpeg || source);
+        img.src=url;
+        await img.decode();
+      } catch {
+        throw new Error("無法載入第 "+(i+1)+" 張影像，請確認來源或取消勾選。");
+      } finally {
+        if (url) URL.revokeObjectURL(url);
+      }
       if (!dialog.open) return;
+      if (jpeg) return encodedImage(jpeg);
       canvas.width=img.naturalWidth;
       canvas.height=img.naturalHeight;
       paint(img,rects);
-      return img;
+      return exporting ? encodedPixels(canvas) : img;
     }
 
     // Masks are optional. Retain them by attachment and PDF page, independently of navigation.
@@ -707,9 +827,9 @@ window.ClinicalExport = (() => {
               }
             }
           } else {
-            await load(target,i,edits.get(target)[0] || []);
+            const pixels=await load(target,i,edits.get(target)[0] || [],{exporting:true});
             if (!dialog.open) return;
-            rendered.get(target).push({...target,pixels:await encodedPixels(canvas)});
+            rendered.get(target).push({...target,pixels});
           }
           if (!dialog.open) return;
         }

@@ -63,7 +63,6 @@ window.RetinaExport = (() => {
     const total = images.length;
     const pageId = i=>name+"-"+((i+total)%total);
     for (const [index,image] of images.entries()) {
-      if (!(image.pixels instanceof Blob)) throw new Error("影像編碼未完成，請重新匯出。");
       const figure = el("figure"), caption = el("figcaption");
       figure.dataset.eye=sideOf(image.eye);
       const title = (deck.dataset.exam==="Color" && !image.eye ? "" : eye(image.eye)+" ")+
@@ -156,7 +155,7 @@ window.RetinaExport = (() => {
       for (const [report,items] of group) cell.append(imageDeck(items,pixels,ordinals.get(report)));
       row.append(cell);
     }
-    // This order must also be the order in which serialize() consumes PNGs.
+    // This order must also be the order in which serialize() consumes the encoded images.
     groups.forEach((group,index)=>cellFor(index,group));
     for (const [index,group] of shared) cellFor(index,group,true);
     return row;

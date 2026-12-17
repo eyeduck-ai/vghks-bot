@@ -1,6 +1,7 @@
 """Exercise both standalone ophthalmology reports with synthetic assets and an offline Edge tab."""
 import argparse
 import base64
+import re
 import tempfile
 from pathlib import Path
 
@@ -9,6 +10,80 @@ from playwright.sync_api import expect, sync_playwright
 STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
 DATES = ["2024-01-01", "2024-01-29", "2024-03-11"]
 WEEKS = ["0 週", "4 週", "10 週"]
+JPEG_URL = "http://retina.test/photo?access=PRIVATE_TOKEN"
+
+
+def _jpeg_fixture(page):
+    """An ordinary JPEG, its private metadata, and an EXIF-rotated variant."""
+    raw = base64.b64decode(page.evaluate("""() => {
+        const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+        ctx.fillStyle="white";
+        ctx.fillRect(0,0,300,150);
+        ctx.fillStyle="#235950";
+        ctx.font="24px sans-serif";
+        ctx.fillText("DEMO 123",130,100);
+        return canvas.toDataURL("image/jpeg",.91).split(",")[1];
+    }"""))
+    assert raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9")
+    # Keep the original coding tables, frame, scan and EOI as the reference.
+    pos = 2
+    while 0xE0 <= raw[pos+1] <= 0xEF or raw[pos+1] == 0xFE:
+        pos += 2 + int.from_bytes(raw[pos+2:pos+4], "big")
+    clean = raw[:2] + raw[pos:]
+
+    def segment(marker, payload):
+        return bytes([0xFF, marker]) + (len(payload)+2).to_bytes(2, "big") + payload
+
+    # The embedded EOI bytes are part of metadata and must not end the image.
+    metadata = (segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0") +
+                segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0PRIVATE_XMP") +
+                segment(0xED, b"PRIVATE_APP13\xff\xd9") + segment(0xFE, b"PRIVATE_COMMENT"))
+    tagged = clean[:2] + metadata + clean[2:] + b"PRIVATE_TRAILER"
+    exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0"
+    rotated = clean[:2] + segment(0xE1, exif) + clean[2:] + b"PRIVATE_TRAILER"
+    # JFIF has priority over component IDs. Removing it would turn YCbCr into RGB.
+    unusual = bytearray(tagged)
+    frame = tagged.index(b"\xff\xc0")
+    scan = tagged.index(b"\xff\xda")
+    for i, channel in enumerate(b"RGB"):
+        unusual[frame+10+3*i] = unusual[scan+5+2*i] = channel
+    return clean, tagged, rotated, bytes(unusual)
+
+
+def _check_webp(data):
+    assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    assert len(data) == int.from_bytes(data[4:8], "little") + 8
+    pos = 12
+    chunks = []
+    while pos < len(data):
+        kind = data[pos:pos+4]
+        size = int.from_bytes(data[pos+4:pos+8], "little")
+        if kind == b"VP8L":
+            assert data[pos+8] == 0x2F
+        chunks.append(kind)
+        pos += 8 + size + size % 2
+    assert pos == len(data) and chunks.count(b"VP8L") == 1
+    assert set(chunks) <= {b"VP8X", b"ICCP", b"VP8L"}
+
+
+def _embedded(download, *, jpeg=None, webp=0, png=0):
+    """Verify the wire format, including every PDF page, without trusting the MIME label."""
+    html = download.path().read_bytes()
+    assert b"PRIVATE_" not in html and b"blob:" not in html
+    images = re.findall(rb'<img src="data:image/(\w+);base64,([^"]+)"', html)
+    assert len(images) == html.count(b'<img src=') == webp + png + int(jpeg is not None)
+    stored = {"jpeg": [], "webp": [], "png": []}
+    for mime, data in images:
+        content = base64.b64decode(data, validate=True)
+        assert b"PRIVATE_" not in content
+        stored[mime.decode()].append(content)
+    assert len(stored["webp"]) == webp and len(stored["png"]) == png
+    for data in stored["webp"]:
+        _check_webp(data)
+    assert all(data.startswith(b"\x89PNG\r\n\x1a\n") for data in stored["png"])
+    # Exact encoded-byte identity proves the scanner data was not recompressed.
+    assert stored["jpeg"] == ([jpeg] if jpeg else [])
+    return stored
 
 
 def _dual_dates(page):
@@ -30,7 +105,7 @@ def _load_export(page, *scripts):
 def _mount(page):
     _load_export(page, "retina-export.js")
     page.evaluate("""async () => {
-        // The first masked PNG must span several base64 chunks.
+        // The first masked image must span several base64 chunks.
         const canvas = document.createElement("canvas");
         canvas.width = 1500;
         canvas.height = 1000;
@@ -45,9 +120,13 @@ def _mount(page):
         const png = await new Promise(resolve=>canvas.toBlob(resolve));
         const url = URL.createObjectURL(new Blob([png,"PRIVATE_METADATA"],{type:"image/png"}));
         const image = {id:"image",eye:"OD",mime:"image/png",url,metrics:[]};
+        // Content recognition must win even when the record incorrectly says PNG.
+        const jpeg = {...image,id:"jpeg",url:location.origin+"/photo?access=PRIVATE_TOKEN"};
+        const rotated = {...jpeg,id:"rotated",mime:"image/jpeg",url:jpeg.url+"&rotate=6"};
+        const unusual = {...jpeg,id:"unusual",mime:"image/jpeg",url:jpeg.url+"&rgb=1"};
         const pdf = {...image,id:"pdf",eye:"OU",mime:"application/pdf",
                      url:location.origin+"/asset?access=PRIVATE_TOKEN"};
-        const report = {name:"PRIVATE_OTHER",images:[image,pdf,pdf],text:"PRIVATE_TEXT"};
+        const report = {name:"PRIVATE_OTHER",images:[image,jpeg,rotated,unusual,pdf,pdf],text:"PRIVATE_TEXT"};
         const va = {id:"va",eye:"OD",va:"0.4",vacc:"0.6"};
         const extra = {id:"extra",eye:"",va:"CF",vacc:"PRIVATE_TEXT"};
         const date = "2024-03-12";
@@ -60,7 +139,10 @@ def _mount(page):
         // Fail if a synchronous data URL or an entire report string is created.
         HTMLCanvasElement.prototype.toDataURL = ()=>{throw Error("unbounded data URL");};
         const create = URL.createObjectURL.bind(URL);
-        URL.createObjectURL = blob=>{window.report = blob;return create(blob);};
+        URL.createObjectURL = blob=>{
+            if (blob.type.startsWith("text/html")) window.report = blob;
+            return create(blob);
+        };
         const outer = Object.getOwnPropertyDescriptor(Element.prototype,"outerHTML");
         Object.defineProperty(Element.prototype,"outerHTML",{get(){
             if(this.querySelector('img[src^="data:"]')) throw Error("embedded image in DOM");
@@ -83,6 +165,86 @@ def _mask(page, left):
     page.mouse.down()
     page.mouse.move(x + box["width"] * .08, y + box["height"] * .08)
     page.mouse.up()
+
+
+def _codecs(page, jpeg):
+    """Unmasked JPEG is copied without metadata. Rotations and edits require pixels."""
+    dialog = page.locator(".r-proof")
+
+    def save():
+        with page.expect_download() as download:
+            dialog.locator(".r-strong").click()
+        page.evaluate("() => window.done")
+        return download.value
+
+    page.evaluate("start(['jpeg','rotated','unusual'])")
+    _embedded(save(), jpeg=jpeg, webp=2)
+    assert page.evaluate("""async ()=>{
+        const doc=new DOMParser().parseFromString(await report.text(),"text/html");
+        return Promise.all([...doc.images].map(async node=>{
+            const img=new Image();
+            img.src=node.src;
+            await img.decode();
+            return [img.naturalWidth,img.naturalHeight];
+        }));
+    }""") == [[300, 150], [150, 300], [300, 150]]
+
+    page.evaluate("start(['jpeg'])")
+    dialog.get_by_role("button", name="遮蔽影像").click()
+    expect(dialog.get_by_role("status")).to_contain_text("拖曳")
+    _mask(page, .1)
+    masked = save()
+    stored = _embedded(masked, webp=1)
+    scan = jpeg[jpeg.index(b"\xff\xda"):-2]
+    assert scan not in stored["webp"][0] and base64.b64encode(jpeg) not in masked.path().read_bytes()
+    assert page.evaluate("""async ()=>{
+        const doc=new DOMParser().parseFromString(await report.text(),"text/html");
+        const img=new Image();
+        img.src=doc.images[0].src;
+        await img.decode();
+        const ctx=document.createElement("canvas").getContext("2d");
+        ctx.drawImage(img,0,0);
+        return [42,90].map(x=>ctx.getImageData(x,21,1,1).data.join());
+    }""") == ["17,17,17,255", "255,255,255,255"]
+
+    # A redirect must not change the attachment, especially after placing a mask.
+    for mask in (False, True):
+        page.evaluate("start(['jpeg'])")
+        if mask:
+            dialog.get_by_role("button", name="遮蔽影像").click()
+            expect(dialog.get_by_role("status")).to_contain_text("拖曳")
+            _mask(page, .1)
+        page.route(JPEG_URL, lambda route: route.fulfill(
+            status=302, headers={"Location": JPEG_URL+"&rotate=6"}), times=1)
+        dialog.locator(".r-strong").click()
+        expect(dialog.get_by_role("status")).to_contain_text("無法載入")
+        assert page.evaluate("report===null")
+        dialog.get_by_role("button", name="關閉").click()
+        page.evaluate("() => window.done")
+
+    # An unsupported canvas encoder may produce PNG. A lossy VP8 stream
+    # advertised as WebP must be discarded and encoded from the canvas again.
+    for mode in ("unsupported", "lossy"):
+        page.evaluate("""mode=>{
+            const proto=HTMLCanvasElement.prototype;
+            const encode=window.originalEncoder=proto.toBlob;
+            window.attempts=[];
+            proto.toBlob=function(callback,type,quality){
+                attempts.push([type,quality]);
+                if(type!=="image/webp") return encode.call(this,callback,type,quality);
+                if(mode==="unsupported") return encode.call(this,callback,"image/png");
+                return encode.call(this,callback,"image/webp",.5);
+            };
+            start(["rotated"]);
+        }""", mode)
+        try:
+            _embedded(save(), png=1)
+            attempts = page.evaluate("attempts")
+            assert attempts[0] == ["image/webp", 1]
+            if mode == "lossy":
+                assert attempts[-1][0] == "image/png"
+        finally:
+            page.evaluate("() => { HTMLCanvasElement.prototype.toBlob=originalEncoder; }")
 
 
 def _relative(page, download, images):
@@ -161,6 +323,7 @@ def _verify(page, pdf_requests):
         download_button.click()
     assert direct.value.suggested_filename == "IVI-course.html"
     assert pdf_requests == ["all"], pdf_requests
+    _embedded(direct.value, webp=3)
     _relative(page, direct.value, True)
     page.evaluate("""async () => {
         await done;
@@ -195,6 +358,7 @@ def _verify(page, pdf_requests):
         download_button.click()
     assert download.value.suggested_filename == "IVI-course.html"
     assert pdf_requests.count("all") == 2, pdf_requests
+    _embedded(download.value, webp=3)
     page.evaluate("() => window.done")
     page.evaluate("""async () => {
         const html = await report.text();
@@ -209,7 +373,7 @@ def _verify(page, pdf_requests):
             !policy.includes("default-src 'none'") || doc.scripts.length!==1 ||
             !doc.scripts[0].nonce || !policy.includes("script-src 'nonce-"+doc.scripts[0].nonce+"'"))
             throw Error("active or external content");
-        if (images.length !== 3 || !images.every(img=>img.src.startsWith("data:image/png;base64,")))
+        if (images.length !== 3 || !images.every(img=>img.src.startsWith("data:image/webp;base64,")))
             throw Error("missing or external image");
         const bytes = atob(images[0].src.split(",")[1]);
         if (bytes.includes("PRIVATE_METADATA") || bytes.length <= 3*1024*1024)
@@ -659,8 +823,7 @@ def _ivi_columns(page, preview):
         page.locator(".r-proof .r-strong").click()
     page.evaluate("() => window.done")
     path = result.value.path()
-    html = path.read_text(encoding="utf8")
-    assert html.count("data:image/png;base64,") == 7 and "PRIVATE_" not in html
+    _embedded(result.value, webp=7)
     page.route("http://retina.test/columns", lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto("http://retina.test/columns")
     only = page.get_by_label("只看有報告的日期")
@@ -883,7 +1046,7 @@ def _glaucoma_timeline(page, preview):
     page.set_viewport_size({"width": 1200, "height": 855})
 
 
-def _glaucoma(page, preview):
+def _glaucoma(page, preview, jpeg):
     _load_export(page, "glaucoma-trend.js", "glaucoma-export.js")
     selected = page.evaluate("""async () => {
         const canvas = document.createElement("canvas");
@@ -904,7 +1067,7 @@ def _glaucoma(page, preview):
         const date = dates[0].date;
         dates[0].reports.push({id:"PRIVATE_PACHY",kind:"pachometry",images:[{mime:"image/png",digest:"PRIVATE_PAGE"}]});
         dates[0].reports.push({id:"PRIVATE_PDF",kind:"oct",images:[{mime:"application/pdf",digest:"PRIVATE_PDF"}]},
-            {id:"PRIVATE_COLOR",kind:"color",images:[{mime:"image/png",digest:"PRIVATE_COLOR"}]});
+            {id:"PRIVATE_COLOR",kind:"color",images:[{mime:"image/jpeg",digest:"PRIVATE_COLOR"}]});
         dates[0].events = [
             {id:"PRIVATE_IR",source:"order",date,kind:"iridotomy",eye:"OS",label:"PRIVATE_ORDER"},
             {id:"PRIVATE_OP",source:"surgery",date,kind:"trabeculectomy",eye:"OD",detail:"PRIVATE_DETAIL"},
@@ -937,6 +1100,7 @@ def _glaucoma(page, preview):
         if (picks.summary().count !== 21) throw new Error("SOAP and manual selections overlapped");
         picks.edit(["meds",date], true);
         const asset = (_,file)=>file.mime==="application/pdf" ? location.origin+"/asset?access=PRIVATE_TOKEN" :
+            file.digest==="PRIVATE_COLOR" ? location.origin+"/photo?access=PRIVATE_TOKEN" :
             file.digest==="second" ? second : url;
         window.exportCourse = ()=>picks.prepare(asset,()=>true);
         window.measurementsOnly = ()=>{
@@ -966,6 +1130,7 @@ def _glaucoma(page, preview):
     page.evaluate("() => window.done")
     download = event.value
     assert download.suggested_filename == "Glaucoma-course.html"
+    _embedded(download, jpeg=jpeg, webp=8)
     path = download.path()
     html = path.read_text(encoding="utf8")
     assert "PRIVATE_" not in html and "http://retina.test" not in html
@@ -1095,6 +1260,12 @@ def main():
                     pdf_requests.append(url.rsplit("=", 1)[-1])
                 if url == "http://retina.test/":
                     request.fulfill(content_type="text/html", body="<!doctype html><title>Demo</title>")
+                elif url == JPEG_URL:
+                    request.fulfill(content_type="image/jpeg", body=tagged)
+                elif url == JPEG_URL+"&rgb=1":
+                    request.fulfill(content_type="image/jpeg", body=unusual)
+                elif url == JPEG_URL+"&rotate=6":
+                    request.fulfill(content_type="image/jpeg", body=rotated)
                 elif url.removeprefix("http://retina.test/") in {
                     "clinical-time-window.css", "clinical-time-window.js", "clinical-paper.css",
                     "retina-paper.css", "retina-trend.css", "retina-trend.js",
@@ -1117,6 +1288,7 @@ def main():
 
             context.route("**/*", route)
             page = context.new_page()
+            jpeg, tagged, rotated, unusual = _jpeg_fixture(page)
             png = base64.b64decode(page.evaluate("""() => {
               const canvas=document.createElement('canvas');
               canvas.width=canvas.height=50;
@@ -1125,14 +1297,16 @@ def main():
             page.set_default_timeout(10000)
             page.on("pageerror", lambda exc: failures.append(str(exc)))
             _mount(page)
+            _codecs(page, jpeg)
             _verify(page, pdf_requests)
             _course(page, args.preview)
             _ivi_columns(page, args.preview)
-            _glaucoma(page, args.preview)
+            _glaucoma(page, args.preview, jpeg)
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: IVI and glaucoma reports, column panning, VF, zoom, offline charts, selected images, masks, PDF and print")
+    print("PASS: IVI and glaucoma reports, column panning, VF, zoom, offline charts, "
+          "sanitized JPEG, lossless WebP, PNG fallback, masks, PDF and print")
 
 
 if __name__ == "__main__":

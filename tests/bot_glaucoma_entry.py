@@ -154,6 +154,7 @@ def check_report(page, find, preview):
         path = Path(temp) / "report.html"
         download.save_as(path)
         html = path.read_text(encoding="utf-8")
+        assert html.count("data:image/jpeg;base64,") == 1
         assert all(s not in html for s in [first, "合成病歷", "/analysis/asset", "合成病人", "report_id="])
         report = page.context.browser.new_page(service_workers="block")
         errors = []
