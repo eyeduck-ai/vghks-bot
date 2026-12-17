@@ -469,6 +469,62 @@ def _course(page, preview):
         page.screenshot(path=build / "rt-report-new.png", full_page=True)
 
 
+def _glaucoma_timeline(page):
+    """One column per exam and independent paging for reports from the same visit."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    days = page.locator("#timeline article")
+    expect(days).to_have_count(2)
+    expect(page.get_by_role("columnheader")).to_have_text(["就診與用藥", "OCT", "VF", "Color", "Pachometry"])
+    expect(days.locator(".values h2")).to_have_text(["0 週", "10 週"])
+    for text in ("VA", "0.3", "IOP", "11", "Timoptol"):
+        expect(days.first.locator(".values")).to_contain_text(text)
+    assert days.evaluate_all("""rows => {
+        const bounds = [...document.querySelectorAll('[role="columnheader"]')].map(node=>node.getBoundingClientRect());
+        return bounds.every((box,i)=>!i || bounds[i-1].right<=box.left+1) && rows.every(row=>{
+            const cells = [row.querySelector(".values"), ...row.querySelectorAll(".exam")];
+            return cells.slice(1).map(node=>node.dataset.kind).join() === "oct,vf,color,pachometry" &&
+                cells.every((cell,i)=>Math.abs(bounds[i].left-cell.getBoundingClientRect().left)<2);
+        });
+    }""")
+    expect(days.locator("figure")).to_have_count(6)
+    expect(days.locator("figure img")).to_have_count(9)
+    expect(days.locator("figure img:visible")).to_have_count(6)
+    octs = days.first.locator('.exam[data-kind="oct"] figure')
+    expect(octs).to_have_count(2)
+    photos = octs.first.locator("img")
+    pdf = octs.last.locator("img")
+    expect(pdf).to_have_count(2)
+    forward = octs.first.locator('button[data-step="1"]')
+    forward.click()
+    expect(photos.last).to_be_visible()
+    expect(pdf.first).to_be_visible()
+    photos.last.click()
+    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 160)
+    page.keyboard.press("ArrowLeft")
+    expect(page.locator("dialog strong")).to_contain_text("1 / 2")
+    expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 300)
+    page.keyboard.press("Escape")
+    expect(photos.first).to_be_visible()
+    forward.press("ArrowRight")
+    expect(photos.last).to_be_visible()
+    octs.first.locator('button[data-step="-1"]').click()
+    expect(photos.first).to_be_visible()
+    octs.last.locator('button[data-step="1"]').click()
+    expect(pdf.last).to_be_visible()
+    expect(photos.first).to_be_visible()
+    page.emulate_media(media="print")
+    expect(days.locator("figure img:visible")).to_have_count(9)
+    expect(days.locator("figure [data-step]:visible")).to_have_count(0)
+    page.emulate_media(media="screen")
+    expect(pdf.last).to_be_visible()
+    expect(pdf.first).to_be_hidden()
+    for width in (360, 640, 1024):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
+    page.set_viewport_size({"width": 1200, "height": 855})
+
+
 def _glaucoma(page):
     page.goto("http://retina.test/")
     for script in ("clinical-export.js", "glaucoma-trend.js", "glaucoma-export.js"):
@@ -476,6 +532,9 @@ def _glaucoma(page):
     selected = page.evaluate("""async () => {
         const canvas = document.createElement("canvas");
         const url = URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
+        canvas.width = 160;
+        canvas.height = 240;
+        const second = URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
         const dates = [], medications = [];
         for (const [i,date] of ["2024-01-01","2024-02-05","2024-03-11"].entries()) {
             const measurements = [{side:"OD",exam:"IOP",value:11+i}, {side:"OS",exam:"Va",raw:"0."+ (3+i)}];
@@ -488,6 +547,8 @@ def _glaucoma(page):
         }
         const date = dates[0].date;
         dates[0].reports.push({id:"PRIVATE_PACHY",kind:"pachometry",images:[{mime:"image/png",digest:"PRIVATE_PAGE"}]});
+        dates[0].reports.push({id:"PRIVATE_PDF",kind:"oct",images:[{mime:"application/pdf",digest:"PRIVATE_PDF"}]},
+            {id:"PRIVATE_COLOR",kind:"color",images:[{mime:"image/png",digest:"PRIVATE_COLOR"}]});
         dates[0].events = [
             {id:"PRIVATE_IR",source:"order",date,kind:"iridotomy",eye:"OS",label:"PRIVATE_ORDER"},
             {id:"PRIVATE_OP",source:"surgery",date,kind:"trabeculectomy",eye:"OD",detail:"PRIVATE_DETAIL"},
@@ -509,13 +570,15 @@ def _glaucoma(page):
         picks.edit(["event","PRIVATE_SKIP"], false);
         picks.edit(["event","PRIVATE_RX2"], false);
         picks.edit(["meds",date], false);
-        if (picks.summary().count !== 16) throw new Error("SOAP and manual selections overlapped");
+        if (picks.summary().count !== 18) throw new Error("SOAP and manual selections overlapped");
         picks.edit(["meds",date], true);
-        window.exportCourse = ()=>picks.prepare(()=>url,()=>true);
+        const asset = (_,file)=>file.mime==="application/pdf" ? location.origin+"/asset?access=PRIVATE_TOKEN" :
+            file.digest==="second" ? second : url;
+        window.exportCourse = ()=>picks.prepare(asset,()=>true);
         window.done = exportCourse();
         return picks.summary();
     }""")
-    assert selected == {"count": 19, "hidden": 1}
+    assert selected == {"count": 21, "hidden": 1}
     names = page.get_by_label("列出自填藥名與手術名稱")
     expect(names).not_to_be_checked()
     expect(page.locator(".r-proof")).not_to_contain_text("PRIVATE_")
@@ -537,10 +600,18 @@ def _glaucoma(page):
     html = named.value.path().read_text(encoding="utf8")
     assert "PRIVATE_" not in html and "2024-" not in html
     assert "Custom &lt;op&gt;" in html and "Custom &lt;rx&gt;" in html
-    page.route("http://retina.test/glaucoma", lambda route: route.fulfill(path=path, content_type="text/html"))
-    page.goto("http://retina.test/glaucoma")
-    expect(page.locator("article")).to_have_count(2)
-    expect(page.locator("figure img")).to_have_count(6)
+    url = "http://retina.test/glaucoma"
+    fallback = page.context.browser.new_page(java_script_enabled=False, offline=True, service_workers="block")
+    try:
+        fallback.route(url, lambda route: route.fulfill(path=path, content_type="text/html"))
+        fallback.goto(url)
+        expect(fallback.locator("figure img:visible")).to_have_count(9)
+        expect(fallback.locator("figure [data-step]:visible")).to_have_count(0)
+    finally:
+        fallback.close()
+    page.route(url, lambda route: route.fulfill(path=path, content_type="text/html"))
+    page.goto(url)
+    _glaucoma_timeline(page)
     expect(page.locator(".procedure")).to_have_text([
         "醫囑 · Iridotomy · OS", "手術紀錄 · Trabeculectomy · OD", "手動 · 其他手術 1 · OU"
     ])
@@ -558,7 +629,7 @@ def _glaucoma(page):
     expect(page.locator(".gt-rx")).to_have_count(2)
     expect(page.locator(".gt-prescription strong")).to_have_text(["Isobide · 口服", "Mannitol"])
     category.click()
-    expect(page.locator(".gt-report")).to_have_count(4)
+    expect(page.locator(".gt-report")).to_have_count(6)
     expect(page.locator(".gt-event")).to_have_count(3)
     page.locator('.gt-event[data-kind="other"]').click()
     expect(page.locator(".gt-detail")).to_contain_text("手動 · 其他手術 1 · OU")
@@ -567,6 +638,10 @@ def _glaucoma(page):
     expect(page.locator("dialog strong")).to_contain_text("Pachometry")
     page.keyboard.press("Escape")
     expect(page.locator(".ctw-range")).to_contain_text("10 週")
+    page.locator('.gt-report[data-kind="oct"]').nth(1).click()
+    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 50)
+    page.keyboard.press("Escape")
     page.locator(".gt-report").first.click()
     expect(page.locator("dialog")).to_be_visible()
     page.keyboard.press("ArrowRight")

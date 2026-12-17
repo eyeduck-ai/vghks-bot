@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml/badge.svg)](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml)
 
-VGHKS 院內系統的 Windows 本機工作台。版本 **6.31.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
+VGHKS 院內系統的 Windows 本機工作台。版本 **6.32.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
 
 ## 下載與更新
 

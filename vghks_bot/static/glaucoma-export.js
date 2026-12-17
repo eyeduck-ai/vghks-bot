@@ -151,36 +151,117 @@ window.GlaucomaExport = (() => {
     const figures = [...timeline.querySelectorAll("figure")];
     const dialog = document.querySelector("dialog"), image = dialog.querySelector("img");
     const title = dialog.querySelector("strong"), pages = [...dialog.querySelectorAll("[data-step]")];
-    let trend;
-    function open(report,index=0) {
-      const figure=figures[report.index], images=[...figure.querySelectorAll("img")];
-      function show(n) {
-        image.src=images[n].src;
-        title.textContent=figure.querySelector("figcaption").textContent+" · "+(n+1)+" / "+images.length;
-        for (const btn of pages) {
-          btn.hidden=images.length<2;
-          btn.onclick=()=>show((n+Number(btn.dataset.step)+images.length)%images.length);
-        }
-        image.classList.remove("full");
-        dialog.scrollTop=0;
-      }
-      show(index);
-      dialog.showModal();
+    let trend, active, opener;
+    function arrows(event,step) {
+      if (event.key!=="ArrowLeft" && event.key!=="ArrowRight") return;
+      event.preventDefault();
+      step(event.key==="ArrowRight" ? 1 : -1);
     }
+    // Each exam owns its current page, including when opened from a chart marker.
+    const openReports = figures.map(figure=>{
+      const photos=[...figure.querySelectorAll(".photo")];
+      const counter=figure.querySelector("output"), count=photos.length;
+      const caption=figure.querySelector("figcaption strong").textContent;
+      let current=0;
+      function show(offset) {
+        const previous=photos[current];
+        current=(current+offset+count)%count;
+        previous.classList.remove("current");
+        const next=photos[current], position=(current+1)+" / "+count;
+        next.classList.add("current");
+        if (counter) counter.textContent=position;
+        if (previous===document.activeElement) next.focus({preventScroll:true});
+        if (dialog.open) {
+          image.src=next.querySelector("img").src;
+          title.textContent=caption+" · "+position;
+          image.classList.remove("full");
+          dialog.scrollTo(0,0);
+        }
+      }
+      function open() {
+        active=show;
+        opener=figure;
+        for (const btn of pages) btn.hidden=count<2;
+        dialog.showModal();
+        show(0);
+      }
+      for (const photo of photos) photo.onclick=open;
+      for (const btn of figure.querySelectorAll("[data-step]"))
+        btn.onclick=()=>show(Number(btn.dataset.step));
+      if (count>1) figure.onkeydown=event=>arrows(event,show);
+      show(0);
+      figure.classList.add("ready");
+      return open;
+    });
     image.onclick=()=>image.classList.toggle("full");
     dialog.querySelector("[data-close]").onclick=()=>dialog.close();
-    dialog.onclose=()=>image.removeAttribute("src");
-    dialog.onkeydown=e=>{
-      if (e.key==="ArrowLeft" || e.key==="ArrowRight") pages[Number(e.key==="ArrowRight")].click();
+    dialog.onclose=()=>{
+      if (dialog.open) return;
+      image.removeAttribute("src");
+      if (!timeline.hidden && document.activeElement===document.body)
+        opener.querySelector(".current").focus({preventScroll:true});
+      active=null;
     };
-    figures.forEach((figure,i)=>figure.querySelectorAll("button").forEach((btn,j)=>btn.onclick=()=>open({index:i},j)));
+    for (const btn of pages) btn.onclick=()=>active(Number(btn.dataset.step));
+    dialog.onkeydown=event=>arrows(event,active);
     const dateLabel = iso => model.absolute ? iso : Math.round((Date.parse(iso)-Date.UTC(2000,0,1))/60480000)/10+" 週";
     const jump=navigate(()=>{
       if (trend) trend.update(model);
       else trend=GlaucomaTrend.mount(chart,model,{
-        dateLabel,report:open,day:date=>jump(model.dates.findIndex(d=>d.date===date))
+        dateLabel,report:report=>openReports[report.index](),day:date=>jump(model.dates.findIndex(d=>d.date===date))
       },{initialDay:"first"});
     });
+  }
+
+  function readingsFor(measurements) {
+    const readings=div("readings");
+    for (const eye of new Set(["OD","OS",...measurements.map(m=>m.side)])) {
+      const items=measurements.filter(m=>m.side===eye);
+      if (!items.length) continue;
+      const group=div("acuity",el("strong",eye || "未分眼"));
+      group.dataset.eye=eye;
+      const names={Va:"VA",VAcC:"VAcC","IOP-recheck":"複測",
+        "IOP-pneumo":items.some(m=>m.exam==="IOP")?"IOP-pneumo":"IOP"};
+      for (const m of items) {
+        const line=el("span",(names[m.exam] || m.exam)+" ");
+        const value=m.correction==="glasses" ? m.raw.replace(/\s+c\s+glasses$/i," 戴鏡") : m.raw;
+        line.append(el("b",[value,m.unit].filter(Boolean).join(" ")));
+        group.append(line);
+      }
+      readings.append(group);
+    }
+    return readings;
+  }
+
+  function reportFor(images,label,when,pixels) {
+    const figure=el("figure"), bar=el("figcaption");
+    const name=el("strong",label);
+    name.append(el("span"," · "+when));
+    const caption=name.textContent;
+    bar.append(name);
+    if (images.length>1) {
+      const pager=div("pager");
+      for (const step of [-1,1]) {
+        const button=el("button",step<0?"‹":"›");
+        button.dataset.step=step;
+        button.setAttribute("aria-label",caption+(step<0?" 上一張":" 下一張"));
+        if (step===1) pager.append(el("output"));
+        pager.append(button);
+      }
+      bar.append(pager);
+    }
+    figure.append(bar);
+    images.forEach((item,i)=>{
+      const button=el("button"), image=el("img");
+      button.className="photo";
+      image.dataset.pixels="";
+      image.alt=caption+" · "+(i+1)+" / "+images.length;
+      image.loading="lazy";
+      pixels.push(item.pixels);
+      button.append(image);
+      figure.append(button);
+    });
+    return figure;
   }
 
   function build(rows,absolute,assets,aliases) {
@@ -192,17 +273,33 @@ window.GlaucomaExport = (() => {
     head.append(el("h1","青光眼病程"),el("span",rows.length+" 個日期 · 首個選取日為第 0 週"));
     head.append(tabsFor(timeline,chart));
     main.append(head,timeline,chart);
+    const table=div("course-table"), headings=div("columns");
+    const kinds=new Set(rows.flatMap(row=>row.images.map(img=>img.kind)));
+    const columns=Object.keys(labels).filter(k=>kinds.size && (k!=="pachometry" || kinds.has(k)));
+    table.setAttribute("role","table");
+    table.setAttribute("aria-label","青光眼就診與影像");
+    if (columns.length) table.style.setProperty("--count",columns.length);
+    headings.setAttribute("role","row");
+    for (const text of ["就診與用藥",...columns.map(kind=>labels[kind])]) {
+      const heading=el("strong",text);
+      heading.setAttribute("role","columnheader");
+      headings.append(heading);
+    }
+    table.append(headings);
+    timeline.append(table);
     let index=0;
     for (const row of rows) {
-      const article=el("article"), info=div("values"), deck=div("deck");
+      const article=el("article"), info=div("values");
+      article.setAttribute("role","row");
+      info.setAttribute("role","rowheader");
       const when=week(row.date,zero)+(absolute ? "　"+row.date : "");
       const measurements=row.measurements.map(measurementFor), reports=[];
       const events=row.events.map(item=>procedureFor(item,aliases));
       model.dates.push({date:dateFor(row.date),measurements,reports,events});
-      info.append(el("h2",when));
-      for (const m of measurements) {
-        info.append(el("span",[m.side,m.exam==="Va"?"VA":m.exam,m.raw,m.unit].filter(Boolean).join(" ")));
-      }
+      const heading=el("h2",absolute ? row.date : week(row.date,zero));
+      if (absolute) heading.append(el("small",week(row.date,zero)));
+      info.append(heading);
+      if (measurements.length) info.append(readingsFor(measurements));
       article.append(info);
       for (const event of events) info.append(div("procedure",GlaucomaTrend.eventLabel(event)));
       for (const m of row.medications) {
@@ -210,26 +307,31 @@ window.GlaucomaExport = (() => {
         model.medications.push(rx);
         info.append(div("rx",el("b",GlaucomaTrend.rxLabel(rx)),GlaucomaTrend.badges(rx)));
       }
-      for (const kind of Object.keys(labels)) {
-        const list=row.images.filter(img=>img.kind===kind);
-        for (const id of new Set(list.map(img=>img.report))) {
-          const figure=el("figure"), caption=labels[kind]+" · "+when;
-          reports.push({kind,index:index++});
-          figure.append(el("figcaption",caption));
-          for (const item of list.filter(img=>img.report===id)) {
-            const button=el("button"),image=el("img");
-            image.dataset.pixels="";
-            image.alt=caption;
-            image.loading="lazy";
-            pixels.push(item.pixels);
-            button.append(image);
-            figure.append(button);
-          }
-          deck.append(figure);
-        }
+      table.append(article);
+      if (!row.images.length) {
+        article.className="compact";
+        info.setAttribute("aria-colspan",String(columns.length+1));
+        continue;
       }
-      if (deck.children.length) article.append(deck);
-      timeline.append(article);
+      for (const kind of columns) {
+        const cell=div("exam"), groups=new Map();
+        cell.dataset.kind=kind;
+        cell.setAttribute("role","cell");
+        cell.setAttribute("aria-label",labels[kind]);
+        for (const image of row.images) {
+          if (image.kind!==kind) continue;
+          if (!groups.has(image.report)) groups.set(image.report,[]);
+          groups.get(image.report).push(image);
+        }
+        let number=0;
+        for (const images of groups.values()) {
+          const label=labels[kind]+(groups.size>1?" "+(++number):"");
+          reports.push({kind,index:index++});
+          cell.append(reportFor(images,label,when,pixels));
+        }
+        if (!groups.size) cell.append(el("span","—"));
+        article.append(cell);
+      }
     }
     const dialog=el("dialog"),controls=el("header"),photo=el("img");
     for (const [step,text] of [[-1,"上一張"],[1,"下一張"]]) {
@@ -242,6 +344,7 @@ window.GlaucomaExport = (() => {
     controls.prepend(el("strong"));
     controls.append(close);
     photo.alt="放大影像";
+    dialog.setAttribute("aria-label","放大檢查影像");
     dialog.append(controls,photo);
     const data=el("div",JSON.stringify(model));
     data.id="course";data.hidden=true;
