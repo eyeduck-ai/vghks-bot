@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vghks-bot"
-version = "6.40.1"
+version = "6.41.0"
 description = "Portable VGHKS outpatient, surgery, approval and earnings workspaces"
 requires-python = ">=3.11"
 dependencies = [
-  "vghks-sdk @ git+https://github.com/eyeduck-ai/vghks-sdk.git@a0416ae129b57dfc1a0ad1981318b610ef696101",
+  "vghks-sdk @ git+https://github.com/eyeduck-ai/vghks-sdk.git@adc794d24f4d9743db93fe55bb3410e09a80ad9c",
   "vghks-sheet-core @ git+https://github.com/eyeduck-ai/op_spreadsheet.git@d50749aaa84ae7fd457a3d6ccd3f384b3fd8e8d1#subdirectory=packages/python",
   "biometry-parser[ocr] @ git+https://github.com/eyeduck-ai/biometry-parser.git@aa9ac5974f0cb42c164298d43081e5d6ca01733d",
   "google-auth==2.58.0",

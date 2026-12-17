@@ -43,6 +43,8 @@
 
 主程式 IVI 與青光眼分析依時間由新到舊查單次數值。`analysis_numeric.has_measurement_history` 只採表內可確認日期與眼別的非空值。視力（VA、VAcC）須有至少兩個量測日且包含較早日期，青光眼另需眼壓（含複測）符合相同條件，才停止後續單次數值查詢。未量測的門診日不視為缺頁。這項判斷只節省本次讀取，不保證表格完整。只在實際查詢的就診下保存原表，不代填舊門診快取、改寫解析狀態或省略 SOAP。IVI 保留眼科歷年索引、近期補查及指定缺漏修補。
 
+白內障清單從 `analysis_step_metadata` 判定就緒，輪詢不載入數值表全文。共用快取仍保留來源的 `parsing_issues` 及嚴格的重用限制。歷年數值因表頭跨欄而標為未完成時，僅在 SDK 確認資料可用、`issues` 為空陣列，且 `warnings` 全部是已核對的 `NUMERIC_HEADER_SPAN_MISMATCH` 時放行。相同代碼出現在 `issues` 仍是缺漏。另核對單次數值、眼科 SOAP、醫囑索引與報告附件。最新單人任務可接續時才提供續跑識別碼。
+
 以下範例在已驗證的帳號工作與批次中讀單次數值。`case` 來自已核對的就診索引，`readiness` 為同批次的 `analysis_fetch.ReadinessToken`。
 
 ```python

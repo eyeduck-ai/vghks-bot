@@ -172,6 +172,7 @@ function loginFields(key="",reveal=true){
 function showEntry(key="",reveal=true){
  window.WorkspaceFocus?.leave();
  window.AccountSwitcher?.close(false);
+ window.TaskActivityUI?.reset();
  window.Approvals?.reset();
  window.Earnings?.reset();
  window.JobProgress?.context("");window.LibraryDataUI?.reset();

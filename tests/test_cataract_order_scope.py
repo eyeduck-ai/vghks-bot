@@ -10,6 +10,9 @@ from vghks_sdk import ParseError, VisitCase
 from vghks_sdk.models import (
     BinaryAsset,
     ClinicalOrder,
+    NumericHistoryReport,
+    NumericReport,
+    NumericTable,
     OrderDetail,
     OrderDetailRef,
     OrderReport,
@@ -111,6 +114,70 @@ class CataractOrderScopeTests(unittest.TestCase):
         current = order_page(photo=False).replace("caseNo=EYE1", "caseNo=ONE")
         foreign = order_page(photo=False, other_mrn="OTHER001").replace("DBR, free charge", "Surgical pathology Level III")
         return parse_order_index(current + foreign, mrn=mrn, verified_cases=verified_cases, allow_partial=True)
+
+    def test_only_unaligned_numeric_headers_require_resume(self):
+        mrns = [f"TEST1{i:02}" for i in range(6)]
+        cohort = self.analysis.save_cohort({"source": "manual", "account_id": self.account,
+                                            "name": "合成數值表頭", "mrns": ",".join(mrns)})
+        self.cohort = cohort
+        sdk = self.work.gateway.connection
+        histories = sdk.records.get_numeric_history
+
+        def history(mrn, filters):
+            histories(mrn, filters)
+            sides = ("OD", "OS") if mrn in mrns[:4] else ("OD", "OD")
+            table = NumericTable("Va", ("日期", "Va", *sides), (("2026-01-01", "0.1", "0.2"),),
+                                 header_rows=(("日期", "Va"), sides),
+                                 column_paths=(("日期",), ("Va", sides[0]), ("Va", sides[1])),
+                                 parsing_issues=("NUMERIC_HEADER_SPAN_MISMATCH",))
+            return NumericHistoryReport(mrn, (table,))
+
+        with patch.object(sdk.records, "get_numeric_history", side_effect=history), \
+                patch.object(sdk.records, "get_visit_cases", side_effect=lambda mrn: BotSyntheticSDK.visits(sdk, mrn)):
+            runs = [self.run_analysis(mrn=mrn) for mrn in mrns]
+        self.assertEqual([run["status"] for run in runs], ["completed"] * 4 + ["partial"] * 2)
+        self.assertEqual(sum(run["counts"]["errors"] for run in runs), 2)
+        calls = list(MixedOrdersSDK.calls)
+        for mrn, run in zip(mrns, runs, strict=True):
+            step = self.store.step(mrn, "numeric-history")
+            self.assertFalse(step["assessment"]["complete"])  # shared cache remains conservative
+            self.assertTrue(step["assessment"]["warnings" if run["status"] == "completed" else "issues"])
+        rows = self.analysis.cataract_status({"cohort_id": cohort["id"]})["members"]
+        self.assertEqual([row["ready"] for row in rows], [True] * 4 + [False] * 2)
+        self.assertEqual([row["resume_run_id"] for row in rows], [""] * 4 + [run["id"] for run in runs[4:]])
+        self.assertEqual([row["pending_items"] for row in rows], [[]] * 4 + [["歷年數值"]] * 2)
+        self.assertEqual(MixedOrdersSDK.calls, calls)
+        self.assertEqual(self.run_analysis(resume=runs[-1]["id"])["status"], "completed")
+        last = self.analysis.cataract_status({"cohort_id": cohort["id"]})["members"][-1]
+        self.assertTrue(last["ready"])
+        self.assertFalse(last["resume_run_id"])
+
+    def test_single_eye_case_keeps_warning_and_only_retries_an_ambiguous_grid(self):
+        records = self.work.gateway.connection.records
+        def single(case):
+            side = "OD" if aligned else "OU"
+            return NumericReport(case, (NumericTable(
+                "VAcC", ("日期", "VAcC", side), (("2026-01-01", "0.4"),),
+                header_rows=(("日期", "VAcC"), (side,)), column_paths=(("日期",), ("VAcC", side)),
+                parsing_issues=("NUMERIC_HEADER_SPAN_MISMATCH",)),))
+
+        with patch.object(records, "get_numeric_history", return_value=NumericHistoryReport(MRN, ())), \
+                patch.object(records, "get_numeric_report", side_effect=single) as read:
+            aligned = False
+            run = self.run_analysis()
+            self.assertEqual(run["status"], "partial")
+            first = self.analysis.cataract_status(self.values)["members"][0]
+            self.assertEqual(first["pending_items"], ["單次數值"])
+            self.assertEqual(first["resume_run_id"], run["id"])
+            aligned = True
+            self.assertEqual(self.run_analysis(resume=run["id"])["status"], "completed")
+            self.assertEqual(read.call_count, 2)
+        self.assertTrue(self.analysis.cataract_status(self.values)["ready"])
+        case = read.call_args.args[0]
+        step = self.store.step(MRN, "numeric-case:" + digest(case.identity))
+        self.assertEqual(step["assessment"]["issues"], [])
+        self.assertEqual(step["assessment"]["warnings"][0]["code"], "NUMERIC_HEADER_SPAN_MISMATCH")
+        self.assertEqual(step["payload"]["tables"][0]["parsing_issues"], ["NUMERIC_HEADER_SPAN_MISMATCH"])
 
     def test_partial_history_recovers_eye_scope_without_accepting_the_foreign_row(self):
         with patch.object(self.work.gateway.connection.orders, "get_order_history", side_effect=self.partial_history):

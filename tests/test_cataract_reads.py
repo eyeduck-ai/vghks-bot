@@ -109,9 +109,31 @@ class CataractReadTests(unittest.TestCase):
         self.analysis.store.asset(asset['digest'])[0].unlink()
         after = self.status()['members'][0]
         self.assertFalse(after['ready'])
+        self.assertEqual(after['pending_items'], ['檢查報告或附件'])
         self.assertEqual(after['orders_complete'], 0)
         self.assertNotEqual(before['data_revision'], after['data_revision'])
         self.assertFalse(self.analysis.results(self.values)['orders'][0]['attachments'][0]['available'])
+
+    def test_stored_span_warning_cannot_hide_an_issue_or_another_missing_resource(self):
+        store = self.analysis.store
+        span = {'code': 'NUMERIC_HEADER_SPAN_MISMATCH'}
+        flags = {'complete': False, 'availability': 'AVAILABLE', 'warnings': [span], 'issues': []}
+        payload = store.step('TEST001', 'numeric-history')['payload']
+        def save(assessment):
+            store.save_step('TEST001', 'numeric-history', 'numeric', payload,
+                            self.work.username, assessment=assessment)
+            return self.status()['members'][0]
+        for change in ({'issues': [span]}, {'availability': 'UNKNOWN'}, {'issues': None}, {'warnings': []},
+                       {'warnings': [span, {'code': 'OTHER'}]}):
+            with self.subTest(change=change):
+                self.assertEqual(save({**flags, **change})['pending_items'], ['歷年數值'])
+        self.assertTrue(save(flags)['ready'])
+        store.save_step('TEST001', 'coverage', 'coverage', {'numeric_cases_complete': False}, self.work.username)
+        self.assertEqual(self.status()['members'][0]['pending_items'], ['單次數值'])
+        store.save_step('TEST001', 'cataract-soap', 'cataract_soap',
+                        {'status': 'ready', 'record_id': 'soap-TEST002'}, self.work.username)
+        self.assertEqual(self.status()['members'][0]['pending_items'], ['單次數值', '眼科 SOAP'])
+        self.assertEqual(BotSyntheticSDK.calls, self.calls)
 
     def test_deleted_and_wrong_patient_soap_cannot_be_ready(self):
         self.analysis.store.save_step('TEST001', 'cataract-soap', 'cataract_soap',

@@ -83,8 +83,14 @@ async function main() {
   response.resolve(summary("r4"));assert.equal(await oldPoll,null,"old collection's status overwrote current status");
   assert.equal(ui.cachedResult(values("TEST001")),null);
 
-  respond=async()=>({members:["TEST001","TEST002"].map(mrn=>({mrn,ready:false,attempted:true})),queue:{state:"completed",pending:[]}});
+  respond=async()=>({members:[
+    {mrn:"TEST001",ready:false,attempted:true,pending_items:["檢查報告或附件"]},
+    {mrn:"TEST002",ready:false,attempted:true,resume_run_id:"retry",pending_items:["單次數值","眼科 SOAP"]}
+  ],queue:{state:"completed",pending:[]}});
   await ui.refreshStatus({force:true});await ui.autoStart();
+  assert.match(patientButton("TEST001").title,/待補查 · 待補：檢查報告或附件/);
+  assert.match(patientButton("TEST002").getAttribute("aria-label"),/部分待續跑 · 待補：單次數值、眼科 SOAP/);
+  assert.equal(patientButton("TEST002").children.at(-1).textContent,"待補：單次數值、眼科 SOAP");
   await patientButton("TEST002").click();
   assert.equal(pending,0,"partial failure was implicitly retried");
   $("#analysisPatient").value="TEST001";

@@ -91,7 +91,9 @@ async function noteTests(){
  c.root.read_only=true;await assert.rejects(ui.clearAll(),/唯讀/);ui.reset();
 }
 async function activityTests(){
- const s=surface(),c=s.context,$=s.$;s.run("vghks_bot/static/task-activity.js");const ui=c.window.TaskActivityUI;
+ const s=surface(),c=s.context,$=s.$,copied=[];
+ c.window.addEventListener=()=>{};c.document.createElement=s.node;c.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+ s.run("vghks_bot/static/clinical-ui.js");s.run("vghks_bot/static/task-activity.js");const ui=c.window.TaskActivityUI;
  const parent={id:"R1",bot:true,kind:"review",name:"2026-10-01 病人集合",status:"completed",created_at:"2026-10-01",account_id:"A",note_count:2,members:[{mrn:"P1",name:"合成甲"},{mrn:"P2",name:"合成乙"}]};
  const other={...parent,id:"R2",created_at:"2026-10-02"};
  const report={id:"C1",bot:true,kind:"history",name:"醫囑報告內容",resource:"order_report",mrn:"P1",review_task_id:"R1",account_id:"A",status:"running",created_at:"2026-10-03"};
@@ -132,6 +134,46 @@ async function activityTests(){
  const profileView=profileRoot.querySelectorAll("[data-activity-focus]").find(element=>element.dataset.activityFocus==="bot:PROFILE1:view");
  assert.ok(profileView,"profile subtask did not expose its saved data action");await profileView.run();
  assert.deepEqual(openedProfiles,[["PROFILE1","profile"]]);
+
+ const runs=Array.from({length:6},(_,i)=>({id:"A"+i,kind:"analysis",analysis_name:"白內障術前分析",
+  status:"completed",created_at:"2026-10-07",mrn:"000000"+i,patient_name:i===1?"合成甲":"",activity_label:"最近眼科門診"}));
+ const list=$("#taskList"),byId=id=>list.children.find(row=>row.dataset.taskId===id);
+ ui.reset();c.work={tasks:[]};ui.render({runs});
+ assert.equal(list.children.length,6);
+ for(const run of runs){
+  const row=byId(run.id);
+  assert.equal(row.querySelector(".activity-title").textContent,run.analysis_name);
+  assert.equal(row.querySelector(".activity-label").textContent,run.activity_label);
+  assert.equal(row.querySelector(".patient-mrn-copy").textContent,run.mrn);
+ }
+ assert.equal(byId("A1").querySelector(".activity-name").textContent,"合成甲");
+ assert.equal(byId("A0").querySelector(".activity-name"),null);
+ await byId("A1").querySelector(".patient-mrn-copy").emit("click");assert.deepEqual(copied,["0000001"]);
+ runs[1].status="partial";ui.render();
+ assert.equal(c.document.activeElement,byId("A1").querySelector(".patient-mrn-copy"),"refresh lost copy focus");
+ $("#taskQuery").value="0000005";ui.render();assert.equal(list.children.length,1);assert.ok(byId("A5"));
+ const schedule={id:"SCH",bot:true,kind:"surgery_schedule",name:"手術排程",status:"completed",activity_label:"2026-08-20 · <合成>"};
+ c.work={tasks:[schedule]};$("#taskQuery").value="2026-08";ui.render();
+ assert.equal(byId("SCH").querySelector(".activity-label").textContent,schedule.activity_label);
+ assert.equal(byId("SCH").querySelector(".patient-mrn-copy"),null);
+
+ // A match in the preview must still expand the right review and patient only.
+ parent.activity_label="2 位病人 · P1、P2";
+ c.work={tasks:[parent,report,{...nextReport,review_task_id:parent.id}]};
+ $("#taskQuery").value="P1";ui.render({runs:[]});root=findRoot();
+ assert.equal(root.open,true);assert.equal(root.querySelectorAll(".activity-patient").length,1);
+ assert.equal(root.querySelector(".patient-mrn-copy").textContent,"P1");
+ assert.equal(root.querySelector(".activity-counts").textContent.includes("位病人"),false);
+ // The server searches every member, even if the client only gets a preview.
+ const batch={...runs[0],id:"BATCH",mrn:"",activity_label:"6 位病人 · 0000000、0000001、0000002 等"};
+ c.api=async()=>({tasks:[batch],total:1,total_groups:8});
+ $("#taskQuery").value="0000005";await ui.load({force:true});assert.ok(byId("BATCH"));
+ const stale=deferred();c.api=()=>stale.promise;
+ const pending=ui.load({force:true});ui.reset();
+ assert.equal(list.children.length,0,"account reset kept prior activity records");
+ c.account="OTHER";c.work={tasks:[]};ui.render({runs:[]});
+ stale.resolve({tasks:runs,total:6,total_groups:8});await pending;
+ assert.equal(list.querySelector(".patient-mrn-copy"),null,"old account response exposed a patient");
 }
 async function editLoginNoteTests(){
  const s=surface(),c=s.context,$=s.$,notesSaved=[];

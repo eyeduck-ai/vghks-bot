@@ -101,6 +101,7 @@ py -3.11 -m venv .venv
 - 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查目前病人與轉送勾選、主程式與單機背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。後者須使用裝有 Playwright 的 Python。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
+- 白內障以 `test_cataract_order_scope.py` 驗證六位合成病人只有兩位需續跑、單眼 VAcC 表格及混合錯誤，以 `test_cataract_reads.py` 核對舊快取與缺項。爬蟲紀錄用 `test_activity.py` 驗證當頁讀取、跨帳號隔離、離線辨識及整批搜尋，再以 `bot_sidebar_entry.py` 核對同名任務的病歷號。辨識文字僅供目前帳號的活動頁顯示，不回寫任務、DEBUG 或效能紀錄。
 - 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
 
 ## 效能驗收

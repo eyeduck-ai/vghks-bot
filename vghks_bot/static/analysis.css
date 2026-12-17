@@ -46,6 +46,7 @@ html[data-density=compact] .tool-embedded .analysis-run-controls{padding:12px;ga
 .cataract-patient .cataract-patient-id,.cataract-patient-status{min-width:0;font-size:11px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cataract-patient-id{grid-column:1;grid-row:2;font-variant-numeric:tabular-nums}
 .cataract-patient-status{grid-column:2;grid-row:2;color:var(--muted);text-align:right}
+.cataract-patient-pending{grid-column:1/-1;min-width:0;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
 .cataract-layout.active .analysis-view-toolbar{margin:0 0 7px;padding:5px 0;gap:6px;border-top:0}
 .cataract-layout.active #analysisCoverage{font-size:11px;line-height:1.4;margin-bottom:6px}
 .cataract-identity{font-size:17px;margin:4px 0 10px}

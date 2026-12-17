@@ -40,6 +40,24 @@ from .storage import ACTIVE, StorageError
 from .surgery_candidates import FIELD_NAMES, candidates, enrich, followup_candidates
 
 
+def _cataract_numeric_ready(step):
+    """Only SDK-aligned eye headers may bypass the stricter shared cache policy."""
+    if not step:
+        return False
+    assessment = step.get("assessment") or {}
+    if assessment.get("issues"):
+        return False
+    if assessment.get("complete") is not False:
+        return True
+    # Status polling has the SDK assessment, not the original table. A span
+    # mismatch in issues (as opposed to warnings) is never safe to waive.
+    warnings = assessment.get("warnings")
+    return (assessment.get("availability") == "AVAILABLE" and assessment.get("issues") == []
+            and isinstance(warnings, list) and bool(warnings)
+            and all(isinstance(item, dict) and item.get("code") == "NUMERIC_HEADER_SPAN_MISMATCH"
+                    for item in warnings))
+
+
 class Analysis:
     def __init__(self, app):
         self.app = app
@@ -477,23 +495,32 @@ class Analysis:
                 indexed = all(self.store.step(mrn, "orders-history:" + category) is not None for category in ("*", "OR"))
             numeric = self.store.step(mrn, "numeric-history")
             coverage = self.store.step(mrn, "coverage")
-            ready = (visits is not None and numeric is not None and indexed
-                     and numeric.get("assessment", {}).get("complete") is not False)
-            ready = ready and (not coverage or coverage["payload"].get("numeric_cases_complete") is not False)
-            ready = ready and soap_status in {"ready", "missing", "no_visit"}
-            ready = ready and (soap_status != "ready" or soap_record is not None)
-            orders = self.cataract_orders(mrn) if ready else []
-            ready = ready and all(order["report_complete"] for order in orders)
+            pending = []
+            if visits is None:
+                pending.append("就診清單")
+            elif not indexed:
+                pending.append("眼科醫囑索引")
+            if not _cataract_numeric_ready(numeric):
+                pending.append("歷年數值")
+            if coverage and coverage["payload"].get("numeric_cases_complete") is False:
+                pending.append("單次數值")
+            if soap_status not in {"ready", "missing", "no_visit"} or (soap_status == "ready" and not soap_record):
+                pending.append("眼科 SOAP")
+            orders = self.cataract_orders(mrn) if not pending else []
+            if any(not order["report_complete"] for order in orders):
+                pending.append("檢查報告或附件")
+            ready = not pending
             related = [run for run in runs if mrn in run["member_mrns"]]
             active = next((run for run in related if run["status"] in ACTIVE), None)
             cleared = self.store.cleared(mrn)
-            attempted = cleared or any(run["options"].get("mrn") == mrn for run in related)
-            resumable = next((run for run in related if run["options"].get("mrn") == mrn
-                              and run["status"] in {"paused", "partial", "failed", "cancelled", "interrupted"}), None)
-            members.append({"mrn": mrn, "ready": ready, "attempted": attempted,
+            latest = next((run for run in related if run["options"].get("mrn") == mrn), None)
+            resumable = (latest and not ready and not cleared and not active
+                         and latest["status"] in {"paused", "partial", "failed", "cancelled", "interrupted"})
+            members.append({"mrn": mrn, "ready": ready, "attempted": cleared or latest is not None,
+                            "pending_items": pending,
                             "cache_cleared": cleared and not ready,
                             "active_run_id": active["id"] if active else "",
-                            "resume_run_id": resumable["id"] if resumable else "",
+                            "resume_run_id": latest["id"] if resumable else "",
                             "orders_total": len(orders),
                             "orders_complete": sum(order["report_complete"] for order in orders),
                             "soap_status": soap_status,

@@ -306,18 +306,22 @@ body.review-result-compact .review-page .review-layout{flex:1;height:auto;max-he
 .activity-disclosure>summary::before{content:"▸";flex:none;color:var(--ui-accent);font-size:14px}
 .activity-disclosure[open]>summary::before{content:"▾"}
 .activity-disclosure>.task-row{border:0;margin:0;background:transparent}
-.task-row .task-description{flex:1;min-width:0}
-.task-description>.task-source,.activity-title{display:block}
-.activity-title{font-size:14px;overflow-wrap:anywhere}
+.task-row .task-description{flex:1;min-width:0;overflow-wrap:anywhere}
+.task-description>.task-source{display:block}
+.activity-heading{display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;margin-bottom:2px;font-variant-numeric:tabular-nums}
+.activity-title{font-size:14px}
+.activity-name,.activity-label{font-size:13px}
+.activity-label{color:var(--ui-accent);font-weight:600}
+#taskList .patient-mrn-copy{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .activity-independent{font-weight:400;letter-spacing:0;color:var(--muted);margin-left:8px}
 .activity-children{padding:0 10px 7px 24px}
 .activity-patient{border:0;border-left:2px solid var(--line);border-radius:0;background:transparent;margin:4px 0 0}
-.activity-patient-heading{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:7px 9px;font-size:13px}
-.activity-patient-heading .mrn{display:inline;font-size:11px;margin:0}
+.activity-patient-heading{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:7px 9px;font-size:13px;overflow-wrap:anywhere}
 .activity-patient>.activity-children{padding:0 0 0 14px}
 .activity-child .activity-title{font-size:13px}
 .activity-child .caption{font-size:11px}
 @media(max-width:780px){.task-search{flex-wrap:wrap}.task-search #taskQuery{flex-basis:calc(100% - 160px);min-width:100px}.activity-children{padding-left:12px}.task-row .actions{gap:4px}.activity-patient>.activity-children{padding-left:8px}}
+@media(max-width:620px){#taskList .task-row>.actions{flex-basis:100%}}
 .review-patient-top{display:flex;align-items:baseline;justify-content:space-between;gap:4px;min-width:0}
 .review-patient-top strong{min-width:0;overflow-wrap:anywhere}
 .review-patient-top .review-sequence{flex:none;font-size:10px;color:var(--ui-ink);background:var(--ui-subtle);border-radius:3px;padding:1px 3px;white-space:nowrap}

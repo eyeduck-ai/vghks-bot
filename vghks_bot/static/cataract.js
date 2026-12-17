@@ -300,9 +300,13 @@ window.CataractUI = (() => {
     }
     for (const member of currentCohort.members) {
       const state = states.get(member.mrn);
+      const waiting = queue?.pending?.includes(member.mrn);
+      const incomplete = cataract && state?.attempted && !state.ready && !state.cache_cleared &&
+        !state.active_run_id && !waiting;
+      const details = incomplete && state.pending_items?.length ? "待補：" + state.pending_items.join("、") : "";
       const label = state?.active_run_id ? "抓取中" : state?.ready ? "已保存" :
-        queue?.pending?.includes(member.mrn) ? "等待中" :
-        state?.cache_cleared ? "本機資料已清除" : state?.attempted ? "部分待續跑" : "尚未抓取";
+        waiting ? "等待中" : state?.cache_cleared ? "本機資料已清除" :
+        state?.resume_run_id ? "部分待續跑" : state?.attempted ? "待補查" : "尚未抓取";
       const item = button("", () => action(async () => {
         if ($("#analysisView").value === "surgery") {
           $("#analysisPatient").value = member.mrn;
@@ -318,11 +322,12 @@ window.CataractUI = (() => {
       item.setAttribute("aria-current", String($("#analysisPatient").value === member.mrn));
       item.dataset.patientMrn = member.mrn;
       const name = (window.ClinicalUI?.patientName?.(member.name) ?? member.name) || "姓名未提供";
-      item.title = [name, member.mrn, cataract ? label : ""].filter(Boolean).join(" · ");
+      item.title = [name, member.mrn, cataract ? label : "", details].filter(Boolean).join(" · ");
       item.setAttribute("aria-label", item.title);
       const identity = el("strong", name);identity.title = name;
       item.append(identity, el("span", member.mrn, "small muted cataract-patient-id"));
       if (cataract) item.append(el("span", label, "cataract-patient-status"));
+      if (details) item.append(el("span", details, "cataract-patient-pending"));
       const row = el("div", undefined, "patient-rail-row");
       row.setAttribute("role", "listitem");
       if (handoffView()) {
@@ -698,7 +703,10 @@ window.CataractUI = (() => {
       currentUI.compare.textContent = `查看比較（${window.FileCompare.count()} / 6）`;
       currentUI.compare.disabled = !window.FileCompare.count();
       const row = status?.members?.find(item => item.mrn === $("#analysisPatient").value);
-      currentUI.retry.hidden = !row?.attempted || row.cache_cleared || row.ready || !!row.active_run_id;
+      currentUI.retry.hidden = !row?.attempted || row.cache_cleared || row.ready || !!row.active_run_id ||
+        !!status?.queue?.pending?.includes(row.mrn);
+      currentUI.retry.textContent = row?.resume_run_id ? "續跑未完成" : "補查缺漏";
+      currentUI.retry.title = row?.pending_items?.join("、") || "";
     }
   }
 

@@ -1,4 +1,4 @@
-"""Browser regression for the full-length workspace and patient restore buttons."""
+"""Browser regression for workspace navigation, patient rails and task history."""
 import argparse
 import subprocess
 import sys
@@ -11,6 +11,29 @@ NAVY = "rgb(38, 56, 80)"
 WHITE = "rgb(255, 255, 255)"
 CANVAS = "rgb(241, 243, 245)"
 CURRENT_PATIENT = "rgb(223, 233, 245)"
+ACTIVITY_MRNS = [f"ACT{i:04d}" for i in range(1, 7)]
+
+
+def check_activity(page):
+    """Distinguish six identically titled analyses and find a member outside the preview."""
+    from playwright.sync_api import expect
+
+    page.locator('[data-page="tasks"]').click()
+    query = page.locator("#taskQuery")
+    query.fill("ACT000")
+    rows = page.locator("#taskList .activity-root")
+    expect(rows).to_have_count(7)
+    expect(rows.locator(".activity-title")).to_have_text(["白內障術前分析"] * 7)
+    badges = rows.locator(".patient-mrn-copy")
+    expect(badges).to_have_count(6)
+    assert sorted(badges.all_text_contents()) == ACTIVITY_MRNS
+    assert rows.evaluate_all("""rows => rows.every(row =>
+        row.scrollWidth <= row.clientWidth + 1 && row.getBoundingClientRect().right <= innerWidth)""")
+    query.fill(ACTIVITY_MRNS[-1])
+    expect(rows).to_have_count(2)
+    expect(badges).to_have_text(ACTIVITY_MRNS[-1])
+    expect(rows.locator(".activity-label").filter(has_text="6 位病人")).to_be_visible()
+    page.locator('[data-page="patients"]').click()
 
 
 def check_navigation(page, active):
@@ -128,6 +151,7 @@ def browser_test(preview):
                 page.goto(url)
                 expect(page.locator("#manualMembers input")).to_have_count(24)
                 check_navigation(page, "patients")
+                check_activity(page)
                 if preview and width in (1440, 390):
                     page.screenshot(path=preview / f"sidebar-patients-{width}.png", full_page=width == 390)
                 check_strip(page, page, ("#sidebarExpand", "#sidebarCollapse"), "#featureSidebar", ".main-shell",
@@ -178,7 +202,7 @@ def browser_test(preview):
                         page.mouse.move(300, 0)
                         page.screenshot(path=preview / "sidebar-cataract.png")
                 page.close()
-            print("PASS: dark navigation, current patient and restore controls on desktop, tablet and narrow screens")
+            print("PASS: navigation, task history, current patient and restore controls on desktop, tablet and narrow screens")
         finally:
             browser.close()
 
@@ -202,6 +226,14 @@ def main():
         try:
             key = app.login({"username": "TEST", "password": "synthetic", "remember": True})["account"]["id"]
             work = app.workspace(key)
+            cohort = work.analysis.save_cohort({"source": "manual", "account_id": key,
+                "name": "合成術前清單", "mrns": "\n".join(ACTIVITY_MRNS)})
+            for target in [{"mrn": mrn} for mrn in ACTIVITY_MRNS] + [{}]:
+                state, _, _ = work.analysis.start(
+                    {"cohort_id": cohort["id"], "modules": ["cataract"], **target}, enqueue=False)
+                state.update(status="completed")
+                work.analysis.finish(state)
+                work.states.pop(state.data["id"])
             profiles = [{"mrn": f"9990{i:03d}", "name": f"合成病人{i}"} for i in range(1, 25)]
             for member in profiles:
                 work.review.db.save("profile", {**member, "id": member["mrn"], "status": "resolved"})
