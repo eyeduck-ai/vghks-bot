@@ -67,7 +67,7 @@ window.ClinicalImageViewer = (() => {
       for (const button of fitButtons.children)
         button.setAttribute("aria-pressed",String(button.dataset.fit===view.fit));
     }
-    function setScale(next) {
+    function setScale(next,anchor) {
       // Retain the centre of the inspected area, even across the first scrollbar.
       const x = (viewport.scrollLeft+viewport.clientWidth/2)/viewport.scrollWidth;
       const y = (viewport.scrollTop+viewport.clientHeight/2)/viewport.scrollHeight;
@@ -75,8 +75,15 @@ window.ClinicalImageViewer = (() => {
       view.fit = "";
       view.scale = Math.max(min,Math.min(4,next));
       apply();
-      viewport.scrollLeft = x*viewport.scrollWidth-viewport.clientWidth/2;
-      viewport.scrollTop = y*viewport.scrollHeight-viewport.clientHeight/2;
+      if (anchor) {
+        // Centre the same image detail under the moving midpoint of a pinch.
+        const rect = img.getBoundingClientRect();
+        viewport.scrollLeft += rect.left+rect.width*anchor.u-anchor.x;
+        viewport.scrollTop += rect.top+rect.height*anchor.v-anchor.y;
+      } else {
+        viewport.scrollLeft = x*viewport.scrollWidth-viewport.clientWidth/2;
+        viewport.scrollTop = y*viewport.scrollHeight-viewport.clientHeight/2;
+      }
       return view.scale;
     }
     function step(direction) {
@@ -87,7 +94,13 @@ window.ClinicalImageViewer = (() => {
     const observer = new ResizeObserver(apply);
     observer.observe(viewport);
     img.addEventListener("load",apply);
-    return {group,fit,destroy() {
+    function setImage(next) {
+      img.removeEventListener("load",apply);
+      img = next;
+      img.addEventListener("load",apply);
+      apply();
+    }
+    return {group,fit,setImage,setScale,destroy() {
       observer.disconnect();
       img.removeEventListener("load",apply);
     }};

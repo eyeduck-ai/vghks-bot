@@ -150,11 +150,6 @@ window.GlaucomaExport = (() => {
     const timeline = document.getElementById("timeline"), chart = document.getElementById("chart");
     const figures = [...timeline.querySelectorAll("figure")];
     let trend;
-    function arrows(event,step) {
-      if (event.key!=="ArrowLeft" && event.key!=="ArrowRight") return;
-      event.preventDefault();
-      step(event.key==="ArrowRight" ? 1 : -1);
-    }
     // Each exam owns its current page, including when opened from a chart marker.
     const openReports = figures.map(figure=>{
       const photos=[...figure.querySelectorAll(".photo")];
@@ -163,19 +158,16 @@ window.GlaucomaExport = (() => {
       let current=0;
       function select(index) {
         const previous=photos[current];
-        current=(index+count)%count;
+        current=index;
         previous.classList.remove("current");
         const photo=photos[current];
         photo.classList.add("current");
         if (counter) counter.textContent=(current+1)+" / "+count;
         if (previous===document.activeElement) photo.focus({preventScroll:true});
-        return {title:caption,photo};
       }
-      const open=(index,fromTimeline)=>viewPhotos(count,index,fromTimeline,select);
+      const open=(index,fromTimeline)=>viewPhotos(photos,index,fromTimeline,()=>caption,select);
       photos.forEach((photo,index)=>{photo.onclick=()=>open(index,true);});
-      for (const btn of figure.querySelectorAll("[data-step]"))
-        btn.onclick=()=>select(current+Number(btn.dataset.step));
-      if (count>1) figure.onkeydown=event=>arrows(event,step=>select(current+step));
+      photoStrip(figure,photos,()=>current,select);
       select(0);
       figure.classList.add("ready");
       return ()=>open(current,false);
@@ -316,7 +308,7 @@ window.GlaucomaExport = (() => {
       if (events.length || medications.length) article.append(treatmentsFor(events,medications));
     }
     timelineOptions(head,timeline);
-    if (pixels.length) timeline.append(el("footer","點圖放大，按左右鍵翻頁，Esc 返回。"));
+    if (pixels.length) timeline.append(el("footer","點圖放大，左右滑動或按方向鍵翻頁。雙指縮放，放大後單指拖曳。按 Esc 或 × 返回。"));
     const data=el("div",JSON.stringify(model));
     data.id="course";data.hidden=true;
     const script=scriptFor(nonce,assets.trend,portable);

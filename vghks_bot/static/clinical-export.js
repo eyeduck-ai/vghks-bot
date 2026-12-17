@@ -494,9 +494,129 @@ window.ClinicalExport = (() => {
     return {jump,dayLabel};
   }
 
-  // Move the exported image into the viewer, restoring it on each page
-  // turn. Never clone a whole data URL or request an original file.
-  function viewPhotos(count,start,fromTimeline,select) {
+  // The page on screen remains authoritative until the requested image is
+  // decoded. Consecutive taps advance from the last request, even on slow phones.
+  function photoPager(photos,current,show,host) {
+    let pending,error;
+    async function go(index) {
+      error?.remove();
+      pending=null;
+      if (index===current()) return;
+      const ticket=pending={index,session:photoSession};
+      const active=()=>ticket===pending && ticket.session===photoSession && !host.closest("dialog:not([open])");
+      const img=photos[index].querySelector("img");
+      img.loading="eager";
+      try {
+        await img.decode();
+      } catch {
+        if (!active()) return;
+        pending=null;
+        error=document.createElement("span");
+        error.setAttribute("role","alert");
+        error.textContent="無法讀取第 "+(index+1)+" 張影像，請重新匯出報告。";
+        host.append(error);
+        return;
+      }
+      if (!active()) return;
+      pending=null;
+      show(index);
+    }
+    function step(delta) {
+      const base=pending?.session===photoSession ? pending.index : current();
+      go((base+delta+photos.length)%photos.length);
+    }
+    return {step,go};
+  }
+
+  // On the timeline leave vertical scrolling and page zoom to the browser.
+  // Only the modal owns two-finger zoom and one-finger panning.
+  function touchPhotos(area,step,zoom) {
+    const points=new Map();
+    let drag,pinch,moved;
+    function pair() {
+      const [a,b]=points.values();
+      return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.hypot(a.x-b.x,a.y-b.y)};
+    }
+    function begin(point,afterPinch=false) {
+      drag={...point,left:area.scrollLeft,top:area.scrollTop,
+        pan:afterPinch || (zoom && (area.scrollWidth>area.clientWidth+1 || area.scrollHeight>area.clientHeight+1))};
+    }
+    area.onpointerdown=e=>{
+      if (e.pointerType!=="touch") return;
+      if (!zoom && (!matchMedia("(max-width:900px)").matches || document.querySelector("#expand:checked"))) return;
+      area.setPointerCapture(e.pointerId);
+      const point={x:e.clientX,y:e.clientY};
+      points.set(e.pointerId,point);
+      if (points.size===1) {
+        moved=false;
+        begin(point);
+        return;
+      }
+      moved=true;
+      drag=null;
+      if (!zoom || points.size!==2) return;
+      const img=area.querySelector("img"),rect=img.getBoundingClientRect();
+      if (!img.naturalWidth || !rect.width || !rect.height) return;
+      const {x,y,distance}=pair();
+      pinch={u:(x-rect.left)/rect.width,v:(y-rect.top)/rect.height,
+        scale:rect.width/img.naturalWidth/Math.max(1,distance)};
+    };
+    area.onpointermove=e=>{
+      if (!points.has(e.pointerId)) return;
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if (points.size===2 && pinch) {
+        const {x,y,distance}=pair();
+        zoom.setScale(pinch.scale*distance,{...pinch,x,y});
+      } else if (points.size===1 && drag) {
+        const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+        if (Math.hypot(dx,dy)>8) moved=true;
+        if (drag.pan) area.scrollTo(drag.left-dx,drag.top-dy);
+      }
+    };
+    area.onpointerup=area.onpointercancel=area.onlostpointercapture=e=>{
+      if (!points.delete(e.pointerId)) return;
+      const swipe=drag && !drag.pan && !pinch && e.type==="pointerup";
+      pinch=null;
+      if (swipe) {
+        const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+        if (Math.hypot(dx,dy)>8) moved=true;
+        if (Math.abs(dx)>=40 && Math.abs(dx)>Math.abs(dy)*1.5) {
+          step(dx<0 ? 1 : -1);
+        }
+      }
+      drag=null;
+      if (zoom && points.size===1 && e.type==="pointerup") begin(points.values().next().value,true);
+    };
+    // A synthetic click following a gesture must not open or resize the image.
+    area.addEventListener("click",e=>{
+      if (!moved || !e.detail || e.pointerType==="mouse") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      moved=false;
+    },true);
+  }
+
+  function photoStrip(group,photos,current,show) {
+    if (photos.length<2) return;
+    const {step}=photoPager(photos,current,show,group);
+    for (const photo of photos) touchPhotos(photo,step);
+    for (const button of group.querySelectorAll(".pager label,.pager button")) {
+      button.onclick=e=>{
+        e.preventDefault();
+        step(button===button.parentElement.firstElementChild ? -1 : 1);
+      };
+    }
+    group.onkeydown=e=>{
+      if (e.key!=="ArrowLeft" && e.key!=="ArrowRight") return;
+      e.preventDefault();
+      step(e.key==="ArrowRight" ? 1 : -1);
+    };
+  }
+
+  // Move only the selected, sanitized <img>. No data URL copies or original files.
+  function viewPhotos(photos,start,fromTimeline,titleFor,select) {
+    ++photoSession;
+    const count=photos.length;
     const dialog=document.createElement("dialog");
     dialog.className="paper-viewer";
     dialog.setAttribute("aria-label","影像報告");
@@ -512,37 +632,36 @@ window.ClinicalExport = (() => {
       button.onclick=run;
       return button;
     };
-    const prior=control("‹","上一張",()=>draw(index-1)),next=control("›","下一張",()=>draw(index+1));
-    const close=control("×","關閉",()=>dialog.close());
+    const {step,go}=photoPager(photos,()=>index,draw,toolbar);
+    const prior=control("‹","上一張",()=>step(-1)),next=control("›","下一張",()=>step(1));
+    const close=control("×","關閉",finish);
     prior.hidden=next.hidden=count===1;
     toolbar.append(title,prior,position,next,close);
     dialog.append(toolbar,holder);
     document.body.append(dialog);
     const view={fit:"best",scale:1};
-    let index,home,zoom;
+    let index,home,zoom,img;
     function restore() {
       if (!home) return;
-      zoom?.destroy();
-      zoom?.group.remove();
-      const img=holder.firstElementChild;
       img.style.removeProperty("width");
+      home.style.removeProperty("min-height");
       home.append(img);
     }
     function draw(n) {
-      if (index===(n+count)%count) return;
-      if (zoom?.group.contains(document.activeElement)) holder.focus({preventScroll:true});
       restore();
       if (view.fit==="original") view.fit="best";
       holder.classList.remove("original");
-      index=(n+count)%count;
-      const selected=select(index);
-      title.textContent=selected.title;
+      index=n;
+      title.textContent=titleFor(index);
       position.textContent=(index+1)+" / "+count;
-      home=selected.photo;
-      const img=home.querySelector("img");
+      home=photos[index];
+      img=home.querySelector("img");
+      // Keep the timeline behind the translucent backdrop at its original height.
+      home.style.minHeight=home.getBoundingClientRect().height+"px";
       img.loading="eager";
       holder.append(img);
-      if (imageZoom) {
+      if (zoom) zoom.setImage(img);
+      else if (imageZoom) {
         zoom=imageZoom(holder,img,view);
         toolbar.insertBefore(zoom.group,prior);
       }
@@ -551,29 +670,42 @@ window.ClinicalExport = (() => {
     dialog.onkeydown=e=>{
       if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
           e.target.closest("input,select,textarea,[contenteditable=true]")) return;
-      const target={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:count-1}[e.key];
-      if (!Number.isInteger(target)) return;
+      if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
       e.preventDefault();
-      draw(target);
+      if (e.key==="Home" || e.key==="End") go(e.key==="Home" ? 0 : count-1);
+      else step(e.key==="ArrowRight" ? 1 : -1);
     };
-    dialog.onclose=()=>{
+    // close events are asynchronous. Return the image before the timeline
+    // becomes interactive again, including when printing from the viewer.
+    function finish() {
+      if (!dialog.isConnected) return;
+      ++photoSession;
+      window.removeEventListener("beforeprint",finish);
+      zoom?.destroy();
       restore();
+      select(index);
+      dialog.close();
       dialog.remove();
       if (fromTimeline) (home.querySelector("input") || home).focus({preventScroll:true});
-    };
+    }
+    dialog.oncancel=e=>{e.preventDefault();finish();};
+    dialog.onclose=finish;
+    window.addEventListener("beforeprint",finish);
     holder.onclick=()=>{
       if (zoom) zoom.fit(view.fit==="original" ? "best" : "original");
       else holder.classList.toggle("original");
     };
     draw(start);
     dialog.showModal();
+    if (zoom) touchPhotos(holder,step,zoom);
   }
 
   function scriptFor(nonce,trend,init,...vocabulary) {
     const args=vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"));
     // Serialize the same self-contained timeline and viewer into each HTML.
     const zoom=window.ClinicalUI?.zoomInput && window.ClinicalImageViewer?.zoomSource?.();
-    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,zoom || "const imageZoom=null;",viewPhotos,
+    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,zoom || "const imageZoom=null;",
+      "let photoSession=0;",photoPager,touchPhotos,photoStrip,viewPhotos,
       "("+init.toString()+")("+args.join(",")+");","})();"].join("\n");
     const script=el("script",trend+"\n"+program);
     script.setAttribute("nonce",nonce);

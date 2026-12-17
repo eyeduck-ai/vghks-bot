@@ -49,7 +49,7 @@ body:has(.paper-viewer[open]){overflow:hidden}
   border-radius:5px;font:inherit;font-size:13px;font-variant-numeric:tabular-nums}
 .paper-viewer>div{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;background:#101918;cursor:zoom-in}
 .paper-viewer>div.original{cursor:zoom-out}
-.paper-viewer>div[role=region]{display:flex}
+.paper-viewer>div[role=region]{display:flex;touch-action:none;user-select:none;-webkit-touch-callout:none}
 .paper-viewer>div[role=region] img{flex:none;width:auto;height:auto;max-width:none;max-height:none;margin:auto}
 .paper-viewer .original:not([role]) img{width:auto;height:auto;min-width:100%;margin:auto}
 @media (max-width:850px){
@@ -59,8 +59,6 @@ body:has(.paper-viewer[open]){overflow:hidden}
   .paper-viewer header{padding:6px;gap:5px;font-size:13px}
   .paper-viewer .rt-fit-prefix{display:none}
   .paper-viewer .rt-zoom button{padding-inline:4px}
-  .paper-viewer .rt-zoom .rt-zoom-step{width:28px}
-  .paper-viewer .rt-percent{width:66px}
 }
 header label+label{margin-left:0}
 main:has(#timeline[hidden])>header label{display:none}
@@ -127,6 +125,10 @@ h2 button{display:block;position:relative;padding:0 18px 0 0;border:0;width:100%
 section{min-width:0}
 footer{border-top:1px solid var(--rule);padding:13px 20px}
 @media screen and (max-width:900px){
+  main:not(:has(#expand:checked)) :is(.deck:has(.slide),.ready:has(.pager)) .photo{touch-action:pan-y pinch-zoom}
+  .paper-viewer header>button,.paper-viewer .rt-zoom .rt-zoom-step{width:38px;min-height:38px}
+  .paper-viewer .rt-percent{width:80px;font-size:16px}
+  .paper-viewer .rt-zoom button,.pager :is(button,label){min-height:38px}
   main{margin:0;border-inline:0}
   header{padding:12px 13px;gap:6px 12px}
   h1{font-size:21px}

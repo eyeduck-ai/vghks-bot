@@ -3,6 +3,7 @@ import argparse
 import base64
 import re
 import tempfile
+import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -792,6 +793,149 @@ def _paper_pan(page, width, count, preview):
     assert aligned()
 
 
+def _pending_fag(page, deck):
+    """Hold the second scan until another turn or a close has superseded it."""
+    photos = deck.locator("img")
+    viewer = page.locator(".paper-viewer[open]")
+    position = viewer.locator(".paper-position")
+    for close in (False, True):
+        pending = photos.nth(1).evaluate_handle("""img=>{
+            const hold={}, decode=img.decode.bind(img);
+            img.decode=async ()=>{
+                delete img.decode;
+                await decode();
+                await new Promise(resolve=>hold.resume=resolve);
+            };
+            return hold;
+        }""")
+        photos.first.click()
+        expect(position).to_have_text("1 / 3")
+        toolbar = viewer.locator(".rt-zoom").element_handle()
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("hold=>!!hold.resume", arg=pending)
+        expect(position).to_have_text("1 / 3")
+        expect(viewer.locator("img")).to_have_js_property("naturalWidth", 405)
+        assert toolbar.evaluate("el=>el.isConnected && el.offsetWidth>0")
+        if close:
+            page.keyboard.press("Escape")
+            expect(viewer).to_have_count(0)
+        else:
+            page.keyboard.press("ArrowRight")
+            expect(position).to_have_text("3 / 3")
+        pending.evaluate("""hold=>{
+            hold.resume();
+            return new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+        }""")
+        pending.dispose()
+        if not close:
+            expect(position).to_have_text("3 / 3")
+            expect(viewer.locator("img")).to_have_js_property("naturalWidth", 407)
+            assert toolbar.evaluate("el=>el.isConnected")
+            page.keyboard.press("Home")
+            expect(position).to_have_text("1 / 3")
+            page.keyboard.press("Escape")
+        expect(photos).to_have_count(3)
+        expect(photos.first).to_be_visible()
+        expect(photos.nth(1)).to_be_hidden()
+
+    # Printing while enlarged must also include the scan borrowed by the dialog.
+    photos.first.click()
+    expect(position).to_have_text("1 / 3")
+    page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+    expect(viewer).to_have_count(0)
+    expect(photos).to_have_count(3)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+    # A failed decode must not replace the readable scan or advance the next request.
+    photos.nth(1).evaluate("""img=>{ img.decode=async ()=>{
+        delete img.decode;
+        throw new Error("Synthetic decode failure");
+    }; }""")
+    deck.locator('[title="下一張"]:visible').click()
+    expect(deck.get_by_role("alert")).to_contain_text("第 2 張")
+    expect(photos.first).to_be_visible()
+
+
+def _touch_report(page, photos):
+    """Send touch input through Edge so native scrolling and synthesized clicks also apply."""
+    before = page.viewport_size
+    count = photos.count()
+    viewer = page.locator(".paper-viewer[open]")
+    stage = viewer.locator(":scope > div")
+    position = viewer.locator(".paper-position")
+    touch = page.context.new_cdp_session(page)
+    timestamp = time.time()
+
+    def gesture(target, *paths):
+        nonlocal timestamp
+        target.scroll_into_view_if_needed()
+        box = target.bounding_box()
+        x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+        # All offsets are horizontal and relative to the target centre. No path means tap.
+        fingers = paths or ((0, 0),)
+        # Space out gesture timestamps so Edge does not treat a tap as a fling stop.
+        timestamp += .5
+        for step in range(5 if paths else 1):
+            timestamp += .05
+            touch.send("Input.dispatchTouchEvent", {
+                "type": "touchMove" if step else "touchStart",
+                "timestamp": timestamp,
+                "touchPoints": [{"id": i, "x": x + a + (b-a)*step/4, "y": y}
+                                for i, (a, b) in enumerate(fingers)],
+            })
+        timestamp += .05
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [], "timestamp": timestamp})
+
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+        touch.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+        left, right = (65, -65), (-65, 65)
+        gesture(photos.first, left)
+        expect(photos.nth(1)).to_be_visible()
+        expect(page.get_by_role("alert")).to_have_count(0)
+        expect(viewer).to_have_count(0)
+        gesture(photos.nth(1), right)
+        expect(photos.first).to_be_visible()
+        gesture(photos.first)
+        expect(position).to_have_text(f"1 / {count}")
+        gesture(stage, left)
+        expect(position).to_have_text(f"2 / {count}")
+        gesture(stage, right)
+        expect(position).to_have_text(f"1 / {count}")
+        expect(viewer.locator("[data-fit=best]")).to_have_attribute("aria-pressed", "true")
+        percent = viewer.locator(".rt-percent")
+        scale = percent.input_value()
+        gesture(stage, (-40, -100), (40, 100))
+        expect(percent).not_to_have_value(scale)
+        enlarged = stage.evaluate("el=>el.scrollWidth/el.clientWidth")
+        assert enlarged > 1.5
+        assert stage.evaluate("el=>Math.abs(el.scrollLeft*2+el.clientWidth-el.scrollWidth)<6")
+        start = stage.evaluate("el=>el.scrollLeft")
+        gesture(stage, left)
+        assert stage.evaluate("el=>el.scrollLeft") > start + 40
+        gesture(stage, (-100, -60), (100, 60))
+        assert 1 < stage.evaluate("el=>el.scrollWidth/el.clientWidth") < enlarged
+        expect(position).to_have_text(f"1 / {count}")
+        gesture(viewer.locator("[data-fit=best]"))
+        expect(percent).to_have_value(scale)
+        gesture(stage, left)
+        expect(position).to_have_text(f"2 / {count}")
+        gesture(viewer.get_by_role("button", name="關閉"))
+        expect(photos.nth(1)).to_be_visible()
+        gesture(photos.nth(1), right)
+        expect(photos.first).to_be_visible()
+        expand = page.locator("#expand")
+        expand.check()
+        gesture(photos.first, left)
+        expand.uncheck()
+        expect(photos.first).to_be_visible()
+        expect(viewer).to_have_count(0)
+    finally:
+        touch.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
+        touch.detach()
+        page.set_viewport_size(before)
+
+
 def _ivi_columns(page, preview):
     """Keep shared images, exam columns, and multiple reports of one kind distinct."""
     page.set_viewport_size({"width": 1920, "height": 920})
@@ -800,7 +944,7 @@ def _ivi_columns(page, preview):
         const reports=[], date="2024-01-01", images=[];
         for(const [name,sides] of [
             ["Microsonography",["OD","OS","OU"]],["Microsonography",["OD"]],
-            ["Fundus Color Photo Picture, eac",[""]],["FAG",["OD","OS"]]
+            ["Fundus Color Photo Picture, eac",[""]],["FAG",["OD","OD","OD","OS"]]
         ]) {
             const report={name,images:[]};
             reports.push(report);
@@ -827,7 +971,7 @@ def _ivi_columns(page, preview):
         page.locator(".r-proof .r-strong").click()
     page.evaluate("() => window.done")
     path = result.value.path()
-    _embedded(result.value, webp=7)
+    _embedded(result.value, webp=9)
     page.route("http://retina.test/columns", lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto("http://retina.test/columns")
     only = page.get_by_label("只看有報告的日期")
@@ -848,19 +992,22 @@ def _ivi_columns(page, preview):
     expect(shared).to_have_count(1)
     expect(shared).to_be_visible()
     expect(color).to_be_hidden()
-    expect(fag).to_have_count(2)
+    expect(fag).to_have_count(4)
     expect(fag.first).to_be_hidden()
     expect(fag.last).to_be_hidden()
     columns.nth(2).click()
     expect(color).to_be_visible()
     expect(color).to_have_attribute("alt", "Color")
     page.locator("#timeline .restore").click()
-    for i, eye in enumerate(("OD", "OS")):
-        expect(fag.nth(i)).to_be_visible()
-        expect(fag.nth(i)).to_have_attribute("alt", eye+" FAG")
-    _paper_pan(page, 1650, 7, "rt-export" if preview else None)
+    for img, eye in ((fag.first, "OD"), (fag.last, "OS")):
+        expect(img).to_be_visible()
+        expect(img).to_have_attribute("alt", eye+" FAG")
+    _paper_pan(page, 1650, 9, "rt-export" if preview else None)
     if preview:
         page.screenshot(path=STATIC.parents[1] / ".build" / "rt-export-columns.png", full_page=True)
+    scans = page.locator('.images [data-eye="OD"] .deck[data-exam="FAG"]')
+    _pending_fag(page, scans)
+    _touch_report(page, scans.locator("img"))
     columns.first.click()
     expect(shared).to_be_visible()
     columns.nth(1).click()
@@ -884,7 +1031,7 @@ def _ivi_columns(page, preview):
     page.locator("h2 button").first.click()
     expect(shared).to_be_hidden()
     page.emulate_media(media="print")
-    expect(page.locator("article img:visible")).to_have_count(7)
+    expect(page.locator("article img:visible")).to_have_count(9)
     expect(page.locator("article:visible")).to_have_count(2)
     page.emulate_media(media="screen")
     page.locator(".restore-days").click()
@@ -1013,6 +1160,7 @@ def _glaucoma_timeline(page, preview):
     photos = octs.first.locator("img")
     pdf = octs.last.locator("img")
     expect(pdf).to_have_count(2)
+    _touch_report(page, photos)
     forward = octs.first.locator('button[data-step="1"]')
     forward.click()
     expect(photos.last).to_be_visible()
@@ -1025,6 +1173,7 @@ def _glaucoma_timeline(page, preview):
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 300)
     _zoom(page)
     page.keyboard.press("Escape")
+    expect(photos).to_have_count(2)
     expect(photos.first).to_be_visible()
     forward.press("ArrowRight")
     expect(photos.last).to_be_visible()
@@ -1309,7 +1458,7 @@ def main():
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: IVI and glaucoma reports, column panning, VF, zoom, offline charts, "
+    print("PASS: IVI and glaucoma reports, column panning, pending FAG turns, touch, VF, zoom, offline charts, "
           "sanitized JPEG, lossless WebP, PNG fallback, masks, PDF and print")
 
 

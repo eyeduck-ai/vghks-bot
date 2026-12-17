@@ -218,31 +218,32 @@ window.RetinaExport = (() => {
       const images=row.reports.filter(r=>r.id===report.id).flatMap(r=>r.images);
       const scope=fromTimeline ? (["OD","OS"].includes(side) ? side : "all") : focus;
       const visible=images.filter(i=>scope==="all" || !i.eye || i.eye==="OU" || i.eye===scope);
-      viewPhotos(visible.length,visible.indexOf(item),fromTimeline,index=>{
-        const {figure}=visible[index];
-        const slide=figure.previousElementSibling;
-        if (slide?.matches(".slide")) slide.checked=true;
-        return {title:(dayLabel?.(row.date) || row.date)+"　"+one(figure,"figcaption strong").textContent,
-          photo:one(figure,".photo")};
-      });
+      const photos=visible.map(i=>one(i.figure,".photo"));
+      viewPhotos(photos,visible.indexOf(item),fromTimeline,
+        index=>(dayLabel?.(row.date) || row.date)+"　"+one(visible[index].figure,"figcaption strong").textContent,
+        index=>{
+          const slide=visible[index].figure.previousElementSibling;
+          if (slide?.matches(".slide")) slide.checked=true;
+        });
     }
-    for (const row of days) for (const report of row.reports) for (const item of report.images) {
-      const photo=one(item.figure,".photo");
-      photo.onclick=e=>{
-        e.preventDefault();
-        editImage(row,report,report.side,item,true);
-      };
-      photo.onkeydown=e=>{
-        if (e.key==="Enter") {e.preventDefault();photo.click();return;}
-        if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
-        const slides=all(photo.closest(".deck"),".slide");
-        if (!slides.length) return;
-        e.preventDefault();
-        const index=slides.indexOf(item.figure.previousElementSibling);
-        const slide=slides[(index+(e.key==="ArrowLeft"?-1:1)+slides.length)%slides.length];
-        slide.checked=true;
-        one(slide.nextElementSibling,".photo input").focus({preventScroll:true});
-      };
+    for (const row of days) for (const report of row.reports) {
+      const photos=report.images.map(item=>{
+        const photo=one(item.figure,".photo");
+        photo.onclick=e=>{
+          e.preventDefault();
+          editImage(row,report,report.side,item,true);
+        };
+        photo.onkeydown=e=>{
+          if (e.key==="Enter") {e.preventDefault();photo.click();}
+        };
+        return photo;
+      });
+      const deck=photos[0].closest(".deck"),slides=all(deck,".slide");
+      photoStrip(deck,photos,()=>slides.findIndex(s=>s.checked),index=>{
+        const focused=deck.contains(document.activeElement);
+        slides[index].checked=true;
+        if (focused) one(photos[index],"input").focus({preventScroll:true});
+      });
     }
 
     for (const button of all(eyes,"button")) button.onclick=()=>{
@@ -306,7 +307,7 @@ window.RetinaExport = (() => {
     timelineOptions(head,timeline);
     const notes = [];
     if (events.length && rows.some(row=>row.events.length)) notes.push("針次與間隔按各眼完整紀錄計算，含未選取的注射。");
-    if (pixels.length) notes.push("點圖放大，按左右鍵翻頁，Esc 返回。");
+    if (pixels.length) notes.push("點圖放大，左右滑動或按方向鍵翻頁。雙指縮放，放大後單指拖曳。按 Esc 或 × 返回。");
     if (main.querySelector(".candidate,.verified")) notes.push("CST　✓ 已核對　⚠ 辨識候選");
     if (notes.length) timeline.append(el("footer",notes.join("　")));
     // Only bundled code and fixed vocabulary enter the executable script.
