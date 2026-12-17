@@ -38,7 +38,7 @@ window.ClinicalTimeWindow = (() => {
   // The main tools and their portable reports use the same controls and the
   // same order. Leave all clinical data and formatting in the source chart.
   function layout({prefix,viewport,stage,metrics,onMetric,onScale,onPick,onDay,
-                   keys=[],filters=[],dateLabel=String}) {
+                   keys=[],filters=[],dateLabel=String,dayLabel=dateLabel}) {
     const pair = name => prefix+"-"+name+" ctw-"+name;
     const measures = box(pair("measures"));
     for (const name of Object.keys(metrics)) {
@@ -82,7 +82,11 @@ window.ClinicalTimeWindow = (() => {
     const content = box(pair("content"),chart,aside);
     function dates(rows,first=rows[0]?.date,last=rows.at(-1)?.date) {
       const total = rows.length;
-      picker.replaceChildren(...rows.map(day=>new Option(dateLabel(day.date),day.date)));
+      // Reports can pair the calendar date with the study week. Keep the
+      // original option values and the shorter labels for the plot and rail.
+      picker.replaceChildren(...rows.map(day=>new Option(dayLabel(day.date),day.date)));
+      content.classList.toggle("ctw-dual-dates",!!total && dayLabel!==dateLabel &&
+        picker.options[0].text!==dateLabel(rows[0].date));
       // Keep the toolbar visible so an empty filtered report can switch eyes.
       content.hidden = viewport.controls.hidden = !total;
       caption.replaceChildren();

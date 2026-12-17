@@ -182,7 +182,8 @@ window.GlaucomaTrend = (() => {
   function mount(root, data, callbacks, state = {}) {
     let model, selected, log = !!state.log, width = 0, position, cursor, guide;
     const dateLabel = callbacks.dateLabel || (iso => iso);
-    const hintFor = m => rxTitle(m, dateLabel, !!callbacks.soap);
+    const dayLabel = callbacks.dayLabel || dateLabel;
+    const hintFor = m => rxTitle(m, dayLabel, !!callbacks.soap);
     const openRx = m => m.manual ? callbacks.event?.(m) :
       callbacks.soap?.(m.visit_id, rxLabel(m) + " · " + period(m,dateLabel));
     const metrics = state.metrics ||= {IOP:true, VA:true};
@@ -218,7 +219,7 @@ window.GlaucomaTrend = (() => {
     });
     const secondaryKey = el("span","");
     const ui = ClinicalTimeWindow.layout({
-      prefix:"gt",viewport:windowControl,stage,metrics,dateLabel,
+      prefix:"gt",viewport:windowControl,stage,metrics,dateLabel,dayLabel,
       filters:[classFilter],keys:[secondaryKey],
       onMetric:()=>{ draw(); select(selected); },onScale:setUnits,
       onPick:i=>select(model.rows[i],true),onDay:callbacks.day && (()=>callbacks.day(selected.date))
@@ -373,7 +374,7 @@ window.GlaucomaTrend = (() => {
                 x1:previous.cx, y1:previous.cy, x2:cx, y2:cy}));
               if (batch.length === 1) previous = {cx, cy};
               const shape = m.side === "OD" ? svg("circle", {r:6}) : svg("rect", {x:-3.5,y:-3.5,width:7,height:7,rx:1});
-              mark(day, cx, cy, "gt-point" + variant, dateLabel(day.date) + " " + rawText(m), {...attrs, "data-value":m.numeric},
+              mark(day, cx, cy, "gt-point" + variant, dayLabel(day.date) + " " + rawText(m), {...attrs, "data-value":m.numeric},
                 null, svg("circle", {class:"gt-hit", r:9}), shape);
             }
           }
@@ -401,7 +402,7 @@ window.GlaucomaTrend = (() => {
       const raw = rows.filter(day => day.readings.some(unplotted)).map(day => ({day}));
       lane("未繪數值", raw, ({day}, cx, cy) => {
         const hint = day.readings.filter(unplotted).map(rawText).join("、");
-        mark(day, cx, cy, "gt-raw", dateLabel(day.date) + " " + hint, {}, null,
+        mark(day, cx, cy, "gt-raw", dayLabel(day.date) + " " + hint, {}, null,
           svg("rect", {x:-14,y:-10,width:28,height:20,rx:4}), svg("text", {y:4}, "原值"));
       });
       const icons = {
@@ -413,7 +414,7 @@ window.GlaucomaTrend = (() => {
       for (const kind of Object.keys(label)) {
         const links = rows.flatMap(day => day.links.filter(link => link.report.kind === kind).map(link => ({day,...link})));
         lane(label[kind], links, ({day, report, title}, cx, cy) => {
-          mark(day, cx, cy, "gt-report", dateLabel(day.date) + " 開啟 " + title + " 報告", {"data-kind":kind},
+          mark(day, cx, cy, "gt-report", dayLabel(day.date) + " 開啟 " + title + " 報告", {"data-kind":kind},
             () => callbacks.report(report), svg("rect", {x:-14,y:-11,width:28,height:22,rx:4}),
             svg("path", {d:icons[kind]}));
         });
@@ -421,7 +422,7 @@ window.GlaucomaTrend = (() => {
       for (const [kind,name] of Object.entries(procedures)) {
         const events = rows.flatMap(day => day.events.filter(item => item.kind === kind).map(item => ({day,item})));
         lane(name, events, ({day,item},cx,cy) => {
-          mark(day, cx, cy, "gt-event", dateLabel(day.date) + " " + eventLabel(item),
+          mark(day, cx, cy, "gt-event", dayLabel(day.date) + " " + eventLabel(item),
             {"data-kind":kind,"data-eye":item.eye,"data-manual":!!item.manual},
             () => callbacks.event?.(item), svg("rect",{x:-14,y:-11,width:28,height:22,rx:6}), svg("text",{y:4},item.eye || "?"));
         });
@@ -535,7 +536,7 @@ window.GlaucomaTrend = (() => {
       const hit = event.target.closest(".gt-rx,.gt-report,.gt-event");
       const drugs = model.visibleRx.filter(m => intersects(m, day.date)).map(rxLabel);
       tooltip.textContent = hit?.getAttribute("aria-label") ||
-        [dateLabel(day.date), ...day.readings.filter(visibleReading).map(rawText), day.links.map(link => link.title).join(" / "),
+        [dayLabel(day.date), ...day.readings.filter(visibleReading).map(rawText), day.links.map(link => link.title).join(" / "),
           ...day.events.map(eventLabel), ...drugs]
           .filter(Boolean).join("\n");
       tooltip.hidden = false;

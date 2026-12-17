@@ -22,7 +22,7 @@ ASSETS = frozenset({
     "/retina.js", "/retina-shell.js", "/retina-export.js", "/retina.css", "/retina-gallery.css",
     "/retina-paper.css", "/retina-trend.css", "/retina-trend.js",
     "/soap-view.js", "/retina-shell.css", "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css",
-    "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js",
+    "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js", "/clinical-paper.css",
     "/glaucoma-export.js", "/glaucoma-paper.css",
     "/glaucoma-trend.js", "/glaucoma-trend.css", "/glaucoma-workspace.js",
 })

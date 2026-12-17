@@ -1,6 +1,6 @@
 "use strict";
 window.GlaucomaExport = (() => {
-  const {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize} = ClinicalExport;
+  const {el,div,week,acuityText,paperFor,visitFor,timelineOptions,scriptFor,serialize} = ClinicalExport;
   const {labels,procedures} = GlaucomaTrend;
   const group = (...parts) => JSON.stringify(parts);
 
@@ -145,13 +145,11 @@ window.GlaucomaExport = (() => {
   }
 
   // Copied into the downloaded page. The data is in inert text, never script.
-  function portable(navigate) {
+  function portable() {
     const model = JSON.parse(document.getElementById("course").textContent);
     const timeline = document.getElementById("timeline"), chart = document.getElementById("chart");
     const figures = [...timeline.querySelectorAll("figure")];
-    const dialog = document.querySelector("dialog"), image = dialog.querySelector("img");
-    const title = dialog.querySelector("strong"), pages = [...dialog.querySelectorAll("[data-step]")];
-    let trend, active, opener;
+    let trend;
     function arrows(event,step) {
       if (event.key!=="ArrowLeft" && event.key!=="ArrowRight") return;
       event.preventDefault();
@@ -163,52 +161,30 @@ window.GlaucomaExport = (() => {
       const counter=figure.querySelector("output"), count=photos.length;
       const caption=figure.querySelector("figcaption strong").textContent;
       let current=0;
-      function show(offset) {
+      function select(index) {
         const previous=photos[current];
-        current=(current+offset+count)%count;
+        current=(index+count)%count;
         previous.classList.remove("current");
-        const next=photos[current], position=(current+1)+" / "+count;
-        next.classList.add("current");
-        if (counter) counter.textContent=position;
-        if (previous===document.activeElement) next.focus({preventScroll:true});
-        if (dialog.open) {
-          image.src=next.querySelector("img").src;
-          title.textContent=caption+" · "+position;
-          image.classList.remove("full");
-          dialog.scrollTo(0,0);
-        }
+        const photo=photos[current];
+        photo.classList.add("current");
+        if (counter) counter.textContent=(current+1)+" / "+count;
+        if (previous===document.activeElement) photo.focus({preventScroll:true});
+        return {title:caption,photo};
       }
-      function open() {
-        active=show;
-        opener=figure;
-        for (const btn of pages) btn.hidden=count<2;
-        dialog.showModal();
-        show(0);
-      }
-      for (const photo of photos) photo.onclick=open;
+      const open=(index,fromTimeline)=>viewPhotos(count,index,fromTimeline,select);
+      photos.forEach((photo,index)=>{photo.onclick=()=>open(index,true);});
       for (const btn of figure.querySelectorAll("[data-step]"))
-        btn.onclick=()=>show(Number(btn.dataset.step));
-      if (count>1) figure.onkeydown=event=>arrows(event,show);
-      show(0);
+        btn.onclick=()=>select(current+Number(btn.dataset.step));
+      if (count>1) figure.onkeydown=event=>arrows(event,step=>select(current+step));
+      select(0);
       figure.classList.add("ready");
-      return open;
+      return ()=>open(current,false);
     });
-    image.onclick=()=>image.classList.toggle("full");
-    dialog.querySelector("[data-close]").onclick=()=>dialog.close();
-    dialog.onclose=()=>{
-      if (dialog.open) return;
-      image.removeAttribute("src");
-      if (!timeline.hidden && document.activeElement===document.body)
-        opener.querySelector(".current").focus({preventScroll:true});
-      active=null;
-    };
-    for (const btn of pages) btn.onclick=()=>active(Number(btn.dataset.step));
-    dialog.onkeydown=event=>arrows(event,active);
     const dateLabel = iso => model.absolute ? iso : Math.round((Date.parse(iso)-Date.UTC(2000,0,1))/60480000)/10+" 週";
-    const jump=navigate(()=>{
+    const {jump,dayLabel}=navigate(()=>{
       if (trend) trend.update(model);
       else trend=GlaucomaTrend.mount(chart,model,{
-        dateLabel,report:report=>openReports[report.index](),day:date=>jump(model.dates.findIndex(d=>d.date===date))
+        dateLabel,dayLabel,report:report=>openReports[report.index](),day:date=>jump(model.dates.findIndex(d=>d.date===date))
       },{initialDay:"first"});
     });
   }
@@ -265,39 +241,28 @@ window.GlaucomaExport = (() => {
   }
 
   function build(rows,absolute,assets,aliases) {
-    const {doc,nonce}=documentFor("青光眼病程",assets.css);
-    const zero=rows[0].date, offset=Date.UTC(2000,0,1)-Date.parse(zero);
+    const {doc,nonce,main,head,timeline,chart,headings,zero}=
+      paperFor("青光眼病程",rows,assets.css,"就診與用藥");
+    const offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
     const model={dates:[],medications:[],absolute}, pixels=[];
-    const main=el("main"),head=el("header"),timeline=el("section"),chart=el("section");
-    head.append(el("h1","青光眼病程"),el("span",rows.length+" 個日期 · 首個選取日為第 0 週"));
-    head.append(tabsFor(timeline,chart));
-    main.append(head,timeline,chart);
-    const table=div("course-table"), headings=div("columns");
+    timeline.classList.add("course-table");
     const kinds=new Set(rows.flatMap(row=>row.images.map(img=>img.kind)));
     const columns=Object.keys(labels).filter(k=>kinds.size && (k!=="pachometry" || kinds.has(k)));
-    table.setAttribute("role","table");
-    table.setAttribute("aria-label","青光眼就診與影像");
-    if (columns.length) table.style.setProperty("--count",columns.length);
-    headings.setAttribute("role","row");
-    for (const text of ["就診與用藥",...columns.map(kind=>labels[kind])]) {
-      const heading=el("strong",text);
-      heading.setAttribute("role","columnheader");
-      headings.append(heading);
+    if (columns.length) timeline.style.setProperty("--count",columns.length);
+    for (const kind of columns) {
+      const button=el("button",labels[kind]);
+      button.setAttribute("aria-expanded","true");
+      button.title="收合或展開 "+labels[kind];
+      headings.append(button);
     }
-    table.append(headings);
-    timeline.append(table);
     let index=0;
     for (const row of rows) {
-      const article=el("article"), info=div("values");
-      article.setAttribute("role","row");
-      info.setAttribute("role","rowheader");
+      const {article,when:heading}=visitFor(row,zero,absolute), info=div("values");
       const when=week(row.date,zero)+(absolute ? "　"+row.date : "");
       const measurements=row.measurements.map(measurementFor), reports=[];
       const events=row.events.map(item=>procedureFor(item,aliases));
       model.dates.push({date:dateFor(row.date),measurements,reports,events});
-      const heading=el("h2",absolute ? row.date : week(row.date,zero));
-      if (absolute) heading.append(el("small",week(row.date,zero)));
       info.append(heading);
       if (measurements.length) info.append(readingsFor(measurements));
       article.append(info);
@@ -307,16 +272,12 @@ window.GlaucomaExport = (() => {
         model.medications.push(rx);
         info.append(div("rx",el("b",GlaucomaTrend.rxLabel(rx)),GlaucomaTrend.badges(rx)));
       }
-      table.append(article);
-      if (!row.images.length) {
-        article.className="compact";
-        info.setAttribute("aria-colspan",String(columns.length+1));
-        continue;
-      }
-      for (const kind of columns) {
+      timeline.append(article);
+      if (!row.images.length) continue;
+      for (const [col,kind] of columns.entries()) {
         const cell=div("exam"), groups=new Map();
         cell.dataset.kind=kind;
-        cell.setAttribute("role","cell");
+        cell.dataset.col=col;
         cell.setAttribute("aria-label",labels[kind]);
         for (const image of row.images) {
           if (image.kind!==kind) continue;
@@ -329,27 +290,16 @@ window.GlaucomaExport = (() => {
           reports.push({kind,index:index++});
           cell.append(reportFor(images,label,when,pixels));
         }
-        if (!groups.size) cell.append(el("span","—"));
+        if (!groups.size) cell.classList.add("empty");
         article.append(cell);
       }
     }
-    const dialog=el("dialog"),controls=el("header"),photo=el("img");
-    for (const [step,text] of [[-1,"上一張"],[1,"下一張"]]) {
-      const btn=el("button",text);
-      btn.dataset.step=step;
-      controls.append(btn);
-    }
-    const close=el("button","關閉");
-    close.dataset.close="";
-    controls.prepend(el("strong"));
-    controls.append(close);
-    photo.alt="放大影像";
-    dialog.setAttribute("aria-label","放大檢查影像");
-    dialog.append(controls,photo);
+    timelineOptions(head,timeline);
+    if (pixels.length) timeline.append(el("footer","點圖放大，按左右鍵翻頁，Esc 返回。"));
     const data=el("div",JSON.stringify(model));
     data.id="course";data.hidden=true;
     const script=scriptFor(nonce,assets.trend,portable);
-    doc.body.append(main,dialog,data,script);
+    doc.body.append(main,data,script);
     return serialize(doc,pixels);
   }
   return {selection};

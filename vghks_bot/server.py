@@ -145,6 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             "/clinical-time-window.js": ("clinical-time-window.js", "text/javascript; charset=utf-8"),
             "/clinical-time-window.css": ("clinical-time-window.css", "text/css; charset=utf-8"),
             "/glaucoma-export.js": ("glaucoma-export.js", "text/javascript; charset=utf-8"),
+            "/clinical-paper.css": ("clinical-paper.css", "text/css; charset=utf-8"),
             "/glaucoma-paper.css": ("glaucoma-paper.css", "text/css; charset=utf-8"),
             "/glaucoma-events.js": ("glaucoma-events.js", "text/javascript; charset=utf-8"),
             "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),

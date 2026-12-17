@@ -7,6 +7,17 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 STATIC = Path(__file__).resolve().parents[1] / "vghks_bot" / "static"
+DATES = ["2024-01-01", "2024-01-29", "2024-03-11"]
+WEEKS = ["0 週", "4 週", "10 週"]
+
+
+def _dual_dates(page):
+    """Timeline, date picker and actual date values refer to the same three visits."""
+    expect(page.locator("#timeline article h2 button > span")).to_have_text(WEEKS)
+    expect(page.locator("#timeline article h2 button > small")).to_have_text(DATES)
+    options = page.get_by_label("趨勢圖日期").locator("option")
+    expect(options).to_have_text([f"{day} · {week}" for day, week in zip(DATES, WEEKS, strict=True)])
+    assert options.evaluate_all("items=>items.map(item=>item.value)") == DATES
 
 
 def _mount(page):
@@ -126,6 +137,7 @@ def _relative(page, download, images):
 def _verify(page, pdf_requests):
     dialog = page.get_by_role("dialog", name="匯出研討報告")
     download_button = dialog.get_by_role("button", name="下載單檔網頁")
+    dates = dialog.get_by_role("checkbox", name="另外列出實際日期")
     edit = dialog.get_by_role("button", name="遮蔽影像")
     back = page.get_by_role("button", name="上一張")
     forward = page.get_by_role("button", name="下一張")
@@ -137,7 +149,8 @@ def _verify(page, pdf_requests):
 
     page.evaluate("start(['image','pdf'])")
     expect(dialog.get_by_role("checkbox")).to_have_count(1)
-    expect(dialog.get_by_role("checkbox", name="另外列出實際日期")).not_to_be_checked()
+    expect(dates).to_be_checked()
+    dates.uncheck()
     expect(dialog.locator("canvas")).to_be_hidden()
     expect(download_button).to_be_enabled()
     with page.expect_download() as direct:
@@ -157,6 +170,8 @@ def _verify(page, pdf_requests):
 
     # Masks may be added to any image or PDF page, with no per-image confirmation.
     page.evaluate("start(['image','pdf'])")
+    expect(dates).to_be_checked()
+    dates.uncheck()
     edit.click()
     expect(select).to_be_enabled()
     _mask(page, .1)
@@ -227,10 +242,12 @@ def _verify(page, pdf_requests):
     assert page.evaluate("report===null")
     dialog.get_by_role("button", name="關閉").click()
     page.evaluate("start([],[],['injection','prior'])")
+    dates.uncheck()
     with page.expect_download() as events:
         download_button.click()
     _relative(page, events.value, False)
     page.evaluate("start([])")
+    dates.uncheck()
     expect(edit).to_have_count(0)
     with page.expect_download():
         download_button.click()
@@ -290,13 +307,12 @@ def _trend(page, preview):
     expect(page.locator(".tr-axis .tr-reference")).to_have_text("300")
     expect(page.locator(".paper-eyes button[aria-pressed=true]")).to_have_css("background-color", "rgb(32, 88, 67)")
     expect(page.locator(".tr-caption")).to_contain_text("2024-01-01")
-    expected = ["2024-01-01", "2024-01-29", "2024-03-11"]
-    expect(page.locator(".tr-navigation option")).to_have_text(expected)
-    expect(page.locator(".tr-navigation select")).to_have_value(expected[0])
+    _dual_dates(page)
+    expect(page.locator(".tr-navigation select")).to_have_value(DATES[0])
     expect(page.locator(".tr-detail")).to_contain_text("Eylea 2 mg OD")
     markers = page.locator(".tr-exam").evaluate_all(
         "items=>items.map(node=>[node.dataset.date,node.getBoundingClientRect().left])")
-    assert [day for day, _ in markers] == expected
+    assert [day for day, _ in markers] == DATES
     assert markers[0][1] < markers[1][1] < markers[2][1]
     expect(page.locator(".tr-detail button.tr-ivi-detail")).to_have_count(0)
     if preview:
@@ -306,7 +322,7 @@ def _trend(page, preview):
     first = page.locator(".tr-exam").first
     first.click()
     dialog = page.locator(".paper-viewer[open]")
-    expect(dialog.locator("strong")).to_have_text("2024-01-01　OD OCT")
+    expect(dialog.locator("strong")).to_have_text("2024-01-01 · 0 週　OD OCT")
     expect(dialog.locator("span")).to_have_text("1 / 4")
     page.keyboard.press("ArrowLeft")
     expect(dialog.locator("strong")).to_contain_text("OS OCT")
@@ -420,7 +436,7 @@ def _course(page, preview):
     expect(page.locator(".r-proof summary")).to_contain_text("含已隱藏項目")
     page.locator(".r-proof summary").click()
     expect(page.locator(".r-proof details div")).to_have_count(3)
-    page.get_by_text("另外列出實際日期", exact=True).click()
+    expect(page.get_by_label("另外列出實際日期")).to_be_checked()
     with page.expect_download() as download:
         page.locator(".r-proof .r-strong").click()
     assert download.value.suggested_filename == "IVI-course.html"
@@ -430,8 +446,8 @@ def _course(page, preview):
     page.route("http://retina.test/download", lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto("http://retina.test/download")
     expect(page.locator("h1")).to_have_text("IVI 病程")
-    expect(page.locator("h2 span")).to_have_text(["0 週", "4 週", "10 週"])
-    expect(page.locator("h2 small")).to_have_text(["2024-01-01", "2024-01-29", "2024-03-11"])
+    expect(page.locator("h2 span")).to_have_text(WEEKS)
+    expect(page.locator("h2 small")).to_have_text(DATES)
     expect(page.locator("img")).to_have_count(count)
     assert b"PRIVATE_" not in path.read_bytes()
     assert b"2024-04-01" not in path.read_bytes()
@@ -606,18 +622,77 @@ def _ivi_columns(page, preview):
     expect(page.locator("article img:visible")).to_have_count(7)
 
 
-def _glaucoma_timeline(page):
+def _glaucoma_filters(page):
+    """Folding and report-only filtering must not drop data from the chart or print."""
+    days = page.locator("#timeline article")
+    compact = page.locator("article.compact")
+    readings = compact.locator(".values > .readings")
+    expect(readings).to_be_visible()
+    date = compact.locator("h2 button")
+    date.click()
+    expect(date).to_have_attribute("aria-expanded", "false")
+    expect(readings).to_be_hidden()
+    only = page.locator("#reports-only")
+    only.check()
+    expect(compact).to_be_hidden()
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(only).to_be_hidden()
+    _dual_dates(page)
+    page.get_by_label("趨勢圖日期").select_option(DATES[1])
+    page.get_by_role("button", name="查看當日時間軸").click()
+    expect(compact).to_be_focused()
+    expect(date).to_have_attribute("aria-expanded", "true")
+    expect(only).not_to_be_checked()
+    expect(readings).to_be_visible()
+
+    oct_head = page.locator(".columns > button").first
+    oct_cell = days.first.locator('.exam[data-kind="oct"]')
+    oct_head.click()
+    expect(oct_head).to_have_attribute("aria-expanded", "false")
+    expect(oct_cell.locator("img:visible")).to_have_count(0)
+    oct_cell.locator(".reveal").click()
+    expect(oct_head).to_have_attribute("aria-expanded", "true")
+    expect(oct_cell.locator("img:visible")).to_have_count(2)
+    oct_head.click()
+    days.last.locator("h2 button").click()
+    expect(days.last.locator(".readings")).to_be_hidden()
+    expect(days.last.locator(".exam:visible")).to_have_count(0)
+    only.check()
+    page.emulate_media(media="print")
+    expect(page.locator("article:visible")).to_have_count(3)
+    expect(days.locator(".readings:visible")).to_have_count(3)
+    expect(days.locator("figure img:visible")).to_have_count(9)
+    expect(days.locator("figure [data-step]:visible")).to_have_count(0)
+    page.emulate_media(media="screen")
+    expect(compact).to_be_hidden()
+    only.uncheck()
+    page.locator("#timeline .restore").click()
+    expect(oct_head).to_have_attribute("aria-expanded", "true")
+    page.locator(".restore-days").click()
+    expect(days.last.locator(".readings")).to_be_visible()
+    page.locator("#expand").check()
+    expect(days.locator("figure img:visible")).to_have_count(9)
+    page.locator("#expand").uncheck()
+    expect(days.locator("figure img:visible")).to_have_count(6)
+
+
+def _glaucoma_timeline(page, preview):
     """One column per exam and independent paging for reports from the same visit."""
     page.set_viewport_size({"width": 1440, "height": 900})
     days = page.locator("#timeline article")
-    expect(days).to_have_count(2)
-    expect(page.get_by_role("columnheader")).to_have_text(["就診與用藥", "OCT", "VF", "Color", "Pachometry"])
-    expect(days.locator(".values h2")).to_have_text(["0 週", "10 週"])
+    expect(days).to_have_count(3)
+    expect(page.locator(".columns > button[aria-expanded]")).to_have_text(["OCT", "VF", "Color", "Pachometry"])
+    expect(days.locator(".values h2 span")).to_have_text(WEEKS)
+    expect(days.locator(".values h2 small")).to_have_text(DATES)
     for text in ("VA", "0.3", "IOP", "11", "Timoptol"):
         expect(days.first.locator(".values")).to_contain_text(text)
     assert days.evaluate_all("""rows => {
-        const bounds = [...document.querySelectorAll('[role="columnheader"]')].map(node=>node.getBoundingClientRect());
+        const bounds = [...document.querySelectorAll('.columns > *')].map(node=>node.getBoundingClientRect());
+        const first = rows[0].querySelector(".values > .readings").getBoundingClientRect();
         return bounds.every((box,i)=>!i || bounds[i-1].right<=box.left+1) && rows.every(row=>{
+            const readings=row.querySelector(".values > .readings").getBoundingClientRect();
+            if (Math.abs(readings.left-first.left)>1 || Math.abs(readings.right-first.right)>1) return false;
+            if (row.classList.contains("compact")) return !row.querySelector(".exam");
             const cells = [row.querySelector(".values"), ...row.querySelectorAll(".exam")];
             return cells.slice(1).map(node=>node.dataset.kind).join() === "oct,vf,color,pachometry" &&
                 cells.every((cell,i)=>Math.abs(bounds[i].left-cell.getBoundingClientRect().left)<2);
@@ -626,6 +701,8 @@ def _glaucoma_timeline(page):
     expect(days.locator("figure")).to_have_count(6)
     expect(days.locator("figure img")).to_have_count(9)
     expect(days.locator("figure img:visible")).to_have_count(6)
+    if preview:
+        page.screenshot(path=STATIC.parents[1] / ".build" / "glaucoma-export.png", full_page=True)
     octs = days.first.locator('.exam[data-kind="oct"] figure')
     expect(octs).to_have_count(2)
     photos = octs.first.locator("img")
@@ -636,10 +713,10 @@ def _glaucoma_timeline(page):
     expect(photos.last).to_be_visible()
     expect(pdf.first).to_be_visible()
     photos.last.click()
-    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 160)
     page.keyboard.press("ArrowLeft")
-    expect(page.locator("dialog strong")).to_contain_text("1 / 2")
+    expect(page.locator("dialog.paper-viewer span")).to_have_text("1 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 300)
     page.keyboard.press("Escape")
     expect(photos.first).to_be_visible()
@@ -650,19 +727,18 @@ def _glaucoma_timeline(page):
     octs.last.locator('button[data-step="1"]').click()
     expect(pdf.last).to_be_visible()
     expect(photos.first).to_be_visible()
-    page.emulate_media(media="print")
-    expect(days.locator("figure img:visible")).to_have_count(9)
-    expect(days.locator("figure [data-step]:visible")).to_have_count(0)
-    page.emulate_media(media="screen")
+    _glaucoma_filters(page)
     expect(pdf.last).to_be_visible()
     expect(pdf.first).to_be_hidden()
     for width in (360, 640, 1024):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
+        expect(days.locator(".readings:visible")).to_have_count(3)
+        expect(days.locator("figure img:visible")).to_have_count(6)
     page.set_viewport_size({"width": 1200, "height": 855})
 
 
-def _glaucoma(page):
+def _glaucoma(page, preview):
     page.goto("http://retina.test/")
     for script in ("clinical-export.js", "glaucoma-trend.js", "glaucoma-export.js"):
         page.add_script_tag(path=STATIC / script)
@@ -701,6 +777,9 @@ def _glaucoma(page):
                 name:"PRIVATE_FORM",row_index:1+i,visit_id:"PRIVATE_VISIT0"});
         }
         const early = "2023-11-01";
+        dates.splice(1,0,{date:"2024-01-29",measurements:[
+            {side:"OD",exam:"IOP",value:13},{side:"OS",exam:"Va",raw:"0.4"}
+        ],reports:[]});
         dates.unshift({date:early,measurements:[{side:"OS",exam:"IOP",value:17}],reports:[]});
         const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
         const view = {folded:new Set([early,"2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
@@ -709,15 +788,23 @@ def _glaucoma(page):
         picks.edit(["event","PRIVATE_SKIP"], false);
         picks.edit(["event","PRIVATE_RX2"], false);
         picks.edit(["meds",date], false);
-        if (picks.summary().count !== 18) throw new Error("SOAP and manual selections overlapped");
+        if (picks.summary().count !== 20) throw new Error("SOAP and manual selections overlapped");
         picks.edit(["meds",date], true);
         const asset = (_,file)=>file.mime==="application/pdf" ? location.origin+"/asset?access=PRIVATE_TOKEN" :
             file.digest==="second" ? second : url;
         window.exportCourse = ()=>picks.prepare(asset,()=>true);
+        window.measurementsOnly = ()=>{
+            picks.clear();
+            picks.edit(["reading","2024-01-29","OD","IOP"],true);
+            picks.edit(["reading","2024-03-11","OS","Va"],true);
+            return exportCourse();
+        };
         window.done = exportCourse();
         return picks.summary();
     }""")
-    assert selected == {"count": 21, "hidden": 1}
+    assert selected == {"count": 23, "hidden": 1}
+    dates = page.get_by_label("另外列出實際日期")
+    expect(dates).to_be_checked()
     names = page.get_by_label("列出自填藥名與手術名稱")
     expect(names).not_to_be_checked()
     expect(page.locator(".r-proof")).not_to_contain_text("PRIVATE_")
@@ -729,16 +816,44 @@ def _glaucoma(page):
     assert download.suggested_filename == "Glaucoma-course.html"
     path = download.path()
     html = path.read_text(encoding="utf8")
-    assert "PRIVATE_" not in html and "2024-" not in html and "http://retina.test" not in html
+    assert "PRIVATE_" not in html and "http://retina.test" not in html
+    assert all(day in html for day in DATES) and "2023-11-01" not in html and "2024-02-05" not in html
     assert "Custom " not in html and "自訂藥物 1" in html and "其他手術 1" in html
     page.evaluate("() => { window.done = exportCourse(); }")
+    dates.uncheck()
     names.check()
     with page.expect_download() as named:
         page.locator(".r-proof .r-strong").click()
     page.evaluate("() => window.done")
-    html = named.value.path().read_text(encoding="utf8")
+    relative_path = named.value.path()
+    html = relative_path.read_text(encoding="utf8")
     assert "PRIVATE_" not in html and "2024-" not in html
     assert "Custom &lt;op&gt;" in html and "Custom &lt;rx&gt;" in html
+    page.evaluate("() => { window.done = measurementsOnly(); }")
+    expect(dates).to_be_checked()
+    with page.expect_download() as readings:
+        page.locator(".r-proof .r-strong").click()
+    page.evaluate("() => window.done")
+    readings_path = readings.value.path()
+    page.route("http://retina.test/readings", lambda route: route.fulfill(
+        path=readings_path, content_type="text/html"))
+    page.goto("http://retina.test/readings")
+    expect(page.locator("article.compact .readings:visible")).to_have_count(2)
+    expect(page.locator("h2 button small")).to_have_text(DATES[1:])
+    expect(page.locator("h2 button span")).to_have_text(["0 週", "6 週"])
+    expect(page.locator(".exam, .rx, .procedure, #reports-only, #expand")).to_have_count(0)
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(page.locator(".gt-point")).to_have_count(2)
+    expect(page.locator(".gt-nav option")).to_have_text(["2024-01-29 · 0 週", "2024-03-11 · 6 週"])
+    page.route("http://retina.test/relative", lambda route: route.fulfill(
+        path=relative_path, content_type="text/html"))
+    page.goto("http://retina.test/relative")
+    expect(page.locator("h2 button small")).to_have_count(0)
+    expect(page.locator("h2 button span")).to_have_text(WEEKS)
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(page.locator(".gt-nav option")).to_have_text(WEEKS)
+    expect(page.locator(".ctw-range")).to_contain_text("10 週")
+    assert "2000-" not in page.locator("body").inner_text()
     url = "http://retina.test/glaucoma"
     fallback = page.context.browser.new_page(java_script_enabled=False, offline=True, service_workers="block")
     try:
@@ -750,7 +865,7 @@ def _glaucoma(page):
         fallback.close()
     page.route(url, lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto(url)
-    _glaucoma_timeline(page)
+    _glaucoma_timeline(page, preview)
     expect(page.locator(".procedure")).to_have_text([
         "醫囑 · Iridotomy · OS", "手術紀錄 · Trabeculectomy · OD", "手動 · 其他手術 1 · OU"
     ])
@@ -761,8 +876,11 @@ def _glaucoma(page):
     expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
     expect(page.locator("script[nonce]")).to_have_count(1)
     page.get_by_role("tab", name="影像時間軸").press("End")
-    expect(page.locator(".gt-nav option")).to_have_text(["0 週", "10 週"])
-    expect(page.locator(".gt-point")).to_have_count(4)
+    _dual_dates(page)
+    picker = page.get_by_label("趨勢圖日期")
+    expect(picker).to_have_value(DATES[1])
+    picker.select_option(DATES[0])
+    expect(page.locator(".gt-point")).to_have_count(6)
     expect(page.locator(".gt-rx")).to_have_count(6)
     category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')
     category.click()
@@ -777,15 +895,15 @@ def _glaucoma(page):
     page.locator('.gt-report[data-kind="pachometry"]').click()
     expect(page.locator("dialog strong")).to_contain_text("Pachometry")
     page.keyboard.press("Escape")
-    expect(page.locator(".ctw-range")).to_contain_text("10 週")
+    expect(page.locator(".ctw-range")).to_contain_text(DATES[-1])
     page.locator('.gt-report[data-kind="oct"]').nth(1).click()
-    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
     expect(page.locator("dialog img")).to_have_js_property("naturalWidth", 50)
     page.keyboard.press("Escape")
     page.locator(".gt-report").first.click()
     expect(page.locator("dialog")).to_be_visible()
     page.keyboard.press("ArrowRight")
-    expect(page.locator("dialog strong")).to_contain_text("2 / 2")
+    expect(page.locator("dialog.paper-viewer span")).to_have_text("2 / 2")
     page.keyboard.press("Escape")
     _print_and_jump(page)
 
@@ -808,7 +926,7 @@ def main():
                 if url == "http://retina.test/":
                     request.fulfill(content_type="text/html", body="<!doctype html><title>Demo</title>")
                 elif url.removeprefix("http://retina.test/") in {
-                    "clinical-time-window.css", "clinical-time-window.js",
+                    "clinical-time-window.css", "clinical-time-window.js", "clinical-paper.css",
                     "retina-paper.css", "retina-trend.css", "retina-trend.js",
                     "glaucoma-paper.css", "glaucoma-trend.css", "glaucoma-trend.js",
                 }:
@@ -840,7 +958,7 @@ def main():
             _verify(page, pdf_requests)
             _course(page, args.preview)
             _ivi_columns(page, args.preview)
-            _glaucoma(page)
+            _glaucoma(page, args.preview)
             assert not failures, failures
         finally:
             browser.close()

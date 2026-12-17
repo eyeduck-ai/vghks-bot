@@ -146,8 +146,9 @@ window.RetinaTrend = (() => {
       root:panel, scroll, padding:45, draw, state:{initialDay:api.initialDay}, selected:()=>chosen.t,
       format:t=>absolute(days[0].date) ? ClinicalTimeWindow.iso(t) : Math.round(t*10/7)/10+" 週"
     });
+    const dayLabel=api.dayLabel || String;
     const ui = ClinicalTimeWindow.layout({
-      prefix:"tr",viewport:windowControl,stage,metrics,onMetric:draw,
+      prefix:"tr",viewport:windowControl,stage,metrics,dayLabel,onMetric:draw,
       onScale:value=>{ log=value; draw(); },onPick:i=>select(days[i],true),
       onDay:api.day && (()=>api.day(chosen.date)),keys:api.supportsCst ? [cstKey] : []
     });
@@ -160,7 +161,7 @@ window.RetinaTrend = (() => {
       return v.snellen ? v.raw+" · "+v.snellen : v.raw;
     };
     const describe = day=>[
-      day.date,
+      dayLabel(day.date),
       ...(metrics.VA ? day.va.map(v=>sideLabel(v.eye)+" VA "+vaText(v)) : []),
       ...(metrics.CST ? day.cst.map(v=>v.eye+" CST "+v.value+" µm"+(v.verified?"":"（候選）")) : []),
       ...day.events.map(e=>"IVI · "+titleOf(e)),
@@ -236,7 +237,7 @@ window.RetinaTrend = (() => {
       const rule=(a,b,c,d,cls)=>background.append(svg("line",{x1:a,y1:b,x2:c,y2:d,class:cls}));
       function hit(day,cls,cx,cy,label,fn,attributes,...children) {
         const node=svg("g",{class:cls,role:"button",tabindex:0,transform:"translate("+cx+" "+cy+")",
-          "aria-label":day.date+"　"+label,"data-date":day.date,...attributes});
+          "aria-label":dayLabel(day.date)+"　"+label,"data-date":day.date,...attributes});
         const activate=()=>{
           hint.hidden=true;
           select(day);

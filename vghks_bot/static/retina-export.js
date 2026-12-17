@@ -1,6 +1,6 @@
 "use strict";
 window.RetinaExport = (() => {
-  const {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize} = ClinicalExport;
+  const {el,div,week,acuityText,paperFor,visitFor,timelineOptions,scriptFor,serialize} = ClinicalExport;
   const sides = ["OD","OS","OU",""];
   const sideOf = value => sides.includes(value) ? value : "";
   const eye = value => sideOf(value) || "眼別待核對";
@@ -180,7 +180,7 @@ window.RetinaExport = (() => {
 
   // This function is embedded in the report. Its only data source is the selected,
   // sanitized timeline markup. It never needs the original case, URLs or identifiers.
-  function portableTrend(navigate,drugs,labels) {
+  function portableTrend(drugs,labels) {
     const one=(node,selector)=>node.querySelector(selector);
     const all=(node,selector)=>Array.from(node.querySelectorAll(selector));
     const side=node=>node.closest(".cell").dataset.eye;
@@ -217,61 +217,15 @@ window.RetinaExport = (() => {
     let focus="all",trend;
     function editImage(row,report,side,item,fromTimeline=false) {
       const images=row.reports.filter(r=>r.id===report.id).flatMap(r=>r.images);
-      const dialog=document.createElement("dialog");
-      dialog.className="paper-viewer";
-      dialog.setAttribute("aria-label","影像報告");
-      const toolbar=document.createElement("header"),title=document.createElement("strong");
-      const position=document.createElement("span"),holder=document.createElement("div");
-      position.setAttribute("aria-live","polite");
-      const control=(text,label,run)=>{
-        const button=document.createElement("button");
-        button.textContent=text;
-        button.title=label;
-        button.setAttribute("aria-label",label);
-        button.onclick=run;
-        return button;
-      };
-      const prior=control("‹","上一張",()=>draw(index-1)),next=control("›","下一張",()=>draw(index+1));
-      const close=control("×","關閉",()=>dialog.close());
       const scope=fromTimeline ? (["OD","OS"].includes(side) ? side : "all") : focus;
       const visible=images.filter(i=>scope==="all" || !i.eye || i.eye==="OU" || i.eye===scope);
-      prior.hidden=next.hidden=visible.length===1;
-      toolbar.append(title,prior,position,next,close);
-      dialog.append(toolbar,holder);
-      document.body.append(dialog);
-      let index,home;
-      // Reuse the existing PNG node, including any masks, without duplicating a data URL.
-      function restore() {
-        if (home) home.append(holder.firstElementChild);
-      }
-      function draw(n) {
-        restore();
-        holder.classList.remove("original");
-        index=(n+visible.length)%visible.length;
+      viewPhotos(visible.length,visible.indexOf(item),fromTimeline,index=>{
         const {figure}=visible[index];
-        title.textContent=row.date+"　"+one(figure,"figcaption strong").textContent;
-        position.textContent=(index+1)+" / "+visible.length;
         const slide=figure.previousElementSibling;
         if (slide?.matches(".slide")) slide.checked=true;
-        home=one(figure,".photo");
-        const img=one(home,"img");
-        img.loading="eager";
-        holder.append(img);
-      }
-      dialog.onkeydown=e=>{
-        if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
-          e.preventDefault();
-          draw(index+(e.key==="ArrowLeft"?-1:1));
-        }
-      };
-      dialog.onclose=()=>{
-        restore();
-        dialog.remove();
-        if (fromTimeline) one(home,"input").focus({preventScroll:true});
-      };
-      holder.onclick=()=>holder.classList.toggle("original");
-      draw(visible.indexOf(item));
-      dialog.showModal();
+        return {title:(dayLabel?.(row.date) || row.date)+"　"+one(figure,"figcaption strong").textContent,
+          photo:one(figure,".photo")};
+      });
     }
     for (const row of days) for (const report of row.reports) for (const item of report.images) {
       const photo=one(item.figure,".photo");
@@ -292,88 +246,16 @@ window.RetinaExport = (() => {
       };
     }
 
-    const headers=all(timeline,".columns > button");
-    const reset=one(timeline,".restore");
-    const columns=headers.map((button,index)=>{
-      const cells=all(timeline,'.images .cell[data-col="'+index+'"]');
-      for (const cell of cells) {
-        if (cell.classList.contains("empty") || cell.dataset.eye==="OU") continue;
-        const link=document.createElement("button");
-        link.className="reveal";
-        link.textContent=button.textContent;
-        link.onclick=()=>{button.click();button.focus({preventScroll:true});};
-        cell.append(link);
-      }
-      button.onclick=()=>{
-        button.setAttribute("aria-expanded",String(button.getAttribute("aria-expanded")!=="true"));
-        layout();
-      };
-      return {button,cells};
-    });
-    function layout() {
-      const folded=columns.map(c=>c.button.getAttribute("aria-expanded")==="false");
-      const sizes=folded.map(small=>small?"74px":"minmax(0,1fr)");
-      timeline.style.setProperty("--tracks",sizes.join(" "));
-      timeline.classList.toggle("detached",folded[0] || folded[1]);
-      columns.forEach(({cells},i)=>{
-        for (const cell of cells) cell.classList.toggle("folded",folded[i] && (cell.dataset.eye!=="OU" || folded[i+1]));
-      });
-      reset.disabled=!folded.some(Boolean);
-    }
-    reset.onclick=()=>{
-      for (const button of headers) button.setAttribute("aria-expanded","true");
-      layout();
-    };
-    if (headers.length) {
-      timeline.classList.add("interactive");
-      if (headers.length>2 && one(timeline,'.deck[data-exam="OCT"]')) {
-        for (const button of headers.slice(2)) {
-          if (button.dataset.secondary) button.setAttribute("aria-expanded","false");
-        }
-      }
-      layout();
-    }
-    const expand=one(document,"#expand"), reportsOnly=one(document,"#reports-only");
-    // Closing a date is a view preference only. Never remove a selected item
-    // from the trend, the downloaded file or the printed timeline.
-    const dateButtons=all(timeline,"article h2").map(when=>{
-      const button=document.createElement("button");
-      button.setAttribute("aria-expanded","true");
-      button.title="收合或展開當日紀錄";
-      button.append(...when.childNodes);
-      when.append(button);
-      button.onclick=()=>{
-        const folded=when.closest("article").classList.toggle("day-folded");
-        button.setAttribute("aria-expanded",String(!folded));
-        restoreDays.hidden=!one(timeline,".day-folded");
-      };
-      return button;
-    });
-    const restoreDays=one(timeline,".restore-days");
-    if (expand) expand.onchange=()=>{
-      if (expand.checked) {
-        reset.click();
-        restoreDays.click();
-      }
-    };
-    restoreDays.onclick=()=>{
-      for (const button of dateButtons) if (button.getAttribute("aria-expanded")==="false") button.click();
-    };
     for (const button of all(eyes,"button")) button.onclick=()=>{
       focus=button.dataset.eye;
       for (const child of eyes.children) child.setAttribute("aria-pressed",String(child===button));
       trend.refresh();
     };
-    const jump=navigate(()=>{
+    const {jump,dayLabel}=navigate(()=>{
       if (!trend) {
         trend=RetinaTrend.mount(panel,{
           rows:()=>days,eye:()=>focus,initialDay:"first",supportsCst,supportsVa,drugs,
-          day:date=>{
-            const index=days.findIndex(d=>d.date===date);
-            if (reportsOnly && !days[index]?.reports.length) reportsOnly.checked=false;
-            if (dateButtons[index]?.getAttribute("aria-expanded")==="false") dateButtons[index].click();
-            jump(index);
-          },
+          dayLabel,day:date=>jump(days.findIndex(d=>d.date===date)),
           examLabels:new Map(labels.map(s=>[s,s])),
           cstIndicator,editImage,getReportCst:report=>report.cst
         });
@@ -383,11 +265,9 @@ window.RetinaExport = (() => {
   }
 
   function build(rows,data,dates,assets) {
-    const {doc,nonce}=documentFor("IVI 病程",assets.css);
-    const main = el("main"), head = el("header"), zero = rows[0].date;
-    head.append(el("h1","IVI 病程"),el("p",rows.length+" 個日期 · 首個選取日為第 0 週"));
-    const timeline=div("paper-timeline"),chart=div("rt");
-    head.append(tabsFor(timeline,chart));
+    const {doc,nonce,main,head,timeline,chart,headings,zero}=
+      paperFor("IVI 病程",rows,assets.css,dates?"就診日期":"追蹤時間");
+    chart.className="rt";
     const eyes=div("paper-eyes");
     eyes.setAttribute("role","group");
     eyes.setAttribute("aria-label","篩選眼別");
@@ -398,9 +278,7 @@ window.RetinaExport = (() => {
       eyes.append(button);
     }
     chart.append(eyes,div("rt-trends"));
-    const columns=examColumns(rows), restore=el("button","展開所有欄");
-    restore.className="restore";
-    const headings=div("columns",div("when",el("span",dates?"就診日期":"追蹤時間"),restore));
+    const columns=examColumns(rows);
     timeline.style.setProperty("--tracks","repeat("+columns.length+",minmax(0,1fr))");
     for (const col of columns) {
       const button=el("button",col.label);
@@ -411,48 +289,22 @@ window.RetinaExport = (() => {
       if (!col.name) button.disabled=true;
       headings.append(button);
     }
-    const restoreDays=el("button","展開所有日期");
-    restoreDays.className="restore-days";
-    restoreDays.hidden=true;
-    timeline.append(restoreDays,headings);
-    main.append(head,timeline,chart);
     const pixels = [];
     const events = data.events.filter(e=>!e.excluded).sort((a,b)=>a.date.localeCompare(b.date));
     const history = {OD:events.filter(e=>covers(e,"OD")),OS:events.filter(e=>covers(e,"OS"))};
-    let multiple = false;
     for (const row of rows) {
-      const block = el("article"), when = el("h2"), results = el("section");
-      block.dataset.day=Math.round((Date.parse(row.date)-Date.parse(zero))/86400000);
-      when.append(el("span",week(row.date,zero)));
-      if (dates) when.append(el("small",row.date));
+      const {article:block,when}=visitFor(row,zero,dates), results=el("section");
       if (row.acuity.length) results.append(band("acuity",row.acuity,(cell,items)=>{
         for (const v of items) cell.append(acuityRow(v));
       }));
-      if (row.images.length) {
-        const cells=imageRow(row.images,columns,pixels);
-        if (cells.querySelector(".slide")) multiple=true;
-        results.append(cells);
-      }
+      if (row.images.length) results.append(imageRow(row.images,columns,pixels));
       if (row.events.length) results.append(band("treatments",row.events,(cell,items)=>{
         for (const event of items) cell.append(injection(event,history));
       }));
       block.append(when,results);
       timeline.append(block);
     }
-    if (pixels.length && rows.some(row=>!row.images.length)) {
-      const label=el("label"), input=el("input");
-      input.type="checkbox";
-      input.id="reports-only";
-      label.append(input,"只看有報告的日期");
-      head.append(label);
-    }
-    if (multiple) {
-      const label = el("label"), expand = el("input");
-      expand.type = "checkbox";
-      expand.id = "expand";
-      label.append(expand,"展開全部影像");
-      head.append(label);
-    }
+    timelineOptions(head,timeline);
     const notes = [];
     if (events.length && rows.some(row=>row.events.length)) notes.push("針次與間隔按各眼完整紀錄計算，含未選取的注射。");
     if (pixels.length) notes.push("點圖放大，按左右鍵翻頁，Esc 返回。");

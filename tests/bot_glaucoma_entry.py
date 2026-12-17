@@ -120,6 +120,9 @@ def check_report(page, find, preview):
     find("#g-export").click()
     proof = find(".r-proof")
     expect(proof.locator("summary")).to_contain_text("含隱藏 1")
+    dates = proof.get_by_label("另外列出實際日期")
+    expect(dates).to_be_checked()
+    dates.uncheck()
     proof.get_by_text("遮蔽影像", exact=True).click()
     expect(proof.locator("p[role=status]")).to_contain_text("拖曳")
     with page.expect_download() as result:

@@ -154,11 +154,130 @@ window.ClinicalExport = (() => {
     return tabs;
   }
 
-  // Copied into both saved reports. Only the sanitized document is available here.
+  function paperFor(title,rows,css,firstColumn) {
+    const {doc,nonce}=documentFor(title,css);
+    const main=el("main"),head=el("header"),timeline=div("paper-timeline"),chart=div("");
+    head.append(el("h1",title),el("p",rows.length+" 個日期 · 首個選取日為第 0 週"),tabsFor(timeline,chart));
+    const restore=el("button","展開所有欄"),restoreDays=el("button","展開所有日期");
+    restore.className="restore";
+    restoreDays.className="restore-days";
+    restoreDays.hidden=true;
+    const headings=div("columns",div("when",el("span",firstColumn),restore));
+    timeline.append(restoreDays,headings);
+    main.append(head,timeline,chart);
+    return {doc,nonce,main,head,timeline,chart,headings,zero:rows[0].date};
+  }
+
+  function visitFor(row,zero,absolute) {
+    const article=el("article"),when=el("h2");
+    article.dataset.day=Math.round((Date.parse(row.date)-Date.parse(zero))/86400000);
+    if (!row.images.length) article.className="compact";
+    when.append(el("span",week(row.date,zero)));
+    if (absolute) when.append(el("small",row.date));
+    return {article,when};
+  }
+
+  function timelineOptions(head,timeline) {
+    function checkbox(id,text) {
+      const label=el("label"),input=el("input");
+      input.type="checkbox";
+      input.id=id;
+      label.append(input,text);
+      head.append(label);
+    }
+    if (timeline.querySelector("figure") && timeline.querySelector("article.compact"))
+      checkbox("reports-only","只看有報告的日期");
+    if (timeline.querySelector(".pager")) checkbox("expand","展開全部影像");
+  }
+
+  // Embedded in both saved reports. Only the sanitized document is available here.
+  function bindTimeline(timeline) {
+    const one=(node,selector)=>node.querySelector(selector);
+    const all=(node,selector)=>Array.from(node.querySelectorAll(selector));
+    const headers=all(timeline,".columns > button");
+    const reset=one(timeline,".restore");
+    reset.hidden=!headers.length;
+    const columns=headers.map((button,index)=>{
+      const cells=all(timeline,'[data-col="'+index+'"]');
+      for (const cell of cells) {
+        if (cell.classList.contains("empty") || cell.dataset.eye==="OU") continue;
+        const link=document.createElement("button");
+        link.className="reveal";
+        link.textContent=button.textContent;
+        link.onclick=()=>{button.click();button.focus({preventScroll:true});};
+        cell.append(link);
+      }
+      button.onclick=()=>{
+        button.setAttribute("aria-expanded",String(button.getAttribute("aria-expanded")!=="true"));
+        layout();
+      };
+      return {button,cells};
+    });
+    function layout() {
+      const folded=columns.map(c=>c.button.getAttribute("aria-expanded")==="false");
+      const sizes=folded.map(small=>small?"74px":"minmax(0,1fr)");
+      timeline.style.setProperty("--tracks",sizes.join(" "));
+      timeline.classList.toggle("detached",folded[0] || folded[1]);
+      columns.forEach(({cells},i)=>{
+        for (const cell of cells) cell.classList.toggle("folded",folded[i] && (cell.dataset.eye!=="OU" || folded[i+1]));
+      });
+      reset.disabled=!folded.some(Boolean);
+    }
+    reset.onclick=()=>{
+      for (const button of headers) button.setAttribute("aria-expanded","true");
+      layout();
+    };
+    if (headers.length) {
+      timeline.classList.add("interactive");
+      if (headers.length>2 && one(timeline,'.deck[data-exam="OCT"]')) {
+        for (const button of headers.slice(2)) {
+          if (button.dataset.secondary) button.setAttribute("aria-expanded","false");
+        }
+      }
+      layout();
+    }
+    const expand=one(document,"#expand"), reportsOnly=one(document,"#reports-only");
+    // Closing a date is a view preference only. Never remove a selected item
+    // from the trend, the downloaded file or the printed timeline.
+    const dateButtons=all(timeline,"article h2").map(when=>{
+      const button=document.createElement("button");
+      button.setAttribute("aria-expanded","true");
+      button.title="收合或展開當日紀錄";
+      button.append(...when.childNodes);
+      when.append(button);
+      button.onclick=()=>{
+        const folded=when.closest("article").classList.toggle("day-folded");
+        button.setAttribute("aria-expanded",String(!folded));
+        restoreDays.hidden=!one(timeline,".day-folded");
+      };
+      return button;
+    });
+    const restoreDays=one(timeline,".restore-days");
+    if (expand) expand.onchange=()=>{
+      if (expand.checked) {
+        reset.click();
+        restoreDays.click();
+      }
+    };
+    restoreDays.onclick=()=>{
+      for (const button of dateButtons) {
+        button.setAttribute("aria-expanded","true");
+        button.closest("article").classList.remove("day-folded");
+      }
+      restoreDays.hidden=true;
+    };
+    return (index,row)=>{
+      if (reportsOnly && row.classList.contains("compact")) reportsOnly.checked=false;
+      if (dateButtons[index]?.getAttribute("aria-expanded")==="false") dateButtons[index].click();
+    };
+  }
+
   function navigate(drawTrend) {
     const tabs=document.querySelector(".paper-tabs"), buttons=[...tabs.children];
     const timeline=document.getElementById("timeline"), chart=document.getElementById("chart");
-    const expand=document.querySelector("header label");
+    const reveal=bindTimeline(timeline);
+    const zero=timeline.querySelector("article h2 small")?.textContent;
+    const dayLabel=zero ? date=>date+" · "+week(date,zero) : undefined;
     function activate(tab) {
       const show=tab===buttons[1];
       for (const button of buttons) {
@@ -166,7 +285,6 @@ window.ClinicalExport = (() => {
         button.tabIndex=button===tab?0:-1;
       }
       timeline.hidden=show;
-      if (expand) expand.hidden=show;
       chart.hidden=!show;
       if (show) drawTrend();
     }
@@ -214,19 +332,80 @@ window.ClinicalExport = (() => {
       };
     });
     window.addEventListener("afterprint",()=>{restore?.();restore=null;});
-    return index=>{
+    function jump(index) {
       const row=timeline.querySelectorAll("article")[index];
       if (!row) return;
+      reveal(index,row);
       activate(buttons[0]);
       row.tabIndex=-1;
       row.focus({preventScroll:true});
       row.scrollIntoView({block:"start"});
+    }
+    return {jump,dayLabel};
+  }
+
+  // Move the existing masked PNG into the viewer, restoring it on each page
+  // turn. Never clone a whole data URL or request an original file.
+  function viewPhotos(count,start,fromTimeline,select) {
+    const dialog=document.createElement("dialog");
+    dialog.className="paper-viewer";
+    dialog.setAttribute("aria-label","影像報告");
+    const toolbar=document.createElement("header"),title=document.createElement("strong");
+    const position=document.createElement("span"),holder=document.createElement("div");
+    position.setAttribute("aria-live","polite");
+    const control=(text,label,run)=>{
+      const button=document.createElement("button");
+      button.textContent=text;
+      button.title=label;
+      button.setAttribute("aria-label",label);
+      button.onclick=run;
+      return button;
     };
+    const prior=control("‹","上一張",()=>draw(index-1)),next=control("›","下一張",()=>draw(index+1));
+    const close=control("×","關閉",()=>dialog.close());
+    prior.hidden=next.hidden=count===1;
+    toolbar.append(title,prior,position,next,close);
+    dialog.append(toolbar,holder);
+    document.body.append(dialog);
+    let index,home;
+    function restore() {
+      if (home) home.append(holder.firstElementChild);
+    }
+    function draw(n) {
+      restore();
+      holder.classList.remove("original");
+      index=(n+count)%count;
+      const selected=select(index);
+      title.textContent=selected.title;
+      position.textContent=(index+1)+" / "+count;
+      home=selected.photo;
+      const img=home.querySelector("img");
+      img.loading="eager";
+      holder.append(img);
+      holder.scrollTo(0,0);
+    }
+    dialog.onkeydown=e=>{
+      if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
+        e.preventDefault();
+        draw(index+(e.key==="ArrowLeft"?-1:1));
+      }
+    };
+    dialog.onclose=()=>{
+      restore();
+      dialog.remove();
+      if (fromTimeline) (home.querySelector("input") || home).focus({preventScroll:true});
+    };
+    holder.onclick=()=>holder.classList.toggle("original");
+    draw(start);
+    dialog.showModal();
   }
 
   function scriptFor(nonce,trend,init,...vocabulary) {
-    const args=[navigate.toString(),...vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"))];
-    const script=el("script",trend+"\n;("+init.toString()+")("+args.join(",")+");");
+    const args=vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"));
+    // Serialize the same self-contained timeline and viewer into each HTML.
+    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,viewPhotos,
+      "("+init.toString()+")("+args.join(",")+");","})();"].join("\n");
+    const script=el("script",trend+"\n"+program);
     script.setAttribute("nonce",nonce);
     return script;
   }
@@ -254,7 +433,8 @@ window.ClinicalExport = (() => {
     const sources=rows.flatMap(row=>row.images.map(target=>({date:row.date,target})));
     for (const {target} of sources)
       if (new URL(target.url,location.href).origin!==location.origin) throw new Error("附件網址異常。");
-    const [paper,windowCss,windowJs,css,trend]=await Promise.all([
+    const [common,paper,windowCss,windowJs,css,trend]=await Promise.all([
+      asset("/clinical-paper.css"),
       asset("/"+tool+"-paper.css"),asset("/clinical-time-window.css"),asset("/clinical-time-window.js"),
       asset("/"+tool+"-trend.css"),asset("/"+tool+"-trend.js")]);
     if (!valid()) return;
@@ -284,6 +464,7 @@ window.ClinicalExport = (() => {
     }
     const dates=el("input"),datesLabel=el("label"),download=el("button","下載單檔網頁");
     dates.type="checkbox";
+    dates.checked=true;
     datesLabel.append(dates,"另外列出實際日期");
     download.className="r-strong";
     const edit=el("button","遮蔽影像"),editor=el("section");
@@ -461,7 +642,7 @@ window.ClinicalExport = (() => {
         }
         const pages=rows.map(row=>({...row,images:row.images.flatMap(image=>rendered.get(image))}));
         if (!dialog.open || !valid()) return dialog.close();
-        const blob=build(pages,dates.checked,{css:[paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
+        const blob=build(pages,dates.checked,{css:[common,paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
         const link=el("a"); link.download=filename;link.href=URL.createObjectURL(blob);
         document.body.append(link);link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);
@@ -478,5 +659,5 @@ window.ClinicalExport = (() => {
       dialog.showModal();
     });
   }
-  return {el,div,week,acuityText,documentFor,tabsFor,scriptFor,serialize,prepare};
+  return {el,div,week,acuityText,paperFor,visitFor,timelineOptions,scriptFor,serialize,prepare};
 })();
