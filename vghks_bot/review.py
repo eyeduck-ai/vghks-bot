@@ -36,7 +36,7 @@ from .tool_policy import CACHE
 
 FOREGROUND_KINDS = {"numeric", "registrations", "profile", "resolve", "history", "earnings_options"} | (APPROVAL_KINDS - {"approval_refresh", "approval_sync"})
 REGISTRATION_SCHEMA = 1  # Includes the explicit no_show icon, including null for unknown.
-HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "IVI 分析", "surgery": "刀表更新"}
+HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "IVI 分析", "glaucoma": "青光眼分析", "surgery": "刀表更新"}
 
 
 def case_key(case):
@@ -122,7 +122,7 @@ class Review:
 
     def save_tool_state(self, values):
         kind, set_id = values.get("module"), values.get("set_id", "")
-        if not isinstance(kind, str) or kind not in {"review", "retina", "cataract", "surgery"}:
+        if not isinstance(kind, str) or kind not in HANDOFF_TOOLS:
             raise ValueError("工具種類不正確。")
         if not isinstance(set_id, str) or len(set_id) > 128:
             raise ValueError("病人集合代碼不正確。")
@@ -225,7 +225,7 @@ class Review:
         if bool(review_task_id) == bool(source_cohort_id) or not isinstance(review_task_id or source_cohort_id, str):
             raise ValueError("請選擇有效的病人來源。")
         source_module = values.get("source_module") if source_cohort_id else "review"
-        if source_module == module or (source_cohort_id and source_module not in ("retina", "cataract", "surgery")):
+        if source_module == module or (source_cohort_id and source_module not in ("retina", "glaucoma", "cataract", "surgery")):
             raise ValueError("請選擇與來源不同的工具。")
         record_ids = values.get("record_ids")
         if record_ids is not None and (source_cohort_id or not isinstance(record_ids, list) or len(record_ids) > 20000
@@ -300,6 +300,8 @@ class Review:
 
         if module == "cataract":
             return self.app.analysis.cataract_queue.remove_members(pointer["cohort_id"], removed, update)
+        if module == "glaucoma":
+            return self.app.analysis.glaucoma_queue.remove_members(pointer["cohort_id"], removed, update)
         return update()
 
     def save_set(self, values):
@@ -1221,7 +1223,7 @@ class Review:
 
     def cohort(self, values):
         group = self.db.get("set", values.get("set_id"))
-        for module in ("retina", "cataract", "surgery"):
+        for module in ("retina", "glaucoma", "cataract", "surgery"):
             pointer = self.db.get("draft", "handoff:" + module, required=False) or {}
             if pointer.get("set_id") == group["id"]:
                 try:

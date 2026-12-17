@@ -6,7 +6,8 @@
   const standalone = !/^[0-9a-f]{32}$/.test(account);
   const outer = standalone && window.parent !== window ? window.parent.OfflineWorkspace : null;
   const base = standalone ? "/api" : "/api/accounts/" + account;
-  const picker = $("#r-patient"), file = $("#r-zip"), access = $("#r-access");
+  const picker = $("#r-name"), file = $("#r-zip"), access = $("#r-access");
+  const showFacts = ClinicalUI.patientFacts($("#r-facts"));
   const layout = $("#r-layout"), rail = $("#r-patients"), toggle = $("#r-toggle");
   const rows = $("#r-rows"), search = $("#r-search");
   const handoff = $("#r-handoff"), clearSelection = $("#r-clear-selection");
@@ -65,8 +66,8 @@
   compact.onchange = () => setCollapsed(compact.matches);
 
   function markCurrent() {
-    $("#r-name").textContent = names.get(picker.value) || "";
-    $("#r-mrn").textContent = picker.value || "尚無病人";
+    picker.textContent = picker.value ? names.get(picker.value) || "定位病人" : "尚無病人";
+    showFacts({...people?.demographics?.[picker.value], mrn:picker.value});
     for (const item of rows.querySelectorAll("button")) {
       item.setAttribute("aria-current", String(item.dataset.patientMrn === picker.value));
     }
@@ -275,7 +276,7 @@
   }
   function decorateAsset(item,mrn) {
     item.url=LocalSession.resourceURL(base + "/analysis/asset?" + new URLSearchParams({
-      retina:"1",id:item.asset,mrn}));
+      retina:"1",id:item.asset,mrn,...(config.retina_count ? {context} : {})}));
   }
   function decorate(view) {
     let images = 0, eyes = 0, values = 0;
@@ -366,7 +367,7 @@
         bind();
         return decorate(next);
       },
-      analyze: config.read_only ? undefined : async () => {
+      analyze: config.read_only && !config.retina_count ? undefined : async () => {
         bind();
         if (working || uploading) throw new Error("請先等候目前作業完成。");
         await start("analyze",{mrn});
@@ -662,6 +663,7 @@
     ClinicalUI.configurePatientNames(config.patient_name_profile);
     csrf = config.csrf; context = config.context || "";
     $("#r-close").hidden = !standalone || !!outer;
+    if (standalone && config.retina_count) $("#r-import").hidden = true;
     outer?.ready();
     await listing(requestedFocus);
     document.body.classList.remove("tool-starting");

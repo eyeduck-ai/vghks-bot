@@ -139,6 +139,19 @@ class Handler(BaseHTTPRequestHandler):
             "/dialog-dismiss.js": ("dialog-dismiss.js", "text/javascript; charset=utf-8"),
             "/analysis.js": ("analysis.js", "text/javascript; charset=utf-8"),
             "/retina.js": ("retina.js", "text/javascript; charset=utf-8"),
+            "/clinical-timeline.js": ("clinical-timeline.js", "text/javascript; charset=utf-8"),
+            "/clinical-image-viewer.js": ("clinical-image-viewer.js", "text/javascript; charset=utf-8"),
+            "/clinical-export.js": ("clinical-export.js", "text/javascript; charset=utf-8"),
+            "/clinical-time-window.js": ("clinical-time-window.js", "text/javascript; charset=utf-8"),
+            "/clinical-time-window.css": ("clinical-time-window.css", "text/css; charset=utf-8"),
+            "/glaucoma-export.js": ("glaucoma-export.js", "text/javascript; charset=utf-8"),
+            "/clinical-paper.css": ("clinical-paper.css", "text/css; charset=utf-8"),
+            "/glaucoma-paper.css": ("glaucoma-paper.css", "text/css; charset=utf-8"),
+            "/glaucoma-events.js": ("glaucoma-events.js", "text/javascript; charset=utf-8"),
+            "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),
+            "/glaucoma.css": ("glaucoma.css", "text/css; charset=utf-8"),
+            "/glaucoma-trend.js": ("glaucoma-trend.js", "text/javascript; charset=utf-8"),
+            "/glaucoma-trend.css": ("glaucoma-trend.css", "text/css; charset=utf-8"),
             "/retina-shell.js": ("retina-shell.js", "text/javascript; charset=utf-8"),
             "/retina-workspace.js": ("retina-workspace.js", "text/javascript; charset=utf-8"),
             "/retina-export.js": ("retina-export.js", "text/javascript; charset=utf-8"),
@@ -199,7 +212,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self.pdf_pages_reply(content, mime)
                     self.reply(200, content, mime=mime)
                     return
-                file, mime = app.analysis.store.asset(params.get("id", ""))
+                if params.get("glaucoma") == "1":
+                    from .glaucoma import asset
+
+                    file, mime = asset(app, params)
+                    if mime == "application/pdf" and ("page" in params or params.get("preview") == "1"):
+                        return self.glaucoma_pdf_reply(file, params.get("page", "1"))
+                else:
+                    file, mime = app.analysis.store.asset(params.get("id", ""))
                 self.asset_reply(file, mime, filename=download_filename(params.get("name", "附件"), mime),
                                  download=params.get("download", "") == "1")
             except (ValueError, OSError):
@@ -214,6 +234,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "無法讀取此紀錄，原檔已保留。"})
         else:
             self.reply(404, {"error": "找不到此頁面。"})
+
+    def glaucoma_pdf_reply(self, file, page):
+        from .retina_workbench import pdf_asset
+
+        try:
+            content, mime = pdf_asset(file, page)
+        except (ValueError, OSError):
+            return self.reply(400, {"error": "無法顯示 PDF 頁面。"})
+        if mime == "application/vnd.vghks.pdf-pages":
+            return self.pdf_pages_reply(content, mime)
+        return self.reply(200, content, mime=mime)
 
     def pdf_pages_reply(self, pages, mime):
         # HTTP/1.0 ends at EOF. The client validates the frame count/lengths
@@ -260,8 +291,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset_reply(self, path, mime, *, filename=None, download=False, headers=None):
         import re
+        from io import BytesIO
 
-        size = path.stat().st_size
+        # Verified offline ZIP entries can be served without extracting a second
+        # clinical copy. PDF readers still need the same byte-range support.
+        memory = isinstance(path, bytes)
+        size = len(path) if memory else path.stat().st_size
         start, end, status = 0, size - 1, 200
         requested = self.headers.get("Range") if self.command == "GET" else None
         if requested:
@@ -291,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         try:
-            with path.open("rb") as handle:
+            with (BytesIO(path) if memory else path.open("rb")) as handle:
                 handle.seek(start)
                 remaining = end - start + 1
                 while remaining:

@@ -24,7 +24,7 @@ TOOLS_ALLOWED = frozenset({*TOOLS, "direct", "system", "other"})
 PRIORITIES = ("interactive", "focused", "background", "idle")
 RESOURCES = frozenset({"visits", "soap", "numeric_history", "case_numeric", "scan_asset", "orders-case",
                        "orders-history", "orders-recent", "get_order_detail", "get_order_report", "get_pacs_study",
-                       "download_pdf", "download_pacs_image", "pdf"})
+                       "download_pdf", "download_pacs_image", "pdf", "surgery_index"})
 DETAILS = frozenset({*RESOURCES, *PRIORITIES, "other", "all", "attachment", "normal"})
 COUNTERS = frozenset({"network", "cache", "shared", "cross_tool", "joined_wait", "join_bypass", "forced",
                       "acquisition_error", "inference_hits", "repairs", "http", "attachment_http",

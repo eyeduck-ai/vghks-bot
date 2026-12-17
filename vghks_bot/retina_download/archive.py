@@ -5,10 +5,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -18,6 +19,7 @@ from vghks_sdk.models import BinaryAsset
 from ..settings import timestamp, today
 
 SCHEMA = "retina-offline-v1"
+GLAUCOMA_SCHEMA = "glaucoma-offline-v1"
 MIME = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png",
         "application/pdf": "pdf", "image/tiff": "tif", "image/gif": "gif"}
 PRIVATE = {
@@ -38,6 +40,17 @@ def encoded(obj):
 
 def digest(obj):
     return hashlib.sha256(encoded(obj)).hexdigest()
+
+
+def valid_glaucoma_roster(mrns, *, demo=False):
+    """Validate the unmodified identifiers at both the job and archive boundaries."""
+    if (not isinstance(mrns, (tuple, list)) or not 1 <= len(mrns) <= 20
+            or not all(isinstance(n, str) for n in mrns)):
+        return False
+    if demo is True and set(mrns) <= {"DEMO1", "DEMO2"}:
+        return len(set(mrns)) == len(mrns)
+    return (all(re.fullmatch("[0-9]{1,12}", n) and int(n) for n in mrns)
+            and len({int(n) for n in mrns}) == len(mrns))
 
 
 def visit_key(case):
@@ -77,39 +90,49 @@ def file_ok(path, info):
 
 
 @contextmanager
-def checkpoints(folder, account):
-    root = folder / "cache" / digest([SCHEMA, account])[:32]
+def checkpoints(folder, account, *, schema=SCHEMA):
+    root = folder / "cache" / digest([schema, account])[:32]
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "history.sqlite", timeout=10)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS entries "
                    "(id TEXT PRIMARY KEY, day TEXT, payload BLOB, checksum TEXT)")
-        yield Storage(root, db)
+        yield Storage(root, db, schema=schema)
 
 
 class Storage:
-    def __init__(self, root, db):
+    def __init__(self, root, db, *, schema=SCHEMA):
         self.root, self.db = root, db
+        self.schema = schema
 
-    def get(self, key, *, max_days=0):
+    def get(self, key, *, max_days=0, max_seconds=None):
         row = self.db.execute("SELECT day, payload, checksum FROM entries WHERE id=?", (key,)).fetchone()
         if not row or hashlib.sha256(row[1]).hexdigest() != row[2]:
             return None
         if max_days is None:
-            return json.loads(row[1])  # Binary assets are rehashed before use.
+            return json.loads(row[1])  # Assets are rehashed, complete historical visits are immutable.
         day = today()
-        if not (day - timedelta(days=max_days)).isoformat() <= row[0] <= day.isoformat():
+        saved = row[0][:10]
+        if not (day - timedelta(days=max_days)).isoformat() <= saved <= day.isoformat():
             return None
+        if max_seconds is not None:
+            try:
+                age = datetime.fromisoformat(timestamp()) - datetime.fromisoformat(row[0])
+            except (TypeError, ValueError):
+                return None  # No usable time of day in this checkpoint.
+            if not 0 <= age.total_seconds() <= max_seconds:
+                return None
         data = json.loads(row[1])
-        if row[0] != day.isoformat() and (data.get("status", "").lower() == "empty"
-                                         or data.get("rows") == []):
+        if saved != day.isoformat() and (data.get("status", "").lower() == "empty"
+                                        or data.get("rows") == []):
             return None
         return data
 
     def put(self, key, value):
         raw = encoded(value)
+        saved = timestamp() if self.schema == GLAUCOMA_SCHEMA else today().isoformat()
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO entries VALUES(?,?,?,?)",
-                            (key, today().isoformat(), raw, hashlib.sha256(raw).hexdigest()))
+                            (key, saved, raw, hashlib.sha256(raw).hexdigest()))
 
     def save_asset(self, slot, asset):
         if not isinstance(asset, BinaryAsset) or not asset.size:
@@ -133,10 +156,41 @@ class Storage:
             pass
         return False
 
+    def for_slot(self, slot, info):
+        """A verified MRN's checkpoint survives roster edits. ZIP paths stay slot-local."""
+        try:
+            target = asset_path(slot, info["sha256"], info["media_type"])
+            mapped = dict(info, path=target)
+            if self.valid(slot, mapped):
+                return mapped
+            old = int(info["path"].split("/")[1])
+            if old == slot or not 1 <= old <= 20 or not self.valid(old, info):
+                return None
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return None
+        destination = self.root / target
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+            temporary = Path(work) / "asset.part"
+            try:
+                os.link(self.root / info["path"], temporary)
+            except OSError:
+                # Common portable drives do not support hard links.
+                shutil.copyfile(self.root / info["path"], temporary)
+            if not file_ok(temporary, mapped):
+                return None
+            os.replace(temporary, destination)
+        return mapped
+
 
 def _verify_patients(z, manifest, checkpoint):
     patients = manifest["patients"]
-    if len(patients) != 4 or len({p["mrn"] for p in patients}) != 4:
+    if manifest["format"] == GLAUCOMA_SCHEMA:
+        if (not isinstance(patients, list) or type(manifest.get("demo")) is not bool
+                or not valid_glaucoma_roster([p.get("mrn") if isinstance(p, dict) else None
+                                              for p in patients], demo=manifest["demo"])):
+            raise BadZipFile("青光眼病人清單不符")
+    elif len(patients) != 4 or len({p["mrn"] for p in patients}) != 4:
         raise BadZipFile("病人清單不符")
     expected = set()
     for slot, summary in enumerate(patients, 1):
@@ -157,12 +211,13 @@ def _verify_patients(z, manifest, checkpoint):
         raise BadZipFile("封裝包含清單以外的資料")
 
 
-def verify_zip(path, checkpoint=lambda: None):
+def verify_zip(path, checkpoint=lambda: None, *, schema=SCHEMA):
     """Verify contents in place. No archive paths are extracted onto the host."""
     with ZipFile(path) as z:
         manifest = json.loads(z.read("manifest.json"))
         files = manifest["files"]
-        if manifest["format"] != SCHEMA or len(files) + 1 != len(z.infolist()):
+        if (schema not in (SCHEMA, GLAUCOMA_SCHEMA) or manifest["format"] != schema
+                or len(files) + 1 != len(z.infolist())):
             raise BadZipFile("清單與 ZIP 檔案數不符")
         if set(z.namelist()) != {"manifest.json", *files}:
             raise BadZipFile("清單與 ZIP 路徑不符")
@@ -177,14 +232,15 @@ def verify_zip(path, checkpoint=lambda: None):
         return manifest
 
 
-def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None):
+def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None, schema=SCHEMA):
     """Only the current run's approved rows and referenced files cross this boundary."""
     folder.mkdir(parents=True, exist_ok=True)
     stamp = timestamp()[:26].replace(":", "").replace(".", "-")
-    name = f"Retina-{'DEMO-' if demo else ''}{stamp}"
+    prefix = "Glaucoma" if schema == GLAUCOMA_SCHEMA else "Retina"
+    name = f"{prefix}-{'DEMO-' if demo else ''}{stamp}"
     result = folder / (name + ".zip")
     files, summaries = {}, []
-    manifest = {"format": SCHEMA, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
+    manifest = {"format": schema, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
                 "scope": "ophthalmology-outpatient-all-available", "selected": sorted(selected),
                 "patients": summaries, "files": files}
     with tempfile.TemporaryDirectory(dir=folder) as work:
@@ -206,8 +262,10 @@ def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint
                         raise ValueError("附件所屬個案不符")
                     z.write(root / target, target)
                     files[target] = {"size": asset["size"], "sha256": asset["sha256"]}
+            if schema == GLAUCOMA_SCHEMA:
+                manifest["selected"] = filtered(manifest["selected"], export=True)
             z.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
-        verify_zip(partial, checkpoint)
+        verify_zip(partial, checkpoint, schema=schema)
         if result.exists():
             raise FileExistsError()
         os.replace(partial, result)

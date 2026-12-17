@@ -1,0 +1,93 @@
+#chart {padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid var(--rule)}
+.course-table {--rail:clamp(224px,18vw,266px);--tracks:repeat(var(--count,1),minmax(0,1fr));font-size:14px}
+.course-table article+article {border-top:2px solid #b2cbc0}
+@media screen and (min-width:901px) {
+  .course-table article {grid-template-columns:var(--rail) var(--tracks)}
+  /* Keep the treatment strip full width even if every exam is collapsed. */
+  .course-table:has(.columns button):not(:has(.columns button[aria-expanded=true])) article {
+    grid-template-columns:var(--rail) var(--tracks) minmax(0,1fr)
+  }
+  article:not(.compact,.day-folded):has(.treatments) .values {grid-row:1 / span 2}
+  article:not(.compact) .treatments {grid-row:2;border-top:1px solid var(--rule)}
+  .treatments {grid-column:2/-1;border-left:1px solid var(--rule);
+    position:sticky;left:var(--rail);width:calc(100cqw - var(--rail));justify-self:start}
+  .compact .treatments {align-self:start;margin-block:5px}
+  article:not(.day-folded) .exam.empty {display:grid}
+  .exam.folded {padding:6px 4px;background:#f4f8f6}
+  .exam.folded figure {display:none}
+  .exam.folded .reveal {display:flex;width:100%;padding-inline:2px}
+}
+.values {display:flex;flex-direction:column;gap:6px;min-width:0;background:#f8fbf9}
+.values h2 {border:0;padding-block:8px}
+.values h2 button {display:flex;justify-content:flex-start;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+.values h2:after {top:19px}
+.values>:not(h2) {margin-inline:10px}
+.values>:not(h2):last-child {margin-bottom:10px}
+.readings {display:grid;gap:5px}
+.acuity {display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 9px;align-content:start;
+  border-radius:4px;border-left:3px solid currentColor;padding:5px 8px;color:#5a4875;background:#f2f0f8}
+.acuity[data-eye=OD] {color:#006b58;background:#e7f4ee}
+.acuity[data-eye=OS] {color:#2b58a5;background:#eaf1fb}
+.acuity span {grid-column:2}
+.acuity b {color:#1c343d}
+.treatments {flex:1 0 100%;min-width:0}
+.procedures,.prescriptions {display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:6px 10px}
+.procedures {background:#f4f3fa;box-shadow:inset 4px 0 #a497ca}
+.prescriptions {background:#f0f6f3;box-shadow:inset 4px 0 #8bb2a2}
+.rx,.procedure {max-width:100%;padding:4px 8px;border-radius:5px;background:white;break-inside:avoid}
+.rx {display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px 8px;border:1px solid #9ebfaf}
+.rx b,.rx .g-classes {min-width:0}
+.rx small {font-size:12px}
+.procedure {color:#483879;border:1px solid #c4b9df;font-weight:600}
+.exam {min-width:0;border-left:1px solid var(--rule);padding:8px}
+.exam.empty {place-items:center;background:#fafcfb;color:#92a69d}
+.exam.empty::after {content:"—"}
+figure+figure {margin-top:10px;border-top:1px solid var(--rule);padding-top:8px}
+figcaption {display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:4px;
+  min-height:32px;margin-bottom:6px;color:#506d62;font-size:12px}
+figcaption strong {font-weight:500}
+.pager {display:none;align-items:center;gap:4px;margin-left:auto}
+.pager button {font-size:22px;line-height:1;width:31px;min-height:31px;padding:0 0 3px;color:var(--green)}
+.pager output {text-align:center;min-width:46px;font-weight:600;font-size:13px}
+.pager button:hover,dialog button:hover {background:var(--selection-bg);border-color:#81b09b}
+.photo {display:block;width:100%;padding:0;border:0;cursor:zoom-in}
+.photo img {display:block;width:100%;max-height:72vh;object-fit:contain;border-radius:5px}
+@media screen {
+  .exam {container-type:inline-size}
+  @container (max-width:260px) {
+    figcaption strong span {display:none}
+    figcaption {gap:2px}
+    .pager {gap:2px}
+    .pager button {width:28px}
+  }
+  .ready .pager {display:flex}
+  .ready .photo:not(.current) {display:none}
+  .ready .photo img {height:auto;max-height:74dvh}
+  main:has(#expand:checked) .ready .photo {display:block}
+  main:has(#expand:checked) .ready .photo+.photo {margin-top:6px}
+  main:has(#expand:checked) .ready .pager {display:none}
+  [data-kind=pachometry] .ready .photo img {height:clamp(275px,31vw,80dvh);max-height:80dvh}
+}
+@media screen and (max-width:900px) {
+  article {display:flex;flex-wrap:wrap}
+  .values {flex:1 0 100%}
+  .values h2 {display:block}
+  .readings {grid-template-columns:repeat(auto-fit,minmax(136px,1fr))}
+  .exam {flex:1 0 50%;max-width:100%;border-top:1px solid var(--rule);border-left:0}
+  .exam:not([data-kind=vf]) .ready .photo img {height:auto;max-height:70vh}
+}
+@media screen and (max-width:540px) {
+  .exam {flex-basis:100%}
+}
+@media screen {
+  .exam[data-kind=vf] .photo img {height:auto;max-height:none;aspect-ratio:auto 1 / 1.414}
+}
+@media print {
+  .gt-classes {display:none!important}
+  .values {break-inside:avoid}
+  .readings {display:flex;flex-wrap:wrap}
+  .exam {border:0;padding:0}
+  .photo {break-inside:avoid;background:transparent}
+  .photo img {max-height:225mm;border-radius:0}
+  figcaption {break-after:avoid}
+}

@@ -443,6 +443,12 @@ class AccountGateway:
                         self.context = mrn
                     if service == "records" and method == "get_visit_cases" and args and isinstance(args[0], str):
                         value = verified_visit_cases(self.connection, args[0], self.record_diagnostic)
+                    elif service == "records" and method == "get_surgery_history" and kwargs.get("as_index"):
+                        # Observe titles on the real PRQ adapter under the same
+                        # gate and account lock as the original SDK operation.
+                        from .retina_download.special import surgery_index
+
+                        value = surgery_index(self.connection, args[0])
                     else:
                         value = getattr(getattr(self.connection, service), method)(*args, **kwargs)
                     if self._failed_readiness(service, method, value, args, kwargs):

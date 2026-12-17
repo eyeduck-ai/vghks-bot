@@ -23,6 +23,7 @@ UNSTAGED_PUBLIC_ASSETS = (
     "entry-layout.css",
     "review-archive.js",
     "retina.html", "retina.js", "retina.css", "retina-gallery.css", "retina-shell.js", "retina-shell.css",
+    "clinical-image-viewer.js", "clinical-timeline.js", "glaucoma-events.js", "clinical-time-window.js", "clinical-time-window.css", "clinical-export.js", "clinical-paper.css", "glaucoma-export.js", "glaucoma-paper.css",
     "retina-export.js", "retina-paper.css", "retina-trend.js", "retina-trend.css",
     "retina-workspace.html", "retina-workspace.js",
     "workspace-content.css", "workspace-shell.css", "workspace-sidebar.js",
@@ -127,14 +128,14 @@ def check_sdk_installation(root=ROOT):
 
 def check_paths(paths):
     forbidden = {".build", ".local", ".venv", ".playwright-cli", ".ruff_cache", "output",
-                 "dist", "build", "private", "__pycache__",
+                 "dist", "build", "private", "__pycache__", "glaucoma-data", "glaucoma-demo",
                  "vghks-bot-data", "vghks-opd-data", "vghks-calendar-data", "vghks-calendar-monitor-data"}
     for name in paths:
         path = PurePosixPath(name.lower())
         if (any(part in forbidden for part in path.parts) or path.suffix in
                 {".sqlite", ".sqlite3", ".db", ".exe", ".pem", ".key", ".p12", ".pfx", ".log", ".har", ".jsonl", ".zip"}
                 or re.search(r"\.(?:db|sqlite3?)-", path.name)
-                or path.name in {".env", "defaults.private.json", ".instance.json"}
+                or path.name in {".env", "defaults.private.json", ".instance.json", "glaucoma-patients.txt"}
                 or path.name.startswith(".env.") and path.name != ".env.example"
                 or re.match(r"(?:credentials|service[-_]account|client_secret).*\.json$", path.name)):
             raise ValueError("Local-only file is tracked: " + name)

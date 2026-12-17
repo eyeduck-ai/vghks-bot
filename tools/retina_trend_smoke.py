@@ -44,9 +44,11 @@ def _fixture(supports_cst):
 def _load(page):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for name in ("retina-shell.css", "retina.css", "retina-gallery.css", "retina-trend.css"):
+    for name in ("retina-shell.css", "retina.css", "retina-gallery.css",
+                 "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / name)
-    for name in ("clinical-ui.js", "retina-trend.js", "retina.js"):
+    for name in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js",
+                 "clinical-time-window.js", "retina-trend.js", "retina.js"):
         page.add_script_tag(path=STATIC / name)
 
 
@@ -59,6 +61,7 @@ def _mount(page, fixture):
             ctx.fillText(row.date, 8, 20);
             report.images[0].url = canvas.toDataURL();
         }
+        window.caseView = data;
         window.timeline = RetinaTimeline.mount(document.querySelector("#r-content"), data);
     }""", fixture)
 
@@ -109,6 +112,8 @@ def _ranges(page):
     page.get_by_role("tab", name="趨勢圖").click()
     chart = page.get_by_role("tabpanel", name="趨勢圖")
     shortcuts = chart.get_by_role("group", name="趨勢圖顯示區間")
+    zoom = chart.get_by_role("group", name="趨勢圖縮放區間")
+    full = zoom.get_by_title("顯示完整期間")
     plot = chart.locator(".tr-plot")
     edges = chart.locator(".tr-edges")
     prev = edges.locator('button[data-direction="before"][data-eye="OD"]')
@@ -165,12 +170,14 @@ def _ranges(page):
     check_tip("OD", "共 3 針")
     eyes.get_by_text("OU", exact=True).click()
     chart.get_by_title("放大時間軸").click()
-    expect(chart.get_by_role("button", name="還原縮放")).to_be_enabled()
+    expect(full).to_be_enabled()
+    assert page.evaluate("timeline.getRange()") == recent
     for label, period, count in (("3 年", three, 4), ("5 年", five, 5),
                                  ("全部", {"start": "", "end": ""}, 6), ("18 個月", recent, 2)):
         shortcuts.get_by_role("button", name=label, exact=True).click()
         check_period(label, period, count)
-        expect(chart.get_by_role("button", name="還原縮放")).to_be_disabled()
+        expect(full).to_be_disabled()
+        expect(full).to_have_attribute("aria-pressed", "true")
         if label == "全部":
             expect(edges).to_be_hidden()
 
@@ -191,6 +198,14 @@ def _ranges(page):
     prev.press("Enter")
     expect(chart.get_by_label("趨勢圖日期")).to_have_value(start)
     check_period("18 個月", recent, 2)
+    # First tap previews an earlier injection. Only the second widens the date range.
+    prev.tap()
+    check_tip("OD", before, "再點一下延伸至前次")
+    check_period("18 個月", recent, 2)
+    prev.tap()
+    expect(chart.get_by_label("趨勢圖日期")).to_have_value(before)
+    shortcuts.get_by_role("button", name="18 個月", exact=True).click()
+    check_period("18 個月", recent, 2)
     prev.click()
     expect(chart.get_by_label("趨勢圖日期")).to_have_value(before)
     page.get_by_role("tab", name="影像時間軸").click()
@@ -201,6 +216,15 @@ def _ranges(page):
 def _verify(page):
     panel = _open(page, True)
     plot = panel.locator(".tr-plot")
+    expect(panel.locator(".ctw-toolbar .ctw-measures label")).to_have_text(["VA", "CST"])
+    expect(panel.locator(".ctw-toolbar .ctw-units button")).to_have_text(["Snellen", "logMAR"])
+    expect(panel.locator(".ctw-legend")).to_contain_text("OD 右眼")
+    assert panel.locator(".ctw-legend").bounding_box()["y"] < panel.locator(".tr-stage").bounding_box()["y"]
+    assert panel.locator(".ctw-aside").bounding_box()["x"] > panel.locator(".ctw-chart").bounding_box()["x"]
+    panel.get_by_label("上一個日期").click()
+    expect(panel.get_by_label("趨勢圖日期")).to_have_value("2024-01-16")
+    panel.get_by_label("下一個日期").click()
+    expect(panel.get_by_label("趨勢圖日期")).to_have_value("2024-01-29")
     eyes = page.locator(".rt-eyes")
     va = plot.locator('.tr-point[data-metric="VA"]')
     expect(va).to_have_count(5)
@@ -285,8 +309,9 @@ def _verify(page):
     expect(editor.locator("input[type=date]")).to_have_value("2024-01-08")
     expect(editor.locator('select[aria-label="實打藥物"]')).to_have_value("E8")
     editor.get_by_role("button", name="關閉", exact=True).click()
-    page.get_by_role("tab", name="影像時間軸").click()
+    panel.get_by_label("查看當日時間軸").click()
     expect(page.get_by_role("tabpanel", name="影像時間軸")).to_be_visible()
+    expect(page.locator('.rt-day[data-date="2024-01-08"] .rt-fold-date')).to_be_focused()
     expect(page.locator('.rt-photo input[data-item="2024-01-01-scan"]')).not_to_be_checked()
     expect(page.locator(".rt-folded-day")).to_have_count(1)
     page.get_by_role("tab", name="趨勢圖").click()
@@ -303,6 +328,10 @@ def _verify(page):
     expect(panel.locator('.tr-point[data-metric="VA"]')).to_have_count(5)
     expect(panel.locator('[data-metric="CST"]')).to_have_count(0)
     expect(panel).not_to_contain_text("CST")
+    panel.get_by_role("checkbox", name="VA", exact=True).uncheck()
+    expect(panel.locator(".tr-point")).to_have_count(0)
+    expect(panel.locator(".tr-ivi")).to_have_count(2)
+    panel.get_by_role("checkbox", name="VA", exact=True).check()
     panel.get_by_role("button", name="logMAR", exact=True).click()
     expect(panel.locator('.tr-point[data-value="0.30"]')).to_have_count(1)
     expect(plot.locator(".tr-reference")).to_have_count(0)
@@ -311,6 +340,8 @@ def _verify(page):
         const node = document.querySelector('.rt-trends .tr-scroll');
         return node.clientWidth < 390 && node.scrollWidth <= node.clientWidth + 1;
     }""", timeout=3000)
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    assert panel.locator(".ctw-aside").bounding_box()["y"] > panel.locator(".ctw-chart").bounding_box()["y"]
 
 
 def _scales(page):
@@ -353,11 +384,60 @@ def _scales(page):
     expect(panel.locator(".tr-reference")).to_have_count(0)
 
 
+def _long_course(page):
+    page.set_viewport_size({"width": 1320, "height": 840})
+    view = _fixture(False)
+    view["dates"].append({"date": "2026-08-31", "reports": [],
+                          "acuity": [{"id": "latest", "eye": "OD", "va": "0.6", "vacc": ""}]})
+    panel = _open(page, False, view)
+    pressed = panel.locator('.ctw-controls [aria-pressed="true"]')
+    expect(pressed).to_have_text("全期")
+    page.get_by_role("button", name="顯示設定", exact=True).click()
+    page.get_by_role("button", name="全部歷史", exact=True).click()
+    page.get_by_role("button", name="顯示設定", exact=True).click()
+    dates = panel.locator(".ctw-range")
+    expect(pressed).to_have_text("全期")
+    expect(dates).to_have_text("2023-12-29 – 2026-08-31")
+    panel.get_by_label("顯示最近 18 個月").click()
+    expect(dates).to_have_text("2025-02-28 – 2026-08-31")
+    expect(pressed).to_have_text("18 個月")
+    panel.get_by_label("顯示最近 6 個月").click()
+    expect(pressed).to_have_text("6 個月")
+    expect(dates).to_have_text("2026-02-28 – 2026-08-31")
+    # A background update and returning from the timeline must preserve the local chart zoom.
+    page.evaluate("""() => {
+        const next = structuredClone(caseView);
+        next.dates.at(-1).acuity[0].va = "0.77";
+        timeline.update(next);
+    }""")
+    expect(panel.locator('.tr-point[data-date="2026-08-31"][data-metric="VA"]')).to_have_attribute("data-value", "0.77")
+    expect(dates).to_have_text("2026-02-28 – 2026-08-31")
+    page.get_by_role("tab", name="影像時間軸").click()
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(dates).to_have_text("2026-02-28 – 2026-08-31")
+    panel.get_by_label("顯示最近 12 個月").click()
+    expect(pressed).to_have_text("12 個月")
+    expect(dates).to_have_text("2025-08-31 – 2026-08-31")
+    assert page.evaluate("timeline.getRange()") == {"start": "", "end": ""}
+    panel.get_by_title("顯示完整期間").click()
+    expect(dates).to_have_text("2023-12-29 – 2026-08-31")
+    panel.get_by_title("顯示最近 18 個月").click()
+    panel.get_by_label("平移顯示區間").press("Home")
+    expect(dates).to_contain_text("2023-12-29")
+    expect(panel.locator(".ctw-selected")).to_be_visible()
+    page.get_by_role("tab", name="影像時間軸").click()
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(dates).to_contain_text("2023-12-29")
+    panel.get_by_label("趨勢圖日期").select_option("2026-08-31")
+    expect(dates).to_have_text("2025-02-28 – 2026-08-31")
+    expect(panel.locator(".ctw-selected.ctw-outside")).to_have_count(0)
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge", headless=True)
         try:
-            context = browser.new_context(offline=True, service_workers="block",
+            context = browser.new_context(offline=True, service_workers="block", has_touch=True,
                                           viewport={"width": 1400, "height": 960})
             failures = []
 
@@ -372,10 +452,12 @@ def main():
             _verify(page)
             _scales(page)
             _ranges(page)
+            _long_course(page)
             assert not failures, failures
         finally:
             browser.close()
-    print("PASS: date ranges, IVI edge tooltips and navigation, Snellen and logMAR, CST, eye filters and reports")
+    print("PASS: date filters, chart zoom and pan, touch and keyboard IVI navigation, "
+          "Snellen and logMAR, CST, eye filters and reports")
 
 
 if __name__ == "__main__":

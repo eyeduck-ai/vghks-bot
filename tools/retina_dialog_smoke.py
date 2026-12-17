@@ -16,9 +16,11 @@ EYES = ("OD", "OS", "OU", "", "OS", "OD", "OS")
 def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
     page.set_content('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
                      '<main><div id="r-content"></div></main></html>')
-    for stylesheet in ("retina-shell.css", "retina.css", "retina-gallery.css"):
+    for stylesheet in ("retina-shell.css", "retina.css", "retina-gallery.css",
+                       "clinical-time-window.css", "retina-trend.css"):
         page.add_style_tag(path=STATIC / stylesheet)
-    for script in ("clinical-ui.js", "retina.js"):
+    for script in ("clinical-ui.js", "clinical-image-viewer.js", "clinical-timeline.js",
+                   "clinical-time-window.js", "retina-trend.js", "retina.js"):
         page.add_script_tag(path=STATIC / script)
     page.evaluate("""({name, eyes, supports_cst}) => {
         const canvas = document.createElement("canvas");
@@ -167,7 +169,7 @@ def _report_cst(page):
     assert page.locator(".rt-photo").evaluate_all(
         "images => images.every(i => !i.textContent.includes('CST'))")
     for strip in (od, os):
-        assert strip.evaluate("el => el === el.parentElement.firstElementChild")
+        assert strip.evaluate("el => el.parentElement.firstElementChild === el")
     verified = od.locator('.rt-cst-reading[data-item="scan-6"]')
     candidate = os.locator('.rt-cst-reading[data-item="scan-5"]')
     expect(verified).to_have_attribute("data-verified", "true")

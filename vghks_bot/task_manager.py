@@ -23,7 +23,7 @@ def task_kind(job):
     if source.get("bot_task"):
         return source["bot_task"].get("kind", "")
     if source.get("analysis"):
-        return "analysis"
+        return "glaucoma" if source["analysis"].get("options", {}).get("modules") == ["glaucoma"] else "analysis"
     if source.get("workflow"):
         return state.data.get("kind", "")
     return "reclassify"

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>青光眼分析 · VGHKS</title>
+<link rel="stylesheet" href="/clinical-ui.css">
+<link rel="stylesheet" href="/retina-shell.css">
+<link rel="stylesheet" href="/retina.css">
+<link rel="stylesheet" href="/retina-gallery.css">
+<link rel="stylesheet" href="/glaucoma.css">
+<link rel="stylesheet" href="/clinical-time-window.css">
+<link rel="stylesheet" href="/glaucoma-trend.css">
+<script defer src="/local-session.js"></script>
+<script defer src="/clinical-ui.js"></script>
+<script defer src="/soap-view.js"></script>
+<script defer src="/file-compare.js"></script>
+<script defer src="/clinical-image-viewer.js"></script>
+<script defer src="/clinical-timeline.js"></script>
+<script defer src="/clinical-time-window.js"></script>
+<script defer src="/clinical-export.js"></script>
+<script defer src="/glaucoma-trend.js"></script>
+<script defer src="/glaucoma-export.js"></script>
+<script defer src="/glaucoma-events.js"></script>
+<script defer src="/glaucoma.js"></script>
+</head>
+<body>
+<div id="r-layout" class="patient-workspace has-patients">
+ <aside id="r-patients" class="patient-rail" aria-label="病人清單">
+  <header class="patient-rail-header">
+   <div class="r-rail-title">
+    <h2 class="patient-rail-title">病人清單</h2>
+    <div class="patient-rail-summary"><span id="r-count"></span><span id="r-selection-count" role="status"></span></div>
+   </div>
+   <input id="r-search" type="search" autocomplete="off" placeholder="姓名或病歷號" aria-label="搜尋病人">
+   <div id="r-patient-actions" class="patient-rail-actions" hidden>
+    <button id="r-handoff" aria-haspopup="dialog" disabled>送至進階工具</button>
+    <button id="r-clear-selection" aria-label="清除選取" disabled>清除</button>
+   </div>
+   <div id="r-queue" hidden><span role="status"></span><button id="r-queue-action"></button><progress aria-label="本次清單處理進度"></progress></div>
+   <span id="g-reason" role="status"></span>
+  </header>
+  <div id="r-rows" class="patient-rail-rows" role="list" aria-label="病人"></div>
+ </aside>
+ <button id="r-toggle" class="patient-rail-toggle" aria-controls="r-patients" aria-expanded="true" aria-label="收合病人清單"><span class="sidebar-arrow" aria-hidden="true"></span></button>
+ <div class="patient-workspace-main">
+  <header id="r-header">
+   <h1>青光眼分析</h1>
+   <div id="r-patient">
+    <button id="r-name" type="button" title="定位目前病人" aria-controls="r-patients" disabled>讀取中…</button>
+    <span id="r-facts"></span>
+   </div>
+   <span id="r-summary"></span><span id="r-partial" role="status" hidden></span>
+   <div class="r-group">
+    <button id="r-refresh" aria-haspopup="dialog" hidden>依區間補抓</button>
+   </div>
+  </header>
+  <main>
+   <div id="r-alert" class="problem" role="alert" hidden></div>
+   <div id="r-content">
+    <section class="rt" aria-label="青光眼分析">
+     <div id="g-toolbar" class="rt-tools" hidden>
+      <div class="rt-row rt-apart">
+       <div class="rt-row rt-switches">
+        <div class="rt-tabs" aria-label="青光眼分析檢視" role="tablist">
+         <button role="tab" class="rt-images-tab" id="g-timeline-tab" data-view="timeline" aria-controls="g-timeline">影像時間軸</button>
+         <button role="tab" class="rt-chart-tab" id="g-trend-tab" data-view="trend" aria-controls="g-trend">趨勢圖</button>
+        </div>
+        <div class="rt-eyes" role="group" aria-label="篩選眼別">
+         <button data-eye="OD" title="OD 右眼" aria-label="OD 右眼">OD</button>
+         <button data-eye="OS" title="OS 左眼" aria-label="OS 左眼">OS</button>
+         <button data-eye="OU" title="OU 雙眼" aria-label="OU 雙眼">OU</button>
+        </div>
+       </div>
+       <div class="rt-row rt-commands">
+        <button id="g-history" aria-haspopup="dialog" disabled>歷次病歷</button>
+        <button id="g-manual" aria-haspopup="dialog" hidden>手動紀錄</button>
+        <button id="g-add" aria-haspopup="dialog" hidden>新增事件</button>
+        <button id="g-filter" class="rt-settings-toggle" aria-expanded="false" aria-controls="g-filters">顯示設定</button>
+       </div>
+      </div>
+      <div id="g-output" class="rt-row rt-filter" hidden>
+       <div class="rt-row" id="g-controls">
+        <div id="g-limited" class="rt-range-applied" hidden>
+         <span></span><button class="rt-range-clear" aria-label="清除日期篩選">×</button>
+        </div>
+        <span id="g-scope" class="rt-sub"></span>
+        <button id="g-restore-dates" hidden>展開所有日期</button>
+        <button id="g-restore">展開所有欄</button>
+        <button id="g-expand" class="rt-expand-all">展開所有報告</button>
+       </div>
+       <div id="g-choices" class="rt-export">
+        <span id="g-count" role="status"></span>
+        <button id="g-all" class="rt-link" title="依目前展開的日期及欄位重設選取">全選</button>
+        <button id="g-clear" class="rt-link">清除</button>
+        <button id="g-export" class="rt-primary" aria-haspopup="dialog" disabled>輸出研討報告</button>
+       </div>
+      </div>
+      <form id="g-filters" class="rt-settings" hidden>
+       <div class="rt-display-range">
+        <div class="rt-row rt-apart"><strong>顯示區間</strong><span class="rt-sub">只篩選已下載的資料</span></div>
+        <div class="rt-range-fields">
+         <label class="rt-field">起始日<input type="date" name="start"></label>
+         <label class="rt-field">結束日<input type="date" name="end"></label>
+        </div>
+        <div class="rt-row">
+         <button type="button" id="g-recent">近 18 個月</button>
+         <button type="button" id="g-reset">全部歷史</button>
+        </div>
+        <span id="g-range-error" role="alert" hidden></span>
+       </div>
+       <div id="g-kinds">
+        <label class="rt-check"><input type="checkbox" value="images">只看有報告的日期</label>
+        <div class="rt-options" role="group" aria-label="時間軸欄位">
+         <label class="rt-check"><input type="checkbox" value="oct" checked>OCT</label>
+         <label class="rt-check"><input type="checkbox" value="vf" checked>VF</label>
+         <label class="rt-check"><input type="checkbox" value="color" checked>Color</label>
+         <label class="rt-check"><input type="checkbox" value="pachometry" checked>Pachometry</label>
+        </div>
+        <div class="rt-row">
+         <button type="button" id="g-dates" aria-haspopup="dialog">顯示日期</button>
+         <button type="button" id="g-sort" title="切換日期排序">新到舊</button>
+        </div>
+       </div>
+      </form>
+     </div>
+     <div id="g-saved" class="rt-sub" role="status" hidden></div>
+     <div id="g-issues" class="rt-alert" role="status"></div>
+     <section id="g-timeline" class="rt-timeline" role="tabpanel" tabindex="0" aria-labelledby="g-timeline-tab"></section>
+    </section>
+    <section id="g-trend" role="tabpanel" tabindex="0" aria-labelledby="g-trend-tab" hidden></section>
+   </div>
+  </main>
+ </div>
+</div>
+<div class="rt">
+ <dialog id="g-source" class="rt-modal" aria-labelledby="g-title">
+  <header class="rt-row rt-apart rt-dialog-head"><h3 id="g-title"></h3><button id="g-close" class="rt-close" aria-label="關閉">×</button></header>
+  <div id="g-body" class="rt-body"></div>
+ </dialog>
+</div>
+<template id="g-editor">
+ <form class="g-editor" autocomplete="off">
+  <fieldset>
+   <div class="g-event-types">
+    <label><input type="radio" name="type" value="medication" checked>藥物</label>
+    <label><input type="radio" name="type" value="surgery">手術／處置</label>
+   </div>
+   <div class="g-editor-fields">
+    <label><span class="g-date-label">開始日期</span><input type="date" name="date" min="1912-01-01" required></label>
+    <label data-med>結束日期（可留空）<input type="date" name="end"></label>
+    <label data-med class="g-wide">藥名<input name="drug" maxlength="80" list="g-products" placeholder="選擇藥品或輸入品名" required></label>
+    <datalist id="g-products"></datalist>
+    <label data-op>手術／處置
+     <select name="kind">
+      <option value="iridotomy">Iridotomy</option><option value="trabeculectomy">Trabeculectomy</option><option value="other">其他</option>
+     </select>
+    </label>
+    <label class="g-wide" data-other>手術／處置名稱<input name="label" maxlength="80"></label>
+    <label>眼別
+     <select name="eye">
+      <option value="">未指定</option><option value="OD">OD 右眼</option><option value="OS">OS 左眼</option><option value="OU">OU 雙眼</option>
+     </select>
+    </label>
+    <label data-med>頻率（可留空）<input name="frequency" maxlength="40" placeholder="依原處方填寫"></label>
+    <div data-med class="g-wide g-rx-options">
+     <label class="rt-check"><input type="checkbox" name="oral">口服</label>
+     <span class="g-known rt-sub" role="status"></span>
+     <div class="g-mechanisms">
+      <label>藥物機轉<select name="first"></select></label>
+      <label>第二機轉（複方）<select name="second"></select></label>
+     </div>
+    </div>
+    <label class="g-wide">備註（僅供核對）<textarea name="detail" rows="2" maxlength="500"></textarea></label>
+   </div>
+   <p class="rt-sub g-event-hint"></p>
+   <div class="g-delete" hidden>
+    <strong>確認刪除這筆手動紀錄？</strong>
+    <button type="button" data-keep>保留</button><button type="button" data-confirm>確認刪除</button>
+   </div>
+   <div class="g-editor-actions">
+    <button type="button" data-delete>刪除</button>
+    <button type="button" data-cancel>取消</button><button class="rt-primary" type="submit">儲存</button>
+   </div>
+  </fieldset>
+  <p class="g-editor-error" role="alert" hidden></p>
+ </form>
+</template>
+<dialog id="r-range" aria-labelledby="r-range-title">
+ <form>
+  <fieldset>
+   <header><h2 id="r-range-title">補抓院內資料</h2><span id="r-range-person"></span><button type="button" id="r-range-close" aria-label="關閉">×</button></header>
+   <div class="r-range-body">
+    <div class="r-range-presets">
+     <button type="button" data-months="18">近 18 個月</button><button type="button" data-months="36">近 3 年</button>
+     <button type="button" data-months="60">近 5 年</button><button type="button" data-months="0">全部歷史</button>
+    </div>
+    <div class="r-range-dates">
+     <label>起始日<input type="date" name="start" min="1912-01-01" required></label>
+     <label>結束日<input type="date" name="end" min="1912-01-01" required></label>
+    </div>
+    <p>僅更新這位病人的眼科門診、藥囑、數值、四類報告及眼科手術清單。已保存的其他日期仍可檢閱。</p>
+    <p id="r-range-warning" hidden>全部歷史可能需要較長時間。</p>
+    <p id="r-range-error" role="alert"></p>
+   </div>
+   <footer><button type="button" id="r-range-cancel">取消</button><button class="r-strong">開始補抓</button></footer>
+  </fieldset>
+ </form>
+</dialog>
+</body>
+</html>

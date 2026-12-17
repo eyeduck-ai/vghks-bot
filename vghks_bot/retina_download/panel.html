@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>視網膜資料下載 · VGHKS</title>
+<title>病歷資料下載 · VGHKS</title>
 <style>
 :root {
   --ink:#1c342b; --muted:#52665c; --edge:#d7e1d9; --outline:#879b8e;
@@ -58,6 +58,9 @@ main {padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);g
 #notice {border:1px solid #debbb0}
 #login {display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
 #login label {font-weight:600}
+#roster {display:grid;gap:10px}
+#roster textarea {display:block;width:100%;margin-top:5px;min-height:76px;font:inherit;color:inherit;padding:7px 10px;resize:vertical;border:1px solid var(--outline);border-radius:7px}
+#roster label {font-weight:600}
 #login input {display:block;margin-top:4px;font-weight:400}
 #accessReason {display:block;width:100%;margin-top:5px}
 #accessPanel .line {margin-top:12px}
@@ -141,7 +144,7 @@ footer {display:grid;gap:7px}
         <rect width="64" height="64" rx="16" fill="#225c4d"/>
         <path d="M27 15l-6 34m22-34l-6 34M15 26h36M13 39h36" stroke="white" stroke-width="5"/>
       </svg>
-      <b>VGHKS</b><h1>視網膜資料下載</h1>
+      <b>VGHKS</b><h1 id="toolName">病歷資料下載</h1>
     </div>
     <button id="exit" disabled>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="M12 3v9M6 7a8 8 0 1 0 12 0"/></svg>
@@ -166,12 +169,23 @@ footer {display:grid;gap:7px}
       </div>
       <div class="line">
         <button id="pause" hidden>暫停</button>
+        <button id="editRoster" aria-controls="roster" hidden>修改名單</button>
         <button class="primary" id="resume" hidden>繼續作業</button>
         <button id="relogin" aria-controls="login" aria-expanded="false" hidden>重新登入補抓</button>
         <button class="primary" id="export" hidden>匯出未加密 ZIP</button>
       </div>
     </div>
     <progress id="working" aria-label="作業進行中" hidden></progress>
+    <form id="roster" method="post" autocomplete="off" hidden>
+      <label>本次病歷號
+        <textarea id="mrns" rows="3" spellcheck="false" autocomplete="off" maxlength="1024" required
+          placeholder="一行一個，也可以用空格或逗號分隔"></textarea>
+      </label>
+      <div class="line apart">
+        <small>限已獲授權的 1 至 20 位病人。單機檢閱器每包解壓後上限 8 GiB，影像多時請分批下載。</small>
+        <button class="primary" id="confirmRoster" type="submit">核對名單</button>
+      </div>
+    </form>
     <form id="login" method="post" autocomplete="off" hidden>
       <label>院內 Portal 帳號<input id="username" maxlength="80" required spellcheck="false" autocomplete="off" autocapitalize="none"></label>
       <label>密碼<input id="password" type="password" maxlength="512" autocomplete="off" required></label>
@@ -193,6 +207,7 @@ footer {display:grid;gap:7px}
       <div class="line apart">
         <input type="search" id="filter" placeholder="搜尋檢查名稱" aria-label="搜尋檢查名稱" autocomplete="off">
         <div class="line">
+          <button id="selectAll" hidden>全選眼科醫囑</button>
           <button id="defaults">恢復預設</button>
           <button id="clear">清除勾選</button>
         </div>
@@ -215,7 +230,14 @@ footer {display:grid;gap:7px}
       <span class="muted">逐筆查詢，每次間隔 2–4 秒</span>
     </div>
     <table aria-labelledby="cohortTitle">
-      <thead><tr><th scope="col">病歷號</th><th scope="col">就診</th><th scope="col">SOAP</th><th scope="col">數值</th><th scope="col">醫囑</th><th scope="col">影像</th><th scope="col">PDF</th><th scope="col">手術</th><th scope="col">審查</th><th scope="col">缺漏</th><th scope="col">進度</th></tr></thead>
+      <thead><tr>
+        <th scope="col">病歷號</th>
+        <th scope="col" data-count="visits">就診</th><th scope="col" data-count="soap">SOAP</th>
+        <th scope="col" data-count="numeric">數值</th><th scope="col" data-count="orders">醫囑</th>
+        <th scope="col" data-count="images">影像</th><th scope="col" data-count="pdfs">PDF</th>
+        <th scope="col" data-count="surgeries">手術</th><th scope="col" data-count="reviews">審查</th>
+        <th scope="col" data-count="issues">缺漏</th><th scope="col">進度</th>
+      </tr></thead>
       <tbody id="patients"></tbody>
     </table>
     <div id="problems" aria-label="各病人缺漏明細"></div>
@@ -226,7 +248,7 @@ footer {display:grid;gap:7px}
     </div>
   </section>
   <footer>
-    <p>固定收集歷年眼科門診 SOAP、數值、醫囑清單、IVI 手術及審查資料。掃描後可加選檢查附件。</p>
+    <p id="scope"></p>
     <p class="caution"><strong>ZIP 未加密</strong>本機資料及壓縮檔含可識別的病歷，請僅在獲授權的環境保存和移轉。</p>
     <p id="location" hidden>儲存位置　<span id="folder"></span></p>
   </footer>
@@ -249,10 +271,9 @@ footer {display:grid;gap:7px}
     done: [3, "ZIP 已匯出"],
     error: [0, "作業中斷，請重新登入"]
   };
-  const counts = ["visits","soap","numeric","orders","images","pdfs","surgeries","reviews","issues"];
-  const buttons = ["start","pause","resume","download","export","exit","relogin"];
+  const buttons = ["start","pause","resume","download","export","exit","relogin","confirmRoster","editRoster"];
   let phase = "", step = 0, pending = false, timer, revision = 0;
-  let optionKey = "", patientKey = "", entries = [], access = null;
+  let optionKey = "", patientKey = "", entries = [], access = null, editing = false;
   const disclosures = new Map();
 
   function show(id, visible) {
@@ -298,6 +319,9 @@ footer {display:grid;gap:7px}
     const key = JSON.stringify([state.phase === "idle", state.patients]);
     if (key === patientKey) return;
     patientKey = key;
+    const header = byId("cohort").querySelector("thead");
+    if (state.glaucoma) header.querySelector('[data-count="reviews"]')?.remove();
+    const counts = header.querySelectorAll("[data-count]");
     const rows = state.patients.map(patient => {
       const tr = document.createElement("tr");
       const mrn = document.createElement("th");
@@ -309,9 +333,10 @@ footer {display:grid;gap:7px}
         mrn.append(span);
       }
       tr.append(mrn);
-      counts.forEach((field, index) => {
+      counts.forEach(column => {
+        const field = column.dataset.count;
         const td = tr.insertCell();
-        td.dataset.title = byId("cohort").querySelector("thead tr").cells[index + 1].textContent;
+        td.dataset.title = column.textContent;
         td.textContent = state.phase === "idle" ? "—" : patient[field] ?? "—";
         if (field === "issues" && patient[field] > 0) td.className = "missing";
       });
@@ -364,7 +389,7 @@ footer {display:grid;gap:7px}
     const total = chosen.reduce((sum, item) => sum + item.count, 0);
     text("selected", chosen.length ? "已選 " + chosen.length + " 項檢查，共 " + total + " 筆醫囑" : "僅下載固定資料");
   }
-  function renderOptions(options) {
+  function renderOptions(options, glaucoma) {
     // Keep unsent selections and keyboard focus intact when the next state arrives.
     const key = JSON.stringify(options);
     if (key === optionKey) return;
@@ -375,7 +400,8 @@ footer {display:grid;gap:7px}
       const input = document.createElement("input");
       input.type = "checkbox";
       input.value = item.name;
-      input.checked = input.defaultChecked = !!item.selected;
+      input.defaultChecked = !!item.selected;
+      input.checked = glaucoma || input.defaultChecked;
       const name = document.createElement("span");
       name.textContent = item.name;
       const count = document.createElement("small");
@@ -397,6 +423,26 @@ footer {display:grid;gap:7px}
       else li.removeAttribute("aria-current");
     });
     const active = phase === "scan" || phase === "download";
+    if (state.glaucoma) {
+      text("toolName", "青光眼資料下載");
+      text("scope", "收集所有可見的眼科門診 SOAP 與藥囑、數值、醫囑清單及眼科手術。預設全選眼科報告與附件，下載前可改為只選 OCT、VF、Color、Pachometry。取得的原始資料請留在授權環境。");
+      text("defaults", "只選 OCT、VF、Color、Pachometry");
+    } else {
+      text("toolName", "視網膜資料下載");
+      text("scope", "固定收集歷年眼科門診 SOAP、數值、醫囑清單、IVI 手術及審查資料。掃描後可加選檢查附件。");
+    }
+    document.title = byId("toolName").textContent + " · VGHKS";
+    show("selectAll", !!state.glaucoma);
+    if (state.editable && phase === "idle") {
+      const input = !state.patients.length || editing;
+      show("roster", input);
+      show("editRoster", !input);
+      show("login", !input);
+      show("cohort", !input);
+    } else {
+      show("roster", false);
+      show("editRoster", false);
+    }
     show("demo", state.demo);
     show("working", active || phase === "export");
     show("pause", active);
@@ -406,14 +452,15 @@ footer {display:grid;gap:7px}
     show("choose", phase === "choose");
     renderAccess(phase === "access" ? state.access : null);
     if (changed) {
-      show("login", phase === "idle" || phase === "error");
+      if (!state.editable || phase !== "idle") show("login", phase === "idle" || phase === "error");
       if (state.demo) byId("username").value = byId("password").value = "demo";
       byId("relogin").setAttribute("aria-expanded","false");
       if (phase !== "choose") optionKey = "";
     }
-    text("heading", phases[phase][1]);
+    text("heading", state.editable && phase === "idle" ? byId("roster").hidden ?
+      "請核對下方 " + state.patients.length + " 位病人，再登入掃描" : "指定本次下載的病人" : phases[phase][1]);
     text("message", state.message || "");
-    show("message", !!state.message);
+    show("message", !!state.message && !editing);
     byId("status").classList.toggle("failed", phase === "error");
     text("folder", state.folder || "");
     show("location", !!state.folder);
@@ -422,7 +469,7 @@ footer {display:grid;gap:7px}
     for (const field of ["requests","cached","issues"]) text(field, state[field] ?? 0);
     byId("issues").classList.toggle("missing", state.issues > 0);
     renderPatients(state);
-    if (phase === "choose") renderOptions(state.options);
+    if (phase === "choose") renderOptions(state.options, state.glaucoma);
   }
   function endSession(message) {
     token = "";
@@ -467,6 +514,7 @@ footer {display:grid;gap:7px}
         notice("");
         delete byId("notice").dataset.connection;
       }
+      if (action === "roster") editing = false;
       render(body);
     } catch {
       if (ticket !== revision) return;
@@ -479,6 +527,17 @@ footer {display:grid;gap:7px}
       }
     }
   }
+  byId("roster").onsubmit = event => {
+    event.preventDefault();
+    request("roster", {mrns:byId("mrns").value});
+  };
+  byId("editRoster").onclick = () => {
+    editing = true;
+    byId("password").value = "";
+    byId("mrns").value = [...byId("patients").rows].map(row=>row.cells[0].textContent).join("\n");
+    show("roster", true);show("login", false);show("editRoster", false);show("cohort", false);
+    byId("mrns").focus();
+  };
   byId("login").addEventListener("submit", event => {
     event.preventDefault();
     const username = byId("username").value.trim();
@@ -507,10 +566,10 @@ footer {display:grid;gap:7px}
   byId("skipAccess").onclick = () => {
     if (access) request("access", {id:access.id, code:""});
   };
-  for (const action of ["defaults","clear"]) {
+  for (const action of ["defaults","clear","selectAll"]) {
     byId(action).onclick = () => {
       byId("filter").value = "";
-      entries.forEach(({input}) => {input.checked = action === "defaults" && input.defaultChecked;});
+      entries.forEach(({input}) => {input.checked = action === "selectAll" || action === "defaults" && input.defaultChecked;});
       updateOptions();
     };
   }

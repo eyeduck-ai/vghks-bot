@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hant" data-density="compact">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>眼科分析 · VGHKS-bot 離線版</title>
+ <link rel="icon" href="/favicon.svg">
+ <link rel="stylesheet" href="/bot.css">
+ <link rel="stylesheet" href="/app-design.css">
+ <link rel="stylesheet" href="/workspace-shell.css">
+ <link rel="stylesheet" href="/workspace-content.css">
+ <script src="/workspace-sidebar.js" defer></script>
+ <link rel="stylesheet" href="/clinical-ui.css">
+ <link rel="stylesheet" href="/file-compare.css">
+ <link rel="stylesheet" href="/utility-dock.css">
+ <script src="/local-session.js" defer></script>
+ <script src="/clinical-ui.js" defer></script>
+ <script src="/utility-dock.js" defer></script>
+ <script src="/file-compare.js" defer></script>
+ <script src="/glaucoma-workspace.js" defer></script>
+</head>
+<body class="module-workspace">
+<a class="skip" href="#content">跳到主要內容</a>
+<div id="shell" class="shell">
+ <aside id="featureSidebar" class="sidebar" aria-label="功能面板">
+  <header class="workspace-brand">
+   <span class="workspace-wordmark"><img src="/favicon.svg" width="30" height="30" alt=""> <span>VGHKS<span>-bot</span></span></span>
+   <small class="app-version">離線版</small>
+  </header>
+  <div class="offline-source">
+   <span class="workspace-account-identity">本機資料</span>
+   <span class="pill offline">原檔唯讀</span>
+  </div>
+  <nav class="workspace-navigation" aria-label="工作區功能">
+   <section class="workspace-nav-group workspace-nav-outpatient" aria-labelledby="outpatientNavTitle">
+    <h2 id="outpatientNavTitle">門診系統</h2>
+    <div class="workspace-nav-items">
+     <button type="button" id="openArchive" class="workspace-nav-button" disabled>開啟本機 ZIP</button>
+     <div class="workspace-nav-tools" role="group" aria-labelledby="advancedNavTitle">
+      <h3 id="advancedNavTitle">進階工具</h3>
+      <div class="workspace-nav-items">
+       <button type="button" data-tool="retina" class="workspace-nav-button" aria-controls="retinaFrame" hidden>IVI 分析</button>
+       <button type="button" data-tool="glaucoma" aria-controls="moduleFrame" class="workspace-nav-button active" aria-current="page">青光眼分析</button>
+      </div>
+     </div>
+    </div>
+   </section>
+  </nav>
+  <div class="workspace-commands" role="group" aria-label="程式操作">
+   <button id="exit" type="button" class="app-command app-command--danger" disabled>
+    <svg class="app-command-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+    結束程式
+   </button>
+  </div>
+ </aside>
+ <button id="sidebarCollapse" type="button" class="sidebar-toggle" aria-controls="featureSidebar" aria-expanded="true" aria-label="收合功能面板" title="收合功能面板"><span class="sidebar-arrow" aria-hidden="true"></span><span class="workspace-sidebar-toggle-label" aria-hidden="true">收合功能面板</span></button>
+ <div id="sidebarRestore" class="sidebar-restore" hidden><button id="sidebarExpand" type="button" class="sidebar-toggle" aria-controls="featureSidebar" aria-expanded="false" aria-label="展開功能面板" title="展開功能面板"><span class="sidebar-arrow" aria-hidden="true"></span><span class="workspace-sidebar-toggle-label" aria-hidden="true">展開功能面板</span></button></div>
+ <div class="main-shell">
+  <main id="content" tabindex="-1">
+   <section id="toolSourcePanel" class="tool-source setup-collapsed" aria-label="工具病人來源">
+    <div class="tool-heading">
+     <h1 id="toolWorkspaceTitle"><span id="toolWorkspaceLabel">青光眼分析</span></h1>
+     <span id="toolSelectedCount" class="muted" role="status"></span>
+     <p id="toolRunSummary" role="status" class="caption">正在讀取本機資料…</p>
+     <div class="tool-heading-actions">
+      <button id="switchAnalysis" type="button" hidden>切換至 IVI 分析</button>
+      <button id="chooseZip" type="button" disabled>開啟 ZIP</button>
+      <button id="toolEditSetup" type="button" class="icon-button" aria-label="定位目前病人" title="定位目前病人" disabled>
+       <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8A4 4 0 0 0 9 3M17 4a4 4 0 0 1 0 7M22 21v-2a4 4 0 0 0-3-4"/></svg>
+      </button>
+     </div>
+    </div>
+   </section>
+   <section id="modulePage" class="page module-page">
+    <iframe id="moduleFrame" title="青光眼分析"></iframe>
+    <iframe id="retinaFrame" title="IVI 分析" hidden></iframe>
+   </section>
+  </main>
+ </div>
+</div>
+</body>
+</html>

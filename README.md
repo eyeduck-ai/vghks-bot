@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml/badge.svg)](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml)
 
-VGHKS 院內系統的 Windows 本機工作台。版本 **6.25.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
+VGHKS 院內系統的 Windows 本機工作台。版本 **6.38.0**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
 
 ## 下載與更新
 
@@ -18,6 +18,7 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.25.0**，提供門診
 | --- | --- |
 | 看診、轉送病人、白內障、PACS、資料庫與排錯 | [操作指南](docs/USER_GUIDE.md) · [匯出效能紀錄](docs/USER_GUIDE.md#效能紀錄) |
 | 查看時間軸、趨勢圖、核對注射與匯出病程 | [IVI 分析](docs/RETINA_ANALYSIS.md) · [研究下載器](docs/RETINA_ANALYSIS.md#研究下載器) |
+| 對照眼壓、視力、藥物處方與視野影像 | [青光眼分析](docs/USER_GUIDE.md#青光眼分析) · [院內下載與單機檢閱](docs/USER_GUIDE.md#青光眼院內下載與單機檢閱) |
 | 設定 Google 刀表、更新、協作及封存 | [刀表同步](docs/SHEET_SYNC.md) · [服務帳戶設定](docs/SHEET_SYNC.md#服務帳戶設定) |
 | 新增進階工具、共用資料、接入排程與介面 | [進階工具開發指南](docs/ADVANCED_TOOLS.md) · [IVI 整合經驗](docs/ADVANCED_TOOLS.md#ivi-整合經驗) |
 | 開發環境、測試、效能判讀、打包與發布 | [開發指南](docs/DEVELOPMENT.md) · [版本紀錄](CHANGELOG.md) |

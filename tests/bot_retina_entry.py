@@ -35,7 +35,8 @@ def prepare(app, folder):
 
     key = app.login({"username": "TEST", "password": "synthetic", "remember": True})["account"]["id"]
     work = app.workspace(key)
-    profiles = [{"mrn": mrn, "name": f"合成病人{i}"} for i, mrn in enumerate((FIRST, SECOND), 1)]
+    profiles = [{"mrn": FIRST, "name": "合成病人1", "age": "54", "sex": "女"},
+                {"mrn": SECOND, "name": "合成病人2", "age": "68", "sex": "男"}]
     for member in profiles:
         work.review.db.save("profile", {**member, "id": member["mrn"], "status": "resolved"})
     work.review.db.save("draft", {"id": "current", "manual": profiles})
@@ -147,7 +148,7 @@ def check_handoff(page, queue, preview):
     expect(dialog).to_be_visible()
     expect(page.locator("#handoffPatient")).to_contain_text("2 位")
     assert page.locator("#handoffModule option").evaluate_all(
-        "options => options.map(o => o.value)") == ["review", "cataract", "surgery"]
+        "options => options.map(o => o.value)") == ["review", "cataract", "glaucoma", "surgery"]
     page.locator("#handoffModule").select_option("cataract")
     with page.expect_response("**/tools/handoff") as saved:
         page.locator("#handoffAdd").click()
@@ -279,6 +280,10 @@ def check_progressive(page, frame, queue, preview):
         item.update(revision=1)
         expect(frame.locator("#r-partial")).to_be_visible()
         expect(frame.locator(".rt-range-applied")).to_have_count(0)  # Keep the user's all-history choice.
+        expect(frame.locator(".rt-fold-report")).to_have_count(0)
+        controls = frame.locator(".rt-filter")
+        expect(controls.get_by_role("button", name="展開所有欄", exact=True)).to_be_visible()
+        expect(controls.get_by_role("button", name="展開所有報告", exact=True)).to_be_enabled()
         card = frame.locator('.rt-report:has(.rt-pages)').first
         turn = card.locator(".rt-next")
         turn.click()
@@ -300,6 +305,22 @@ def check_progressive(page, frame, queue, preview):
         assert frame.locator(".rt-scroll").evaluate("el => el.scrollLeft") == 68
         card.evaluate("el => window.scrollTo(0, 0)")
         frame.locator(".rt-scroll").evaluate("el => el.scrollLeft=0")
+        # The visible report days follow the chosen columns. Keep explicit picks
+        # from dates with only VA, and unpicked images, across the filter.
+        only_va = frame.locator('input[data-item="va1"]')
+        only_va.uncheck()
+        only_va.check()
+        frame.get_by_role("button", name="顯示設定", exact=True).click()
+        reports_only = frame.get_by_role("checkbox", name="只看有報告的日期")
+        reports_only.check()
+        expect(frame.locator(".rt-day")).to_have_count(2)
+        expect(only_va).to_have_count(0)
+        expect(frame.locator(".rt-export")).to_contain_text("含隱藏 1")
+        expect(check).not_to_be_checked()
+        reports_only.uncheck()
+        expect(only_va).to_be_checked()
+        expect(check).not_to_be_checked()
+        frame.get_by_role("button", name="顯示設定", exact=True).click()
     finally:
         page.unroute(queue.url + "read", partial)
 
@@ -661,6 +682,16 @@ def check_frame(page, key, selected, queue, preview=None):
     if selected[0] == FIRST:
         expect(frame.locator(".rt-day")).to_have_count(0)
         expect(picker).to_contain_text("合成病人1")
+        expect(picker.locator(".patient-age-young")).to_have_text("年齡 54 歲")
+        expect(picker).to_contain_text("性別 女")
+        # Use an isolated clipboard stub. Do not change the desktop clipboard.
+        picker.evaluate("""() => {Object.defineProperty(navigator, 'clipboard', {configurable:true,
+            value:{writeText:async text => {window.copiedMrn=text;}}});}""")
+        copy = picker.get_by_role("button", name=f"複製病歷號 {FIRST}")
+        copy.click()
+        expect(picker.get_by_role("status")).to_have_text("已複製病歷號")
+        assert picker.evaluate("() => window.copiedMrn") == FIRST
+        expect(copy).to_be_focused()
         frame.locator("#r-search").fill("合成病人2")
         expect(frame.locator("#r-rows button")).to_have_count(1)
         frame.locator("#r-search").fill("")
@@ -669,6 +700,8 @@ def check_frame(page, key, selected, queue, preview=None):
         frame.locator("#r-local").click()
         patient(frame, "DEMO3").click()
         expect(picker).to_contain_text("DEMO3")
+        expect(picker).to_contain_text("年齡 未提供")
+        expect(picker).to_contain_text("性別 未提供")
         expect(frame.locator("#r-refresh")).to_be_hidden()
         expect(frame.locator("#r-today")).to_be_hidden()
         assert queue.calls == calls
@@ -676,6 +709,8 @@ def check_frame(page, key, selected, queue, preview=None):
         with page.expect_response(queue.url + "queue"):
             patient(frame, SECOND).click()
         expect(picker).to_contain_text("合成病人2")
+        expect(picker).to_contain_text("年齡 68 歲")
+        expect(picker).to_contain_text("性別 男")
         expect(frame.locator("#r-refresh")).to_be_visible()
         assert queue.calls == [*calls, ("select", SECOND)]  # Server decides whether today's images are stale.
     expect(frame.locator('.rt-column-head[data-eye="OD"]').first).to_be_visible()
@@ -772,7 +807,7 @@ def check_layout(page, iframe, mode, preview):
                 assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
                 dialog.locator("#r-range-close").click()
                 expect(dialog).to_be_hidden()
-            frame.locator("#r-patient").click()
+            frame.locator("#r-name").click()
             expect(patient(frame, SECOND)).to_be_focused()
             patient(frame, SECOND).click()
             expect(frame.locator("#r-patients")).to_be_hidden()
@@ -803,10 +838,18 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     picker = frame.locator("#r-patient")
     expect(picker).to_contain_text(FIRST)
     expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
+    picker.evaluate("""() => {Object.defineProperty(navigator, 'clipboard', {configurable:true, value:null});}""")
+    picker.get_by_role("button", name=f"複製病歷號 {FIRST}").click()
+    fallback = picker.get_by_role("textbox", name="病歷號，請手動複製")
+    expect(fallback).to_have_value(FIRST)
+    expect(fallback).to_be_focused()
+    assert fallback.evaluate("el => el.readOnly && !el.selectionStart && el.selectionEnd===el.value.length")
     frame.locator("#r-toggle").click()
     page.locator("#toolEditSetup").click()
     expect(patient(frame, FIRST)).to_be_focused()
     patient(frame, SECOND).click()
+    expect(fallback).to_have_count(0)
+    expect(picker.get_by_role("button", name=f"複製病歷號 {SECOND}")).to_be_visible()
     expect(frame.locator(".rt-day")).to_have_count(2)
     # Synthetic recognition assigns the same OD/OS layout as the main workspace.
     frame.get_by_role("button", name="影像辨識", exact=True).click()

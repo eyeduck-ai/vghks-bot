@@ -122,8 +122,8 @@ window.FileCompare = (() => {
   function sendState(frame, error = "") {
     frame?.contentWindow?.postMessage({type:"bot:compare-state", account, mrn, count:items.length,
       digests:items.map(item => item.digest),
-      items:items.map(({digest, mime, name, source, date, zoom, fit, fileIndex, fileCount, selectionOrder, reportId}) =>
-        ({digest, mime, name, source, date, zoom, fit, fileIndex, fileCount, selectionOrder, reportId})),
+      items:items.map(({digest, mime, name, source, date, zoom, fit, fileIndex, fileCount, selectionOrder, reportId, glaucoma}) =>
+        ({digest, mime, name, source, date, zoom, fit, fileIndex, fileCount, selectionOrder, reportId, glaucoma})),
       limit, error}, location.origin);
   }
   function receive(event, expectedFrame, activeAccount) {
@@ -480,7 +480,9 @@ window.FileCompare = (() => {
     const scroll = make("div", undefined, "file-compare-scroll");
     const path = location.pathname === "/tools" && !new URLSearchParams(location.search).has("account")
       ? `/api/analysis/asset?id=${item.digest}` : `/api/accounts/${item.account}/analysis/asset?id=${item.digest}`;
-    const url = window.LocalSession.resourceURL(path);
+    const scope = item.glaucoma ? "&" + new URLSearchParams({glaucoma:"1", context:item.glaucoma.context,
+      cohort_id:item.glaucoma.cohort, mrn:item.mrn, report_id:item.reportId}) : "";
+    const url = window.LocalSession.resourceURL(path + scope);
     const documentNode = make(pdf ? "iframe" : "img");
     documentNode.src = pdf ? ClinicalUI.pdfURL(url) : url;
     documentNode.title = name.title;

@@ -367,7 +367,7 @@ class BotTests(unittest.TestCase):
                     code, headers, _ = request(path + suffix + "v=" + __version__)
                     self.assertEqual(code, 200, path)
                     self.assertEqual(headers["Cache-Control"], "no-store", path)
-                for module in ("cataract", "retina", "surgery"):
+                for module in ("cataract", "retina", "glaucoma", "surgery"):
                     code, headers, body = request(f"/tools?account={self.key}&module={module}")
                     self.assertEqual(code, 200)
                     self.assertEqual(headers["Cache-Control"], "no-store")

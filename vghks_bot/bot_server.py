@@ -155,6 +155,8 @@ class BotHandler(Handler):
                 if re.fullmatch(r"[a-f0-9]{32}", account):
                     if parse_qs(url.query).get("module") == ["retina"]:
                         body = (STATIC / "retina.html").read_bytes()
+                    elif parse_qs(url.query).get("module") == ["glaucoma"]:
+                        body = (STATIC / "glaucoma.html").read_bytes()
                     # Apply the embedded layout before deferred scripts or API reads.
                     body = body.replace(b"<body>", b'<body class="tool-embedded tool-starting">', 1)
             self.reply(200, body, mime=mime,
@@ -241,7 +243,8 @@ class BotHandler(Handler):
                     "/api/library/data/read", "/api/library/data/preview-delete",
                     "/api/reviews/results", "/api/reviews/history/read", "/api/reviews/history/export", "/api/reviews/notes/read", "/api/extensions/read", "/api/analysis/results", "/api/analysis/raw",
                     "/api/analysis/google", "/api/analysis/google/sources", "/api/analysis/cataract/status", "/api/analysis/surgery/candidates", "/api/analysis/surgery/history",
-                    "/api/analysis/cataract/biometry",
+                    "/api/analysis/cataract/biometry", "/api/analysis/glaucoma/status",
+                    "/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap", "/api/analysis/glaucoma/source",
                     "/api/analysis/export", "/api/analysis/export/read",
                     "/api/approvals/enter", "/api/approvals/overview", "/api/approvals/results", "/api/approvals/detail", "/api/approvals/tracking",
                     "/api/earnings/overview", "/api/earnings/detail", "/api/earnings/export",
@@ -251,6 +254,12 @@ class BotHandler(Handler):
                     "/api/sheet-sync/status", "/api/sheet-management/status"}
                 if root.read_only and local not in readonly_routes:
                     raise ValueError("目前是唯讀檢閱；請建立可編輯副本後操作。")
+                if local in {"/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap",
+                             "/api/analysis/glaucoma/source", "/api/analysis/glaucoma/save"}:
+                    from .glaucoma import handle
+
+                    self.reply(200, handle(workspace, local.rsplit("/", 1)[1], self.read_json()))
+                    return
                 if local == "/api/performance":
                     from .performance import overview
                     self.read_json()

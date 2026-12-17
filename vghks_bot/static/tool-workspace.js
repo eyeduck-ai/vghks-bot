@@ -1,6 +1,6 @@
 "use strict";
 window.ToolWorkspace=(()=>{
-  const names={review:"病歷檢閱",retina:"IVI 分析",cataract:"白內障術前分析",surgery:"刀表更新"};
+  const names={review:"病歷檢閱",retina:"IVI 分析",glaucoma:"青光眼分析",cataract:"白內障術前分析",surgery:"刀表更新"};
   const retrieval={cache:"重用已存病歷",refresh:"檢查新紀錄",force:"重新抓取全部病人"};
   let kind="review",states={},drafts={},loaded=false,group=null,generation=0,sourceRevision=0,moduleAdoption=0;
   let soapSetup=false,soapTask="",soapSetId="";
@@ -37,7 +37,14 @@ window.ToolWorkspace=(()=>{
   function beginSettings(){settingsDraft=settingValues();$("#tagSettings").open=false;render();}
   function commitSettings(){const changed=settingsDraft&&JSON.stringify(settingsDraft)!==JSON.stringify(settingValues());settingsDraft=null;if(changed&&activeTask){setupOpen=true;if(page==="review"){reviewSetupExpanded=true;updateReviewLayout();}void act(async()=>{await ensureMembers();render();});}render();}
   function cancelSettings(){if(settingsDraft){$("#departmentKeyword").value=settingsDraft.departmentKeyword;$("#soapMode").value=settingsDraft.soapMode;$("#forceReview").checked=settingsDraft.forceReview;settingsDraft=null;render();}}
+  let glaucomaView=null;
+  function glaucomaState(owner,cohort){
+    if(owner!==account||!cohort||$("#moduleFrame").dataset.cohort!==cohort)return {};
+    if(glaucomaView?.cohort!==cohort)glaucomaView={cohort,setId:group?.id};
+    return glaucomaView;
+  }
   function reset(){
+    glaucomaView=null;
     window.SheetSyncUI?.reset();
     generation++;sourceRevision++;moduleAdoption++;savedSequence++;clearTimeout(savedTimer);soapSetup=false;soapTask=soapSetId="";$("#toolSoapProgress").replaceChildren();$("#toolLaunchProgress").replaceChildren();
     kind="review";states={};drafts={};loaded=false;group=null;lookup.reset();lookupErrors.clear();
@@ -125,7 +132,8 @@ window.ToolWorkspace=(()=>{
     $("#toolSettingsSummary").hidden=!(isReview||kind==="surgery"&&soapSetup);
     $("#toolSettingsSummary").textContent=[$("#soapMode").value==="registration"?"該次門診的 SOAP":"最新 SOAP","科別含任一：「"+departmentKeywords().join("」、「")+"」",retrieval[$("#forceReview").checked?"force":"cache"]].join(" · ");
     $("#toolStart").textContent=isReview?(starting?"正在建立檢閱…":activeTask?"開始新檢閱":"開始檢閱"):"開啟"+names[kind];
-    $("#toolStart").disabled=starting||blocked||!count(group)||root.read_only||(isReview&&!work?.online);
+    const savedGlaucoma=kind==="glaucoma"&&group?.id;
+    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedGlaucoma)||(isReview&&!work?.online);
     $("#toolFetchSoap").hidden=kind!=="surgery";$("#toolFetchSoap").textContent=soapSetup?"開始取得／更新 SOAP":"取得／更新此集合 SOAP";
     $("#toolFetchSoap").disabled=starting||blocked||!count(group)||!work?.online||root.read_only;
     $("#toolRules").hidden=!(isReview||kind==="surgery"&&soapSetup);$("#toolRules").disabled=root.read_only;
@@ -147,8 +155,10 @@ window.ToolWorkspace=(()=>{
     if(selectedGroup)await save();if(revision!==generation)return;$("#moduleFrame").removeAttribute("src");showPage("tool");render();
   }
   async function adoptModule(id){
-    const revision=generation,source=sourceRevision,module=kind,sequence=++moduleAdoption,value=await api("/analysis/cohorts",{});if(revision!==generation||source!==sourceRevision||module!==kind||sequence!==moduleAdoption)return false;
-    const cohort=value.cohorts.find(c=>c.id===id);if(!cohort)return false;
+    const revision=generation,source=sourceRevision,module=kind,sequence=++moduleAdoption;
+    const cohort=module==="glaucoma" ? await api("/analysis/glaucoma/source",{cohort_id:id})
+      : (await api("/analysis/cohorts",{})).cohorts.find(c=>c.id===id);
+    if(!cohort||revision!==generation||source!==sourceRevision||module!==kind||sequence!==moduleAdoption)return false;
     sourceRevision++;starting=false;
     lookup.reset();lookupErrors.clear();group=(work.sets||[]).find(s=>s.id===cohort.source_set)||null;selectedSet=group;
     resultKind=kind;setupOpen=false;render();return true;
@@ -216,7 +226,8 @@ window.ToolWorkspace=(()=>{
     try{
       const selected=await ensureSavedGroup();if(!selected||revision!==generation||source!==sourceRevision||kind!==module)return;
       requireChecked();await save();if(revision!==generation||source!==sourceRevision||kind!==module||group?.id!==selected.id)return;requireChecked();if(module==="review")return await startReview();
-      const result=await api("/sets/cohort",{set_id:selected.id});if(revision!==generation||source!==sourceRevision||kind!==module||group?.id!==selected.id)return;requireChecked();await openModule(result.id,module);render();
+      const path=root.read_only&&module==="glaucoma"?"/analysis/glaucoma/source":"/sets/cohort";
+      const result=await api(path,{set_id:selected.id});if(revision!==generation||source!==sourceRevision||kind!==module||group?.id!==selected.id)return;requireChecked();await openModule(result.id,module);render();
     }finally{pending?.remove();if(revision===generation&&source===sourceRevision){starting=false;render();}}
   }
   async function poll(){
@@ -260,6 +271,13 @@ window.ToolWorkspace=(()=>{
     }
     if(value==="cataract"&&(!states.cataract?.cohort_id||states.cataract.cohort_id===$("#cataractFrame").dataset.cohort)&&
       await restoreCataract())return;
+    if(value==="glaucoma"&&glaucomaView&&!drafts.glaucoma&&glaucomaView.setId===states.glaucoma?.set_id&&
+      work?.sets?.some(s=>s.id===glaucomaView.setId&&count(s))&&
+      (!states.glaucoma?.cohort_id||states.glaucoma.cohort_id===glaucomaView.cohort)){
+      const source=glaucomaView.cohort;
+      await openModule(source,value);
+      if(kind===value&&resultKind===value)return;
+    }
     return open(value);
   }
   for(const button of $$("[data-tool]"))button.addEventListener("click",()=>act(()=>navigateTool(button.dataset.tool),button));
@@ -273,5 +291,5 @@ window.ToolWorkspace=(()=>{
   for(const id of ["toolEditSetup","toolHeadingToggle"])$("#"+id).addEventListener("click",event=>{event.stopPropagation();return act(toggleSetup);});
   $("#toolStartForm").addEventListener("submit",e=>{e.preventDefault();act(start);});$("#toolRules").addEventListener("click",openRules);
   $("#toolFetchSoap").addEventListener("click",()=>act(async()=>{if(starting)return;requireChecked();if(!soapSetup){soapSetup=true;render();}else{const revision=generation,source=sourceRevision;starting=true;render();try{await startReview(true);}finally{if(revision===generation&&source===sourceRevision){starting=false;render();}}}}));
-  return {reset,open,navigate:navigateTool,currentKind:()=>kind,activate,visibility,adoptReview,adoptModule,receivedHandoff,poll,watched:()=>soapTask?[soapTask]:[],refreshSettings:render,beginSettings,commitSettings,cancelSettings,queryOptions,refreshPatient};
+  return {reset,open,navigate:navigateTool,currentKind:()=>kind,activate,visibility,adoptReview,adoptModule,receivedHandoff,glaucomaState,poll,watched:()=>soapTask?[soapTask]:[],refreshSettings:render,beginSettings,commitSettings,cancelSettings,queryOptions,refreshPatient};
 })();

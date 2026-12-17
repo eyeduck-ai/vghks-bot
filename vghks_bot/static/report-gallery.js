@@ -4,7 +4,7 @@ window.ReportGallery=(()=>{
  const labels={pending:"等待下載",downloading:"下載中",ready:"已取得",failed:"未取得"};
  function element(tag,text,cls){const value=document.createElement(tag);if(text!==undefined)value.textContent=text;if(cls)value.className=cls;return value;}
  function button(label,run){const value=element("button",label,"attachment-control");value.type="button";value.addEventListener("click",run);return value;}
- function create({urlFor,identity}){
+ function create({urlFor,identity,initialDigest}){
   const root=element("section",undefined,"report-gallery"),sidebar=element("div",undefined,"report-gallery-sidebar"),rail=element("div",undefined,"report-gallery-rail"),main=element("div",undefined,"report-gallery-main");
   const heading=element("div",undefined,"report-gallery-heading"),title=element("strong"),tools=element("div",undefined,"attachment-toolbar"),viewport=element("div",undefined,"report-gallery-viewport"),notice=element("p",undefined,"caption report-gallery-notice");
   const header=element("div",undefined,"report-gallery-header dialog-toolbar");
@@ -210,6 +210,7 @@ window.ReportGallery=(()=>{
    }
    for(const [key,entry] of entries)if(!keys.has(key)){observer?.unobserve(entry.tile);release(entry);entry.tile.remove();entries.delete(key);positions.delete(key);}
    if(!entries.has(selected)){selected="";userSelected=false;}
+   if(!selected&&initialDigest&&entries.has(initialDigest)){selected=initialDigest;userSelected=true;}
    if(!selected||!userSelected&&!entries.get(selected)?.asset?.digest){savePosition();selected=[...entries.values()].find(entry=>entry.asset?.digest)?.key||entries.keys().next().value||"";}
    root.hidden=!entries.size;if(selected)show();else{selectedDigest=controlsKey="";clearOriginal();tools.replaceChildren();title.textContent="";}
    visibleFallback();

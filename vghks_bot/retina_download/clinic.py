@@ -7,7 +7,7 @@ from time import monotonic
 
 from vghks_sdk.models import NumericHistoryFilter, to_jsonable
 
-from ..analysis_numeric import iso_day
+from ..analysis_numeric import has_measurement_history, iso_day
 from ..resource_gaps import GapReport, retryable
 from ..settings import today
 from .archive import digest, filtered, visit_key
@@ -128,6 +128,7 @@ class ClinicPatient(Patient):
         self.reports = {}
         self.seen_orders = {}
         self.notes = {}
+        self.need_visit_numeric = True
         self.next_publish = 0
         self.first_image = True
         self.new_coverage = None
@@ -235,6 +236,18 @@ class ClinicPatient(Patient):
         self.payload["surgery"] = collect_surgery(self, in_range=lambda _: False)
         self.progress(surgeries=len(self.payload["surgery"]["records"]))
 
+    def _visit_numeric(self, case):
+        # A single encounter can supply years of VA. Leave skipped encounters
+        # untouched so a later explicit repair still reads its exact selector.
+        if not self.need_visit_numeric:
+            return
+        self._read_visit(case, "numeric")
+        report = self.notes[case.identity]["numeric"]
+        # A failed request already has its own issue/repair path. Do not
+        # multiply it by the number of older visits.
+        self.need_visit_numeric = report is not None and not has_measurement_history(
+            report, case.identity[3], self.day)
+
     def _recent_numeric(self, day):
         end = date.fromisoformat(self.day)
         # The single-encounter result already covers the visit. Only include
@@ -258,7 +271,7 @@ class ClinicPatient(Patient):
             self._surgery_titles()
         if cases:
             for case in cases:
-                self._read_visit(case, "numeric")
+                self._visit_numeric(case)
             if self.recent_only and (day < self.day or self.gap_after):
                 self._recent_numeric(self.gap_after or day)
             self._emit(force=True)
@@ -324,13 +337,14 @@ class ClinicPatient(Patient):
             self.reports[row["id"]] = row
 
     def _backfill(self, days, groups):
+        # Keep the independent eye index for delayed and non-visit readings.
         self.progress(status="補齊歷年視力")
         self.payload["numeric_history"] = self.read("history", "70", lambda: _history(self))
         self._emit()
         for day in days:
             for case in groups[day]:
                 self._read_visit(case, "soap")
-                self._read_visit(case, "numeric")
+                self._visit_numeric(case)
             self._emit()
             self._exams(day, groups[day])
             self._emit()

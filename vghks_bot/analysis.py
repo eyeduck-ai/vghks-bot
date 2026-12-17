@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import uuid
 from collections import Counter, deque
 from dataclasses import replace
@@ -47,8 +48,12 @@ class Analysis:
         self.google = self.sheets.google
         self.sheets.receipt_sources.append(self._marker_receipts)
         from .cataract_queue import CataractQueue
+        from .glaucoma_queue import GlaucomaQueue
 
+        self.prefetch_lock = threading.Lock()
         self.cataract_queue = CataractQueue(self)
+        self.glaucoma_queue = GlaucomaQueue(self)
+        self.eye_queues = (self.cataract_queue, self.glaucoma_queue)
         self.biometry = CataractBiometry(self)
 
     # Compatibility for callers that configure analysis clients in offline tests.
@@ -90,6 +95,8 @@ class Analysis:
             "cohorts/delete": self.delete_cohort, "start": self.start, "results": self.results,
             "raw": self.raw_data, "cataract/status": self.cataract_status,
             "cataract/queue": self.cataract_queue.handle,
+            "glaucoma/queue": self.glaucoma_queue.handle,
+            "glaucoma/status": self.glaucoma_queue.status,
             "cataract/biometry": self.biometry.handle,
             "delete": self.delete_data, "google": lambda _: self.google.public(),
             "google/save": self.google.save, "google/remove": lambda _: self.google.remove_key(),
@@ -251,19 +258,22 @@ class Analysis:
                         member["account_id"] = account.id
             cohort.update(name=name, updated_at=timestamp(),
                           members=[without_profile_contacts(member) for member in cohort["members"]])
-            saved = self.store.save_document("analysis_cohorts", cohort)
-            assignments = {member["mrn"]: member["account_id"] for member in saved["members"]}
+            assignments = {member["mrn"]: member["account_id"] for member in cohort["members"]}
             revoked = {mrn for mrn, account in previous.items() if mrn not in assignments or assignments[mrn] != account}
+            if revoked:
+                self.glaucoma_queue.check_removal(cohort["id"], revoked)
+            saved = self.store.save_document("analysis_cohorts", cohort)
             if revoked:
                 self.biometry.invalidate(mrns=revoked, cohort=saved["id"])
             return public_document(saved)
 
     def delete_cohort(self, values):
         key = identifier(values.get("id"))
-        with self.cataract_queue.condition, self.app.lock:
+        with self.cataract_queue.condition, self.glaucoma_queue.condition, self.app.lock:
             if any(r.get("cohort_id") == key and r.get("status") in ACTIVE for r in self.store.documents("analysis_runs")):
                 raise ValueError("請先停止此清單的分析。")
-            self.cataract_queue.discard(key)
+            for queue in self.eye_queues:
+                queue.discard(key)
             self.biometry.invalidate(cohort=key)
             with self.store.library.connect() as db:
                 db.execute("DELETE FROM analysis_cohorts WHERE id=?", (key,))
@@ -275,6 +285,8 @@ class Analysis:
         if not isinstance(modules, list) or not modules or any(m not in MODULES for m in modules):
             raise ValueError("請選擇分析模組。")
         result = {"modules": list(dict.fromkeys(modules))}
+        if "glaucoma" in result["modules"] and len(result["modules"]) != 1:
+            raise ValueError("青光眼分析需獨立執行。")
         for key in ("start", "end"):
             value = values.get(key, "")
             if not isinstance(value, str):
@@ -292,14 +304,14 @@ class Analysis:
             result[key] = values.get(key, False)
         if "mrn" in values:
             mrn = values["mrn"]
-            if result["modules"] != ["cataract"] or not isinstance(mrn, str) or not mrn.strip():
-                raise ValueError("僅白內障術前分析可指定單一病人。")
+            if result["modules"] not in (["cataract"], ["glaucoma"]) or not isinstance(mrn, str) or not mrn.strip():
+                raise ValueError("請在白內障術前分析或青光眼分析指定單一病人。")
             result["mrn"] = mrn.strip()
         return result
 
     def start(self, values, *, enqueue=True):
         if enqueue:
-            with self.app.lock, self.app.task_manager.admission():
+            with self.cataract_queue.condition, self.glaucoma_queue.condition, self.app.lock, self.app.task_manager.admission():
                 return self._start(values, enqueue=enqueue)
         return self._start(values, enqueue=enqueue)
 
@@ -330,6 +342,14 @@ class Analysis:
                     if (getattr(self.app, "account_id", None)
                             and cohort["members"][0]["account_id"] != self.app.account_id):
                         raise ValueError("此病人未指定給目前登入帳號。")
+            if options["modules"] == ["glaucoma"]:
+                if not self.glaucoma_queue.online() or not options.get("mrn"):
+                    raise ValueError("請從目前帳號的青光眼分析清單指定病人。")
+                # A resumed task is never proof that a member is still assigned.
+                member = self.cohort_member({"cohort_id": cohort["id"], "mrn": options["mrn"]})
+                if member.get("account_id") != self.app.account_id:
+                    raise ValueError("此病人未指定給目前登入帳號。")
+                cohort = {**cohort, "members": [member]}
             settings = {}
             for member in cohort["members"]:
                 account = self.app._account(member.get("account_id"))
@@ -341,7 +361,7 @@ class Analysis:
                               categories=[], message="等待分析…", cohort_id=cohort["id"],
                               modules=options["modules"],
                               name="／".join(MODULES[key]["name"] for key in options["modules"]),
-                              cataract_background=not enqueue)
+                              analysis_background=not enqueue)
             state.data["counts"].update(patients_total=len(cohort["members"]), analysis_cached=0, analysis_fetched=0)
             state.journal = self.app.store.create(state.snapshot(detail=False))
             run = {"id": run_id, "cohort_id": cohort["id"], "name": cohort["name"],
@@ -355,11 +375,18 @@ class Analysis:
             if not enqueue:
                 return state, self.app.settings, source
             if options.get("mrn"):
-                self.cataract_queue.invalidate(options["mrn"])
+                queue = self.glaucoma_queue if options["modules"] == ["glaucoma"] else self.cataract_queue
+                queue.invalidate(options["mrn"])
             self.app.queue.put((state, self.app.settings, source))
             return {"run_ids": [run_id]}
 
     def execute(self, state, source):
+        # Wait only for an in-flight prefetch read to reach its checkpoint.
+        # A queued manual analysis blocks new prefetch segments at admission.
+        with self.prefetch_lock:
+            self._execute(state, source)
+
+    def _execute(self, state, source):
         run = source["analysis"]
         state.update(status="running", stage="analysis", message="正在整理分析資料…")
         sessions = RunSessions(self.app.sdk_factory, state)
@@ -583,7 +610,7 @@ class Analysis:
     def _results(self, values):
         member = self.member(values)
         module = values.get("module", "retina")
-        if module not in MODULES:
+        if module not in MODULES or module == "glaucoma":
             raise ValueError("分析模組不正確。")
         start, end = values.get("start", ""), values.get("end", "")
         self.options({"modules": [module], "start": start, "end": end})

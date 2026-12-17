@@ -158,6 +158,28 @@ window.ClinicalUI = (() => {
     badge.textContent = "年齡 " + age;
     return badge;
   }
+  function patientFacts(container) {
+    // Keep the focused copy button (or selected manual fallback) during polling.
+    let signature, timer;
+    return patient => {
+      const key = JSON.stringify([patient?.mrn, patient?.birthday, patient?.age, patient?.sex]);
+      if (key === signature) return;
+      signature = key;
+      clearTimeout(timer);
+      container.replaceChildren();
+      if (!patient?.mrn) return;
+      const status = document.createElement("span"), sex = document.createElement("span");
+      status.setAttribute("role", "status");
+      const copy = mrnBadge(patient.mrn, message => {
+        if (!status.isConnected) return;
+        status.textContent = message;
+        clearTimeout(timer);
+        timer = setTimeout(() => {status.textContent = "";}, 4000);
+      });
+      sex.textContent = "性別 " + (String(patient.sex ?? "").trim() || "未提供");
+      container.append(copy, ageBadge(patient, {highlightBelow:55}), sex, status);
+    };
+  }
   function fileName(name, mime) {
     const ext = {"application/pdf":"pdf", "image/jpeg":"jpg", "image/png":"png", "image/gif":"gif"}[mime] || "txt";
     let safe = String(name || "報告").replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, "_").trim().replace(/[. ]+$/, "");
@@ -390,5 +412,5 @@ window.ClinicalUI = (() => {
     return area;
   }
   window.addEventListener("filecomparechange", syncComparison);
-  return {renderVersion, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
+  return {renderVersion, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, patientFacts, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
 })();

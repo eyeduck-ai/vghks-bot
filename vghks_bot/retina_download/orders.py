@@ -31,7 +31,7 @@ from vghks_sdk.models import (
 from vghks_sdk.order_status import classify_order_execution
 from vghks_sdk.parsing.assets import parse_binary_asset
 
-from ..analysis_numeric import iso_day
+from ..analysis_numeric import glaucoma_exam, iso_day
 from ..sdk_orders import pdf_reference
 from ..settings import today
 from . import shared_orders
@@ -62,11 +62,15 @@ def selection_key(name: str) -> str:
     return re.sub(r"[\s_,.()/-]+", " ", text).strip()
 
 
-def default_selected(name: str) -> bool:
+def default_selected(name: str, *, glaucoma=False) -> bool:
+    if glaucoma:
+        return bool(glaucoma_exam(name))
     return bool(_DEFAULT.search(selection_key(name)))
 
 
-def automatic(name: str) -> bool:
+def automatic(name: str, *, glaucoma=False) -> bool:
+    if glaucoma:
+        return False
     label = selection_key(name)
     return bool(_IVI.search(label) or _SURGERY.search(label))
 
@@ -118,7 +122,7 @@ def _match_attachment(item, owners):
     return None
 
 
-def _index(fetch, source, contexts, eye_ids, case=None, owners=None):
+def _index(fetch, source, contexts, eye_ids, case=None, owners=None, *, glaucoma=False):
     result = fetch()
     if not isinstance(result, list):
         raise ValueError("ORDER_INDEX_INVALID")
@@ -143,11 +147,11 @@ def _index(fetch, source, contexts, eye_ids, case=None, owners=None):
                     matched_id, item = match
             matches = contexts.get(_context(item), {})
             if len(matches) != 1:
-                if automatic(item.name) or default_selected(item.name):
+                if automatic(item.name, glaucoma=glaucoma) or default_selected(item.name, glaucoma=glaucoma):
                     issues.append("ORDER_CASE_UNVERIFIED")
                 continue
             visit = next(iter(matches.values()))
-            if visit.identity not in eye_ids and not _IVI.search(selection_key(item.name)):
+            if visit.identity not in eye_ids and (glaucoma or not _IVI.search(selection_key(item.name))):
                 continue
         if any(ref and _context(ref) != _context(item)
                for ref in (item.detail_ref, item.report_ref)):
@@ -215,6 +219,7 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
     The execution window can begin before the prescribing visit selected by
     visit_day, for example to include exams performed between clinic visits.
     """
+    glaucoma = getattr(ctx, "glaucoma", False)
     contexts = defaultdict(dict)
     verified = []
     for case in visits:
@@ -240,7 +245,7 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
             continue
         identity = _row_identity(row)
         if (identity not in contexts.get(identity[:3], {}) or
-                identity not in eyes and not _IVI.search(selection_key(row["name"]))):
+                identity not in eyes and (glaucoma or not _IVI.search(selection_key(row["name"])))):
             ctx.issue("order_index", "prior", "ORDER_CASE_UNVERIFIED")
             continue
         _merge(groups, deepcopy(row), keep_status=True)
@@ -263,7 +268,8 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
             operation = partial(shared_index, shared_scope, operation, source, case,
                                 refresh_day=refresh_day, refresh_end=refresh_end)
             options["shared"] = True
-        data = ctx.read(kind, key, partial(_index, operation, source, contexts, eyes, case, owners), **options)
+        index = partial(_index, operation, source, contexts, eyes, case, owners, glaucoma=glaucoma)
+        data = ctx.read(kind, key, index, **options)
         if data is None:
             return
         for code in data["issues"]:
@@ -381,8 +387,10 @@ def collect_soap_scans(ctx, case, soap):
 
 def _collect(ctx, order, selected, refreshed=None):
     row = {k: v for k, v in order.items() if k != "_links"}
+    glaucoma = getattr(ctx, "glaucoma", False)
+    mandatory = automatic(row["name"], glaucoma=glaucoma)
     row.update(details=[], reports=[], studies=[], attachments=[], issues=[],
-               selection="automatic" if automatic(row["name"]) else
+               selection="automatic" if mandatory else
                "selected" if selection_key(row["name"]) in selected else "unselected")
     if row["selection"] == "unselected":
         return dict(row, report_status="unselected")
@@ -430,7 +438,10 @@ def _collect(ctx, order, selected, refreshed=None):
     for kind in _READS:
         for key, (ref, _, _) in pending[kind].items():
             refresh = refreshed is not None and (kind, key) not in refreshed
-            data = ctx.read(kind, key, partial(_read_branch, ctx, kind, ref, refresh=refresh), **options)
+            # A later execution can reuse the PRQ report reference. Recheck
+            # the branch on that date while retaining verified image bytes.
+            cache_key = (key, _order_day(row), row["status"]) if glaucoma else key
+            data = ctx.read(kind, cache_key, partial(_read_branch, ctx, kind, ref, refresh=refresh), **options)
             if data is None:
                 row["issues"].append(f"ORDER_{kind.upper()}_FAILED")
                 continue

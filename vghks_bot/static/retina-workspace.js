@@ -35,7 +35,7 @@
     frame.scrollIntoView({block: "nearest"});
     frame.focus();
   };
-  patient.onclick = () => control("r-patient")?.click();
+  patient.onclick = () => control("r-name")?.click();
   archive.onclick = () => control("r-import")?.click();
   exit.onclick = () => control("r-close")?.click();
   frame.src = "/tools?module=retina";

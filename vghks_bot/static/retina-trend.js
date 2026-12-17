@@ -4,6 +4,7 @@
 window.RetinaTrend = (() => {
   const sides = ["OD","OS"];
   const time = date=>Date.parse(date)/86400000;
+  const absolute = date=>/^\d{4}-\d{2}-\d{2}$/.test(date);
   const sideLabel = side=>side==="Color" ? "" : side || "眼別待核對";
   const svgNS = "http://www.w3.org/2000/svg";
   function svg(tag, attrs, text) {
@@ -54,7 +55,7 @@ window.RetinaTrend = (() => {
     const days = [];
     for (const row of api.rows()) {
       // Portable reports can expose a relative week label without a calendar date.
-      const day = {date:row.date,t:Number.isFinite(row.t) ? row.t : time(row.date),
+      const day = {date:row.date,t:absolute(row.date) ? time(row.date) : row.t,
         va:[],cst:[],reports:[],events:row.events.filter(e=>matches(e.eye))};
       for (const entry of row.acuity) {
         if (entry.va!=null && entry.va!=="" && matches(entry.eye)) day.va.push(vaReading(entry));
@@ -131,57 +132,43 @@ window.RetinaTrend = (() => {
     return icon;
   }
   function mount(panel,api) {
-    let days = [], chosen, zoom = 1, coords = [], focusLine, hoverLine, log = false;
+    let days = [], chosen, coords = [], focusLine, hoverLine, log = false;
     let drawnWidth=0, targetDate;
-    const flags = {VA:api.supportsVa!==false,CST:!!api.supportsCst};
-    const measures = box("tr-measures");
-    if (flags.VA && flags.CST) for (const kind of ["VA","CST"]) {
-      const check = el("input","");
-      check.type = "checkbox";
-      check.checked = true;
-      check.onchange = ()=>{
-        if (!check.checked && !flags[kind==="VA" ? "CST" : "VA"]) {check.checked=true;return;}
-        flags[kind]=check.checked;
-        draw();
-      };
-      measures.append(el("label","rt-check",check,kind));
-    }
-    const units=box("tr-units");
-    units.setAttribute("role","group");
-    units.setAttribute("aria-label","VA 刻度");
-    const decimalButton=button("Snellen",()=>setUnits(false),"Snellen（小數視力）");
-    const logButton=button("logMAR",()=>setUnits(true),"logMAR（正值向下）");
-    units.append(decimalButton,logButton);
-    function setUnits(next) {
-      log=next;
-      draw();
-    }
-    const caption = el("span","tr-caption");
-    const minus = button("−",()=>resizeZoom(zoom/2),"縮小時間軸");
-    const plus = button("＋",()=>resizeZoom(zoom*2),"放大時間軸");
-    const fit = button(api.rangeButtons ? "還原縮放" : "全期",()=>resizeZoom(1),"顯示完整期間");
-    const toolbar = box("tr-toolbar",measures,units,caption,box("tr-zoom",minus,fit,plus));
-    if (api.rangeButtons) toolbar.prepend(api.rangeButtons);
+    const metrics = {};
+    if (api.supportsVa!==false) metrics.VA = true;
+    if (api.supportsCst) metrics.CST = true;
     const axis = svg("svg",{class:"tr-axis",width:68,"aria-hidden":"true"});
     const plot = svg("svg",{class:"tr-plot",role:"group","aria-label":"依實際日期排列的量測、IVI 與檢查"});
     const scroll = box("tr-scroll",plot);
     const hint = box("tr-tip");
     hint.hidden = true;
     const stage = box("tr-stage",axis,scroll,hint);
-    const calendarPicker = el("select","");
-    calendarPicker.setAttribute("aria-label","趨勢圖日期");
-    const earlier = button("‹",()=>step(-1),"前一個日期");
-    const later = button("›",()=>step(1),"下一個日期");
-    const detail = box("tr-detail");
-    const aside = box("tr-aside",box("tr-navigation",earlier,calendarPicker,later),detail);
-    calendarPicker.onchange=()=>select(days[calendarPicker.selectedIndex],true);
-    const legend = box("tr-legend",el("span","tr-od","● OD 右眼"),el("span","tr-os","■ OS 左眼"));
     const cstKey=el("span","","CST 空心為 OCR 候選，實心為已核對");
-    if (api.supportsCst) legend.append(cstKey);
     const empty = box("rt-blank","目前眼別與日期範圍沒有可繪製的資料。");
-    const graph = box("tr-chart",stage,legend,empty);
-    if (api.edges) graph.prepend(api.edges);
-    panel.append(toolbar,box("tr-content",graph,aside));
+    // A portable chart may have only relative week labels. Never derive calendar
+    // labels from its offsets unless the author explicitly included actual dates.
+    // With an explicit display period, fit the entire filtered range on first view.
+    const windowState = {initialDay:api.initialDay,windowMode:api.rangeButtons ? "all" : undefined};
+    const windowControl = ClinicalTimeWindow.mount({
+      root:panel, scroll, padding:45, draw, state:windowState, selected:()=>chosen.t,
+      format:t=>absolute(days[0].date) ? ClinicalTimeWindow.iso(t) : Math.round(t*10/7)/10+" 週"
+    });
+    const dayLabel=api.dayLabel || String;
+    const ui = ClinicalTimeWindow.layout({
+      prefix:"tr",viewport:windowControl,stage,metrics,dayLabel,onMetric:draw,
+      onScale:value=>{ log=value; draw(); },onPick:i=>select(days[i],true),
+      onDay:api.day && (()=>api.day(chosen.date)),keys:api.supportsCst ? [cstKey] : []
+    });
+    const {detail} = ui;
+    if (api.rangeButtons) {
+      api.rangeButtons.title="同步設定影像時間軸與趨勢圖的顯示範圍";
+      windowControl.controls.setAttribute("aria-label","趨勢圖縮放區間");
+      ui.toolbar.prepend(api.rangeButtons);
+    }
+    panel.append(ui.toolbar);
+    // Out-of-range injections remain accessible even if the chart has no days.
+    if (api.edges) panel.append(api.edges);
+    panel.append(ui.content,empty);
     const titleOf = e=>(api.drugs[e.drug] || "藥物待核對")+" "+sideLabel(e.eye)+(e.warning?" ⚠":"");
     const vaText = v=>{
       if (v.value===null) return v.raw;
@@ -189,23 +176,23 @@ window.RetinaTrend = (() => {
       return v.snellen ? v.raw+" · "+v.snellen : v.raw;
     };
     const describe = day=>[
-      day.date,
-      ...day.va.map(v=>sideLabel(v.eye)+" VA "+vaText(v)),
-      ...day.cst.map(v=>v.eye+" CST "+v.value+" µm"+(v.verified?"":"（候選）")),
+      dayLabel(day.date),
+      ...(metrics.VA ? day.va.map(v=>sideLabel(v.eye)+" VA "+vaText(v)) : []),
+      ...(metrics.CST ? day.cst.map(v=>v.eye+" CST "+v.value+" µm"+(v.verified?"":"（候選）")) : []),
       ...day.events.map(e=>"IVI · "+titleOf(e)),
       [...new Set(day.reports.map(r=>r.label))].join(" / ")
     ].filter(Boolean).join("\n");
-    function step(n) {
-      const next = days[days.indexOf(chosen)+n];
-      if (next) select(next,true);
-    }
     function showDetail(day) {
       detail.replaceChildren();
       const section = (text,items)=>{
         if (items.length) detail.append(el("h4","",text),...items);
       };
-      section("VA",day.va.map(v=>box("tr-value",el("strong","",sideLabel(v.eye)),vaText(v))));
-      section("CST · µm",day.cst.map(v=>{
+      if (metrics.VA) section("VA",day.va.map(v=>{
+        const row = box("ctw-reading tr-value",el("b","",sideLabel(v.eye)),el("strong","",vaText(v)));
+        row.dataset.eye = v.eye;
+        return row;
+      }));
+      if (metrics.CST) section("CST · µm",day.cst.map(v=>{
         const value=v.eye+" "+v.value;
         const title=value+" µm · "+(v.verified?"已核對":"OCR 候選，需核對")+" · 開啟來源影像";
         const control=button(value,v.open,title);
@@ -221,23 +208,17 @@ window.RetinaTrend = (() => {
         control.className="tr-ivi-detail";
         return control;
       }));
+      if (!detail.childElementCount) detail.append(el("small","","這一天沒有符合顯示條件的數值、報告或注射。"));
     }
     function select(day,bringIntoView=false) {
       if (!day) return;
       chosen=day;
       const i=days.indexOf(day);
-      calendarPicker.selectedIndex=i;
-      earlier.disabled=i===0;
-      later.disabled=i===days.length-1;
+      ui.select(i);
       showDetail(day);
       if (!focusLine) return;
       focusLine.setAttribute("x",coords[i]-8);
-      if (bringIntoView) scroll.scrollLeft=coords[i]-scroll.clientWidth/2;
-    }
-    function resizeZoom(value) {
-      zoom=Math.min(8,Math.max(1,value));
-      draw();
-      select(chosen,true);
+      if (bringIntoView) windowControl.reveal(day.t);
     }
     function refresh() {
       if (panel.hidden) return;
@@ -245,29 +226,22 @@ window.RetinaTrend = (() => {
       const date=targetDate || chosen?.date;
       chosen=days.find(day=>day.date===date) || (api.initialDay==="first" ? days[0] : days.at(-1));
       targetDate=undefined;
-      calendarPicker.replaceChildren(...days.map(day=>new Option(day.date,day.date)));
-      stage.hidden=legend.hidden=aside.hidden=!days.length;
+      ui.dates(days);
       empty.hidden=!!days.length;
-      caption.textContent=days.length ? days[0].date+" — "+days.at(-1).date+" · "+days.length+" 個日期" : "";
       if (!days.length) {
         plot.replaceChildren();
         detail.replaceChildren();
-      }
+      } else windowControl.set(days[0].t,days.at(-1).t,days.map(day=>day.t));
       draw();
-      if (zoom>1) select(chosen,true);
     }
 
     function draw() {
       hint.hidden=true;
-      units.hidden=!flags.VA;
-      cstKey.hidden=!flags.CST;
-      decimalButton.setAttribute("aria-pressed",String(!log));
-      logButton.setAttribute("aria-pressed",String(log));
-      minus.disabled=fit.disabled=zoom===1 || !days.length;
-      plus.disabled=zoom===8 || days.length<2;
+      ui.scale(log);
+      cstKey.hidden=!metrics.CST;
       if (!days.length || !scroll.clientWidth) return;
       drawnWidth=scroll.clientWidth;
-      const width=Math.round(Math.max(drawnWidth,190)*zoom);
+      const width=windowControl.width();
       const start=days[0].t, span=days.at(-1).t-start;
       const x=t=>span ? 45+(t-start)/span*(width-90) : width/2;
       coords=days.map(d=>x(d.t));
@@ -280,7 +254,7 @@ window.RetinaTrend = (() => {
       const rule=(a,b,c,d,cls)=>background.append(svg("line",{x1:a,y1:b,x2:c,y2:d,class:cls}));
       function hit(day,cls,cx,cy,label,fn,attributes,...children) {
         const node=svg("g",{class:cls,role:"button",tabindex:0,transform:"translate("+cx+" "+cy+")",
-          "aria-label":day.date+"　"+label,"data-date":day.date,...attributes});
+          "aria-label":dayLabel(day.date)+"　"+label,"data-date":day.date,...attributes});
         const activate=()=>{
           hint.hidden=true;
           select(day);
@@ -391,7 +365,7 @@ window.RetinaTrend = (() => {
         }
         top+=last.length*26+4;
       }
-      if (flags.VA) {
+      if (metrics.VA) {
         scalePanel("VA","va");
         const raw=days.flatMap(day=>day.va.filter(v=>v.value===null && !v.level).map(v=>({day,v})));
         lane("VA 註記",raw,44,({day,v},cx,cy)=>{
@@ -400,7 +374,7 @@ window.RetinaTrend = (() => {
             svg("rect",{x:-20,y:-10,width:40,height:20,rx:5}),svg("text",{y:4},tag));
         });
       }
-      if (flags.CST) scalePanel("CST","cst");
+      if (metrics.CST) scalePanel("CST","cst");
       const graphBottom=top-12;
       const injections=days.flatMap(day=>day.events.map(event=>({day,event})));
       if (graphBottom>5) {
@@ -440,6 +414,7 @@ window.RetinaTrend = (() => {
       background.prepend(focusLine,hoverLine);
       plot.setAttribute("height",top+28);
       axis.setAttribute("height",top+28);
+      windowControl.align();
       select(chosen);
     }
 
@@ -472,12 +447,7 @@ window.RetinaTrend = (() => {
       hint.hidden=true;
       hoverLine?.setAttribute("visibility","hidden");
     };
-    function navigate(e) {
-      if (e.target.closest("input,select") || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
-      e.preventDefault();
-      step(e.key==="ArrowLeft" ? -1 : 1);
-    }
-    panel.addEventListener("keydown",navigate);
+    panel.addEventListener("keydown",ui.navigate);
     // Switching scales or eyes can change the height. Keep the freshly drawn
     // markers and their focus when that change does not affect the time axis.
     const observer=new ResizeObserver(()=>{
@@ -487,12 +457,13 @@ window.RetinaTrend = (() => {
     refresh();
     // A range change should fit the new period. Background updates keep the current zoom.
     function setPeriod(date) {
-      zoom=1;
+      windowState.windowMode="all";
       targetDate=date;
     }
     return {refresh,setPeriod,destroy() {
       observer.disconnect();
-      panel.removeEventListener("keydown",navigate);
+      windowControl.destroy();
+      panel.removeEventListener("keydown",ui.navigate);
       panel.replaceChildren();
     }};
   }

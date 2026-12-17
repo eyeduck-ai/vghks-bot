@@ -24,6 +24,9 @@ CATARACT_NUMERIC_EXAMS = (
 MODULES = {
     "retina": {"name": "視網膜", "numeric": ["Va"], "orders": [
         "Fundus Color Photo Picture, eac", "Microsonography", "FAG"]},
+    "glaucoma": {"name": "青光眼分析", "numeric": ["Va", "VAcC", "IOP-pneumo", "IOP-recheck", "IOP"],
+                 "orders": ["Microsonography", "Visual field octopus (Hunphrey)",
+                            "Fundus Color Photo Picture, eac", "Pachometry"]},
     "cataract": {"name": "白內障術前分析", "numeric": list(CATARACT_NUMERIC_EXAMS),
                  "orders": ["DBR, free charge", "Photokeratoscopy (color)",
                             "FUNCTIONAL VISUAL ANALYSIS", "Keratomery",
@@ -41,13 +44,29 @@ def term_match(text, term):
                           norm(text).casefold()))
 
 
+def glaucoma_exam(name):
+    """Map known PRQ spellings and truncated labels to the comparison columns."""
+    label = re.sub(r"[^a-z0-9]", "", norm(name).casefold())
+    if "microsonography" in label:
+        return "OCT"
+    if re.search(r"visualfieldoctopushu[mn]phrey", label):
+        return "VF"
+    if "funduscolorphotopicture" in label.replace("colour", "color"):
+        return "Color"
+    if term_match(name, "Pachometry") or term_match(name, "Pachymetry"):
+        return "Pachometry"
+    return ""
+
+
 def exam_name(value):
     value = norm(value).replace("–", "-").replace("−", "-").replace("－", "-")
     value = re.sub(r"\s*-\s*", "-", value)
     for name in EYE_NUMERIC_EXAMS:
         if term_match(value, name):
             return name
-    return ""
+    # Some instruments omit the method. Keep those readings distinct from
+    # both the pneumo and the recheck series.
+    return "IOP" if term_match(value, "IOP") else ""
 
 
 def iso_day(value):
@@ -84,6 +103,29 @@ def eye_numeric_history_days(payload):
     """Dates for which the history response supplies a recognizable eye value."""
     return {cell["date"] for row in extract_tables(payload, "numeric-history") for cell in row["cells"]
             if cell["date"] and norm(cell["raw"]).casefold() not in EMPTY_MEASUREMENT}
+
+
+def has_measurement_history(payload, visit_day, through, *, glaucoma=False):
+    """Recognize a multi-date eye report without asserting coverage of other visits."""
+    if not payload or not visit_day:
+        return False
+    days = {"VA": set()}
+    if glaucoma:
+        days["IOP"] = set()
+    # Leave out case.visit_date. Only dates printed in the table count here.
+    # Parsing warnings on other exams do not invalidate usable VA/IOP rows.
+    exams = set(MODULES["glaucoma"]["numeric"]) if glaucoma else {"Va", "VAcC"}
+    for row in extract_tables({"tables": payload.get("tables", [])}, "numeric-case"):
+        if row["unparsed"] and not row["cells"] and exams.intersection(row["exams"]):
+            return False
+        for cell in row["cells"]:
+            if cell["exam"] not in exams or norm(cell["raw"]).casefold() in EMPTY_MEASUREMENT:
+                continue
+            day = cell["date"]
+            if not day or day > through or not cell["side"]:
+                return False
+            days["IOP" if cell["exam"].startswith("IOP") else "VA"].add(day)
+    return all(len(series) >= 2 and min(series) < visit_day for series in days.values())
 
 
 def extract_tables(payload, source_key, saved_at=""):
@@ -138,6 +180,9 @@ def extract_tables(payload, source_key, saved_at=""):
                 if ci in date_cols + eye_cols + unit_cols + item_cols or not value.strip():
                     continue
                 category = exam_name(header) or row_exam or (title_exam if not detected else "")
+                if category == "IOP":
+                    # A generic column heading must not erase a known method.
+                    category = next((exam for exam in (row_exam, title_exam) if exam.startswith("IOP-")), category)
                 # Never infer a measurement from a bare unrelated numeric column.
                 if not category:
                     continue

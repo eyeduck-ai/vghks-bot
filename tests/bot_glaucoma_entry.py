@@ -1,0 +1,595 @@
+"""Real shell and account queue, synthetic SDK only. Use --browser-python for Playwright."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import threading
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+FIRST, SECOND = "00000001", "00000002"
+
+
+def fixture():
+    from vghks_sdk import models as m
+
+    from vghks_bot.retina_download import demo
+    from vghks_bot.selftest_bot import BotSyntheticSDK
+    from vghks_bot.settings import today
+
+    def image(ref):
+        asset = demo._image(ref)
+        if int(ref.request_no) % 3 != 2:
+            return asset
+        # Keep the demo's single 8x8 JPEG block, framing VF as landscape then portrait.
+        size = b"\x00\x04\x00\x08" if ref.uid == "1" else b"\x00\x08\x00\x04"
+        return m.BinaryAsset(asset.content.replace(b"\x00\x08\x00\x08", size, 1), asset.media_type)
+
+    class Synthetic(BotSyntheticSDK):
+        def __init__(self, settings):
+            super().__init__(settings)
+            self.orders.get_order_history = self.order_list
+            self.orders.get_pacs_study = demo._study
+            self.orders.download_pacs_image = image
+
+        def visits(self, mrn):
+            self.context = mrn
+            return [m.VisitCase(mrn, today()-timedelta(days=d), "O", str(i), "70", "眼科")
+                    for i, d in enumerate([142, 110, 29, 2])]
+
+        def soap(self, case):
+            start = case.visit_date
+            medication = m.SoapMedication("Cosopt Oph Sol 5ml", "1", "DROP", "OU", "BID", "28", "1",
+                                          prescription_type="regular")
+            periods = ()
+            if case.case_no == "1":
+                medication = m.SoapMedication("Azarga Eye Drops 5ml", "1", "DROP", "OD", "BID", "28", "1",
+                                              prescription_type="chronic", chronic_period_index=0)
+                periods = (m.SoapChronicPrescriptionPeriod(start, start+timedelta(days=83), 0),)
+            text = "合成病歷 " + case.mrn + " / " + case.case_no
+            items = [medication]
+            if case.mrn == SECOND and case.case_no == "3":
+                items.extend([
+                    m.SoapMedication("IsoBIDE Tab 10mg", "", "TAB", "PO", "", "7", ""),
+                    m.SoapMedication("Isosorbide Solution 70% 1ml", "", "ML", "PO", "", "7", ""),
+                    m.SoapMedication("Anol Inj 20% 100ml(Mannitol)", "", "ML", "IV", "", "1", ""),
+                ])
+            return m.SoapRecord(case, (text,), objective=text, medications=tuple(items),
+                                chronic_prescription_periods=periods, present_sections=("MEDICATIONS",))
+
+        def numeric(self, case):
+            i = int(case.case_no)
+            tables = tuple(m.NumericTable(name, ("日期", "OD", "OS"), ((case.visit_date.isoformat(), od, os),))
+                           for name, od, os in (("Va", ["0.5", "0.6", "0.8", "0.7"][i], "0.9"),
+                                                ("IOP-pneumo", str(23 - 2*i), str(15 + i))))
+            return m.NumericReport(case, tables)
+
+        def order_list(self, mrn, filters, *, verified_cases):
+            labels = ["Microsonography", "Visual field octopus (Hunphrey)", "Fundus Color Photo Picture, eac"]
+            return [m.ClinicalOrder(mrn, c.case_no, "O", name, c.visit_date.isoformat(), c.visit_date.isoformat(),
+                                    status="已執行", pacs_ref=m.PacsStudyRef(mrn, str(int(c.case_no)*3 + i)))
+                    for c in verified_cases for i, name in enumerate(labels, 1)]
+    return Synthetic
+
+
+def check_vf(image, *, portrait=True):
+    """The entire VF fills its card, including tall pages exceeding the viewport."""
+    assert image.evaluate("""async (img,portrait)=>{
+        await img.decode();
+        const box=img.getBoundingClientRect(), photo=img.parentElement.getBoundingClientRect();
+        return (img.naturalHeight>img.naturalWidth)===portrait &&
+            Math.abs(box.width-photo.width)<1 && Math.abs(box.height-photo.height)<1 &&
+            Math.abs(box.width-img.closest('.rt-photo,figure').getBoundingClientRect().width)<1 &&
+            Math.abs(box.height-box.width*img.naturalHeight/img.naturalWidth)<1;
+    }""", portrait)
+
+
+def check_report(page, find, preview):
+    """Select one VF file, pressure, and prescriptions. Reopen with no server or identity."""
+    from playwright.sync_api import expect
+
+    vf = find(".g-cell[data-column=vf]").first
+    find("[data-fold=oct]").click()
+    expect(find("[data-column=oct] .g-photo")).to_have_count(0)
+    expect(find("[data-column=vf] .g-photo")).to_have_count(4)
+    find("#g-restore").click()
+    expect(find(".g-fold-report,.rt-fold-report")).to_have_count(0)
+    expect(find("#g-restore")).to_be_disabled()
+    last = find(".g-day").last
+    last.locator(".rt-fold-date").click()
+    expect(find("#g-expand")).to_have_text("展開所有報告")
+    find("#g-expand").click()
+    expect(find("#g-expand")).to_have_text("收合所有報告")
+    expect(find(".g-sheets .g-photo")).to_have_count(18)
+    last.locator(".rt-fold-date").click()
+    expect(last.locator(".rt-pages")).to_have_count(3)
+    expect(find("#g-expand")).to_have_text("展開所有報告")
+    find("#g-expand").click()
+    expect(find(".g-sheets .g-photo")).to_have_count(24)
+    find("#g-expand").click()
+    expect(find(".g-photo")).to_have_count(12)
+    expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+    find("#g-clear").click()
+    expect(find("#g-export")).to_be_disabled()
+    find(".rt-head-viewport .rt-column").nth(1).locator("input").check()
+    expect(find("#g-count")).to_have_text("已選 8 項")
+    find("#g-clear").click()
+    vf.locator(".g-image-pick input").check()
+    assert vf.locator(".g-report-pick input").evaluate("node=>node.indeterminate")
+    vf.locator(".g-expand-report").click()
+    expect(vf.locator(".g-sheets .g-photo")).to_have_count(2)
+    check_vf(vf.locator(".g-sheets .g-photo img").last)
+    expect(vf.locator(".g-sheets input").first).not_to_be_checked()
+    expect(vf.locator(".g-sheets input").last).to_be_checked()
+    vf.locator(".g-sheets input").first.check()
+    expect(vf.locator(".g-report-pick input")).to_be_checked()
+    vf.locator(".g-sheets input").first.uncheck()
+    vf.locator(".g-expand-report").click()
+    expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+    expect(vf.locator(".g-image-pick input")).to_be_checked()
+    find("[data-fold=vf]").click()
+    expect(find("#g-count")).to_contain_text("含隱藏 1")
+    find(".g-value input").first.check()
+    find(".g-meds input").last.check()
+    find(".g-meds input").first.check()
+    expect(find("#g-count")).to_contain_text("已選 4 項")
+    first = find(".g-day").first.get_attribute("data-date")
+    find("#g-export").click()
+    proof = find(".r-proof")
+    expect(proof.locator("summary")).to_contain_text("含隱藏 1")
+    dates = proof.get_by_label("另外列出實際日期")
+    expect(dates).to_be_checked()
+    dates.uncheck()
+    proof.get_by_text("遮蔽影像", exact=True).click()
+    expect(proof.locator("p[role=status]")).to_contain_text("拖曳")
+    with page.expect_download() as result:
+        proof.get_by_text("下載單檔網頁").click()
+    download = result.value
+    assert download.suggested_filename == "Glaucoma-course.html"
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / "report.html"
+        download.save_as(path)
+        html = path.read_text(encoding="utf-8")
+        assert html.count("data:image/jpeg;base64,") == 1
+        assert all(s not in html for s in [first, "合成病歷", "/analysis/asset", "合成病人", "report_id="])
+        report = page.context.browser.new_page(service_workers="block")
+        errors = []
+        report.on("pageerror", lambda exc: errors.append(str(exc)))
+        report.route("http**://**/*", lambda route: (errors.append("network"), route.abort()))
+        try:
+            report.goto(path.as_uri())
+            expect(report.locator("article")).to_have_count(2)
+            expect(report.locator("figure img")).to_have_count(1)
+            expect(report.locator("figure figcaption")).to_contain_text("VF")
+            check_vf(report.locator("figure img"))
+            expect(report.locator(".paper-pan")).to_be_hidden()
+            selected = report.locator("#course").evaluate("node=>JSON.parse(node.textContent)")
+            assert len(selected["medications"]) == 2
+            assert sum(len(day["measurements"]) for day in selected["dates"]) == 1
+            assert all("visit_id" not in med and "name" not in med for med in selected["medications"])
+            report.get_by_text("趨勢圖", exact=True).click()
+            expect(report.locator(".gt-point")).to_have_count(1)
+            expect(report.locator(".gt-rx")).to_have_count(2)
+            expect(report.locator(".gt-report")).to_have_count(1)
+            expect(report.locator(".ctw-range")).to_contain_text("週")
+            assert "2000-" not in report.locator("body").inner_text()
+            report.locator(".gt-report").click()
+            expect(report.locator("dialog")).to_be_visible()
+            assert report.locator("dialog img").evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
+            report.keyboard.press("Escape")
+            if preview:
+                report.screenshot(path=preview / "glaucoma-report.png")
+            assert not errors, errors
+        finally:
+            report.close()
+    find("[data-fold=vf]").click()
+    find("#g-all").click()
+    expect(find("#g-count")).to_have_text("已選 44 項")
+
+
+def check_headers(find, narrow=False):
+    """Header toggles and picks use separate hit targets, even when scrolling."""
+    from playwright.sync_api import expect
+
+    head = find(".rt-head-viewport")
+    vf = head.locator(".rt-column").nth(1)
+    toggle = vf.locator("button")
+    day = find(".g-day").first
+    report = day.locator('[data-column="vf"] .g-photo').first
+    check = vf.locator("input")
+    find("#g-all").click()
+    expect(check).to_be_checked()
+    if narrow:
+        toggle.focus()
+    vf.locator(".rt-column-pick").click(position={"x": 3, "y": 4})
+    expect(check).not_to_be_checked()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    check.check()
+    width = vf.bounding_box()["width"]
+    assert toggle.bounding_box()["width"] == width
+    vf.click(position={"x": width - 4, "y": 4})
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(toggle).to_be_focused()
+    toggle.press("Space")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(toggle).to_be_focused()
+    toggle.press("Enter")
+    if not narrow:
+        day.locator('[data-column="vf"] button').click()
+        expect(report).to_be_focused()
+        toggle.click()
+    day.locator(".rt-shortcuts button.rt-closed").click()
+    expect(report).to_be_focused()
+    expect(check).to_be_checked()
+    assert report.evaluate("b => b.getBoundingClientRect().top >= "
+                           "document.querySelector('.rt-head-viewport').getBoundingClientRect().bottom - 1")
+    day.locator(".rt-fold-date").click()
+    expect(day.locator(".rt-shortcuts")).to_have_count(0)
+    expect(day.locator(".rt-fold-date")).to_have_attribute("aria-expanded", "false")
+    assert day.evaluate("d=>d.offsetHeight < 40 && !d.querySelector('.g-values,.g-cell,.g-meds')")
+    find("#g-restore-dates").click()
+    expect(day.locator(".rt-shortcuts button:not(.rt-soap)")).to_have_count(3)
+    expect(find("#g-restore-dates")).to_be_hidden()
+    find(".g-day").last.evaluate("el=>el.scrollIntoView({block:'center'})")
+    assert abs(head.evaluate("el=>el.getBoundingClientRect().top")) < 1
+    assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")
+    head.evaluate("()=>window.scrollTo(0,0)")
+
+
+def check_events(find, screenshot):
+    """A manual-only date, a medication edit, and deletion from both views."""
+    from playwright.sync_api import expect
+
+    find("#g-add").click()
+    editor = find("#g-body .g-editor")
+    expect(editor).to_contain_text("本機此帳號")
+    editor.locator("[name=date]").fill("2023-03-07")
+    editor.locator("[name=end]").fill("2023-03-14")
+    editor.locator("[name=drug]").fill("Isobide")
+    expect(editor.locator("[name=oral]")).to_be_checked()
+    expect(editor.locator("[name=oral]")).to_be_disabled()
+    expect(editor.locator(".g-known")).to_contain_text("Isosorbide Solution 70% 1ml")
+    expect(editor.locator("[name=eye]")).to_be_disabled()
+    editor.locator("[name=frequency]").fill("BID")
+    screenshot("manual-medication")
+    editor.locator("[type=submit]").click()
+    expect(find("#g-saved")).to_contain_text("已儲存")
+    expect(find(".g-day")).to_have_count(5)
+    extra = find('.g-day[data-date="2023-03-07"]')
+    expect(extra.locator(".g-entry input")).to_have_count(1)
+    expect(extra.locator(".g-rx")).to_contain_text("手動")
+    extra.locator(".g-rx").click()
+    expect(editor.locator("[name=drug]")).to_have_value("Isobide")
+    expect(editor.locator("[name=end]")).to_have_value("2023-03-14")
+    editor.locator("[name=frequency]").fill("QD")
+    editor.locator("[type=submit]").click()
+    expect(extra.locator(".g-rx")).to_contain_text("QD")
+    find("#g-trend-tab").click()
+    find("#g-manual").click()
+    find(".g-record").click()
+    editor.locator("[data-delete]").click()
+    editor.locator("[data-keep]").click()
+    editor.locator("[data-delete]").click()
+    editor.locator("[data-confirm]").click()
+    expect(find("#g-manual")).to_be_hidden()
+    find("#g-timeline-tab").click()
+    expect(find(".g-day")).to_have_count(4)
+
+
+def browser_test(preview):
+    from playwright.sync_api import expect, sync_playwright
+
+    origin, token, readonly = json.load(sys.stdin)
+    assert urlsplit(origin).hostname == "127.0.0.1"
+    errors = []
+    with sync_playwright() as client:
+        browser = client.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page(viewport={"width": 1480, "height": 920}, service_workers="block")
+        page.set_default_timeout(10000)
+        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("requestfailed", lambda req: errors.append((urlsplit(req.url).path, req.failure))
+                if req.resource_type in ("script", "fetch") and req.failure != "net::ERR_ABORTED" else None)
+        if readonly:
+            page.on("request", lambda req: errors.append("unexpected queue")
+                    if "/glaucoma/queue" in req.url else None)
+        page.on("response", lambda res: errors.append((res.status, urlsplit(res.url).path)) if res.status >= 400 else None)
+        frame = page.frame_locator("#moduleFrame")
+        find = frame.locator
+
+        def screenshot(name):
+            if preview:
+                preview.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=preview / (name + ".png"))
+
+        try:
+            page.goto(origin + "/#" + token)
+            expect(page.locator("#manualMembers input")).to_have_count(2)
+            if readonly:
+                page.locator('[data-tool="glaucoma"]').click()
+                expect(page.locator("#toolStart")).to_be_enabled()
+                page.locator("#toolStart").click()
+                expect(find(".g-day")).to_have_count(4)
+                for selector in ("#r-handoff", "#r-refresh", "#r-queue", "#g-add"):
+                    expect(find(selector)).to_be_hidden()
+                find('.g-cell[data-column=vf] .g-photo').first.click()
+                expect(find("#g-source .rt-dot")).to_have_count(2)
+                expect(find("#g-source .rt-original img")).to_be_visible()
+                find("#g-close").click()
+                find(".rt-soap").first.click()
+                expect(find("#g-body .soap-view")).to_contain_text("合成病歷 "+FIRST+" / 3")
+                assert not errors, errors
+                print("PASS: read-only local course, full visual field report and SOAP")
+                return
+            page.locator('[data-use-tool="glaucoma"]').click()
+            expect(page.locator("#toolWorkspaceLabel")).to_have_text("青光眼分析")
+            page.locator("#toolStart").click()
+            expect(find("#r-queue span")).to_contain_text("2 / 2", timeout=30000)
+            expect(find(".g-day")).to_have_count(4)
+            expect(find(".g-rx").filter(has_text="慢箋").first).to_be_visible()
+            expect(find('.g-cell[data-column=oct] .g-photo img').first).to_have_js_property("complete", True)
+            expect(find(".rt-column-head .rt-caption")).to_have_text(["OCT", "VF", "Color"])
+            expect(find("#g-latest, #r-header #g-history")).to_have_count(0)
+            expect(find(".rt-commands #g-history")).to_be_visible()
+            expect(find(".rt-filter #g-restore")).to_be_disabled()
+            expect(find(".rt-rail .g-value").first).to_be_visible()
+            expect(find(".g-strip .g-value")).to_have_count(0)
+            expect(find(".g-day").first.locator(".g-values .rt-acuity")).to_have_count(2)
+            expect(find(".g-cell[data-column=vf] .g-photo")).to_have_count(4)
+            oct_image = find('.g-cell[data-column=oct] .g-photo img').first.element_handle()
+            vf = find(".g-cell[data-column=vf]").first
+            expect(vf.locator(".g-pager")).to_contain_text("1 / 2")
+            check_vf(vf.locator(".g-photo img"), portrait=False)
+            dots = vf.locator(".rt-dot")
+            expect(dots).to_have_count(2)
+            dots.last.click()
+            expect(dots.last).to_have_attribute("aria-current","true")
+            dots.last.press("ArrowRight")
+            expect(dots.first).to_be_focused()
+            dots.first.press("ArrowLeft")
+            expect(dots.last).to_be_focused()
+            dots.last.press("Home")
+            expect(vf.locator(".rt-num")).to_have_text("1 / 2")
+            vf.get_by_label("下一張").click()
+            expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            check_vf(vf.locator(".g-photo img"))
+            vf.locator(".g-photo").click()
+            dialog = find("#g-source.rt-image-modal")
+            image = dialog.locator(".rt-original img")
+            pages = dialog.locator(".rt-num")
+            expect(image).to_be_visible()
+            expect(dialog.locator(".rt-dot")).to_have_count(2)
+            expect(dialog.locator(".rt-dot").last).to_have_attribute("aria-current", "true")
+            expect(dialog.locator(".rt-image-filter")).to_have_count(0)
+            expect(dialog.locator("a[download]")).to_have_count(1)
+            expect(dialog.get_by_text("新視窗開啟")).to_be_visible()
+            first_src = image.get_attribute("src")
+            for key, number in (("ArrowLeft", 1), ("ArrowRight", 2), ("ArrowRight", 1), ("End", 2), ("Home", 1)):
+                page.keyboard.press(key)
+                expect(pages).to_have_text(f"{number} / 2")
+                assert (image.get_attribute("src") == first_src) == (number == 2)
+            dialog.locator(".rt-dot").last.click()
+            expect(pages).to_have_text("2 / 2")
+            for mode in ("width", "height", "best"):
+                fit = dialog.locator(f'button[data-fit="{mode}"]')
+                fit.click()
+                expect(fit).to_have_attribute("aria-pressed", "true")
+            percent = dialog.locator(".rt-percent")
+            percent.fill("125")
+            percent.press("ArrowLeft")
+            expect(pages).to_have_text("2 / 2")
+            percent.press("Enter")
+            expect(percent).to_have_value("125%")
+            dialog.locator(".g-pick").uncheck()
+            expect(vf.locator(".g-image-pick input")).not_to_be_checked()
+            dialog.locator(".g-pick").check()
+            screenshot("glaucoma-report-viewer")
+            find(".attachment-compare input").click()
+            expect(find(".attachment-compare input")).to_be_checked()
+            page.keyboard.press("ArrowLeft")
+            expect(pages).to_have_text("1 / 2")
+            expect(percent).to_have_value("125%")
+            expect(find(".attachment-compare input")).not_to_be_checked()
+            find(".attachment-compare input").click()
+            expect(find(".attachment-compare input")).to_be_checked()
+            find("#g-close").click()
+            expect(vf.locator(".g-photo")).to_be_focused()
+            page.locator("#fileCompareTray").click()
+            images = page.locator(".file-compare-pane img")
+            expect(images).to_have_count(2)
+            for compared in images.all():
+                expect(compared).to_have_js_property("complete", True)
+                assert compared.evaluate("img => img.naturalWidth > 0")
+                assert "glaucoma=1" in compared.get_attribute("src")
+            page.keyboard.press("Escape")
+            expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            assert oct_image.evaluate("img => img.isConnected && img.naturalWidth > 0")
+            find('[data-column="oct"] .g-pager .rt-next').first.click()
+            expect(find('[data-column="oct"] .g-pager').first).to_contain_text("2 / 2")
+            find('.g-cell[data-column=oct] .g-photo img').first.evaluate("img => img.decode()")
+            screenshot("timeline")
+            check_report(page, find, preview)
+            check_headers(find)
+            check_events(find, screenshot)
+            find("#g-filter").click()
+            first_day = find(".g-day").first.get_attribute("data-date")
+            find('#g-filters [name="start"]').fill(first_day)
+            find('#g-filters [name="start"]').press("Tab")
+            expect(find(".g-day")).to_have_count(1)
+            find('#g-kinds [value="color"]').uncheck()
+            expect(find('[data-column="color"]')).to_have_count(0)
+            for kind in ("oct", "vf"):
+                find(f'#g-kinds [value="{kind}"]').uncheck()
+            # A measurement-only visit does not reserve space for blank images.
+            expect(find(".g-day .rt-exam")).to_have_count(0)
+            expect(find(".g-day .g-values")).to_be_visible()
+            expect(find(".g-day .g-meds")).to_be_visible()
+            for kind in ("oct", "vf", "color"):
+                find(f'#g-kinds [value="{kind}"]').check()
+            find("#g-reset").click()
+            expect(find(".g-day")).to_have_count(4)
+            find("#g-dates").click()
+            expect(find(".rt-date-list input")).to_have_count(4)
+            find(".rt-date-list input").first.uncheck()
+            find("#g-body .rt-primary").click()
+            expect(find(".rt-folded-day")).to_have_count(1)
+            find("#g-restore-dates").click()
+            expect(find(".rt-folded-day")).to_have_count(0)
+            find('#g-toolbar [data-view="trend"]').click()
+            expect(find('.gt-point[data-exam="IOP-pneumo"]')).to_have_count(8)
+            expect(find('.gt-point[data-exam="Va"]')).to_have_count(8)
+            screenshot("trend")
+            vf_markers = find('.gt-report[data-kind="vf"]')
+            expect(vf_markers).to_have_count(4)
+            vf_markers.last.click()
+            expect(dialog.locator(".rt-dot")).to_have_count(2)
+            expect(image).to_be_visible()
+            page.keyboard.press("ArrowRight")
+            expect(pages).to_have_text("2 / 2")
+            page.keyboard.press("Escape")
+            azarga = find('.gt-rx[data-drug="Azarga"]')
+            start, end = azarga.get_attribute("data-start"), azarga.get_attribute("data-end")
+            azarga.click()
+            expect(find("#g-title")).to_contain_text(f"{start} 至 {end}")
+            expect(find("#g-body .soap-view")).to_contain_text("合成病歷 "+FIRST+" / 1")
+            expect(find("#g-body .soap-view")).to_contain_text("慢性處方箋")
+            find("#g-close").click()
+            find('#g-toolbar [data-eye="OS"]').click()
+            expect(find('.gt-point[data-eye="OD"]')).to_have_count(0)
+            expect(find('.gt-rx[data-drug="Azarga"]')).to_have_count(0)
+            expect(vf_markers).to_have_count(4)
+            find('#g-toolbar [data-eye="OD"]').click()
+            expect(find('.gt-point[data-eye="OS"]')).to_have_count(0)
+            expect(find('.gt-rx[data-drug="Azarga"]')).to_have_count(1)
+            expect(vf_markers).to_have_count(4)
+            expect(find('.gt-report[data-kind="color"]')).to_have_count(4)
+            find(".gt-nav select").select_option(index=1)
+            selected_date = find(".gt-nav select").input_value()
+            find('.gt-toolbar button').filter(has_text="logMAR").click()
+            find("#r-rows input").first.check()
+            find("#r-search").fill(SECOND)
+            find("#r-rows button:visible").click()
+            expect(find("#r-patient")).to_contain_text(SECOND)
+            expect(find(".g-rx").filter(has_text="高滲透壓藥物")).to_have_count(2)
+            find("#g-trend-tab").click()
+            find('.gt-class-filter[data-mechanism=hyperosmotic]').click()
+            for eye in ("OD", "OS", "OU"):
+                find(f'#g-toolbar [data-eye="{eye}"]').click()
+                expect(find(".gt-rx")).to_have_count(2)
+            screenshot("hyperosmotic")
+            find('.gt-rx[data-drug=Mannitol]').click()
+            expect(find("#g-body .soap-view")).to_contain_text("合成病歷 "+SECOND+" / 3")
+            find("#g-close").click()
+            find("#r-search").fill("")
+            find("#r-rows button").first.click()
+            expect(find("#g-trend")).to_be_visible()
+            expect(find(".gt-nav select")).to_have_value(selected_date)
+            expect(find('.gt-toolbar button').filter(has_text="logMAR")).to_have_attribute("aria-pressed", "true")
+            expect(find("#r-rows input").first).to_be_checked()
+            find("#r-toggle").click()
+            expect(find("#r-patients")).to_be_hidden()
+            find("#r-toggle").click()
+            find("#r-refresh").click()
+            find('[data-months="0"]').click()
+            expect(find("#r-range-warning")).to_be_visible()
+            find("#r-range-cancel").click()
+            page.set_viewport_size({"width": 460, "height": 860})
+            expect(find("#r-patients")).to_be_hidden()
+            find('[data-view="timeline"]').click()
+            expect(find(".g-day")).to_have_count(4)
+            expect(find(".g-cell[data-column=vf] .g-photo")).to_have_count(4)
+            expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            check_vf(vf.locator(".g-photo img"))
+            screenshot("narrow")
+            check_headers(find, narrow=True)
+            assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")
+            vf.locator(".g-expand-report").click()
+            expect(vf.locator(".g-photo")).to_have_count(2)
+            assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")
+            vf.locator(".g-photo").first.click()
+            expect(pages).to_have_text("1 / 2")
+            page.keyboard.press("ArrowRight")
+            expect(pages).to_have_text("2 / 2")
+            expect(percent).to_be_enabled()
+            assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth+1 && d.offsetWidth <= innerWidth")
+            screenshot("glaucoma-report-viewer-narrow")
+            page.keyboard.press("Escape")
+            expect(vf.locator(".g-photo").first).to_be_focused()
+            vf.locator(".g-expand-report").click()
+            expect(vf.locator(".rt-num")).to_have_text("2 / 2")
+            find("#r-toggle").click()
+            expect(find("#r-patients")).to_be_visible()
+            page.set_viewport_size({"width": 1480, "height": 920})
+            find("#r-handoff").click()
+            page.locator("#handoffModule").select_option("surgery")
+            with page.expect_response("**/tools/handoff") as saved:
+                page.locator("#handoffOpen").click()
+            assert saved.value.ok and saved.value.request.post_data_json["mrns"] == [FIRST]
+            expect(page.locator("#toolWorkspaceLabel")).to_have_text("刀表更新")
+            page.locator('[data-tool="glaucoma"]').click()
+            expect(find("#r-patient")).to_contain_text(FIRST)
+            expect(find("#r-rows input").first).to_be_checked()
+            expect(find('[data-column="oct"] .g-pager').first).to_contain_text("2 / 2")
+            expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
+            expect(find('#g-toolbar [data-eye="OD"]')).to_have_attribute("aria-pressed", "true")
+            assert not errors, errors
+        except Exception:
+            screenshot("failed")
+            print(errors, file=sys.stderr)
+            print(find("body").inner_text()[:800], file=sys.stderr)
+            raise
+        finally:
+            browser.close()
+    print("PASS: glaucoma course, single VF column, SOAP, trend links, main shell, narrow layout and handoff")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser-python", default=sys.executable)
+    parser.add_argument("--preview-dir", type=Path)
+    parser.add_argument("--browser", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.browser:
+        return browser_test(args.preview_dir)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from vghks_bot.bot import BotApplication
+    from vghks_bot.bot_server import BotServer
+    from vghks_bot.settings import Settings
+
+    def run(tmp, readonly):
+        app = BotApplication(Settings(), Path(tmp), fixture(), read_only=readonly)
+        try:
+            if not readonly:
+                key = app.login({"username": "TEST", "password": "synthetic", "remember": True})["account"]["id"]
+                work = app.workspace(key)
+                work.analysis.glaucoma_queue.delay = lambda *_: 0
+                profiles = [{"mrn": mrn, "name": f"合成病人{i}"} for i, mrn in enumerate((FIRST, SECOND), 1)]
+                for member in profiles:
+                    work.review.db.save("profile", {**member, "id": member["mrn"], "status": "resolved"})
+                work.review.db.save("draft", {"id": "current", "manual": profiles})
+            with BotServer(0, app) as server:
+                thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+                thread.start()
+                try:
+                    cmd = [args.browser_python, "-B", __file__, "--browser"]
+                    if args.preview_dir:
+                        cmd.extend(["--preview-dir", str(args.preview_dir)])
+                    subprocess.run(cmd, check=True, input=json.dumps([server.origin, app.launch_token, readonly]),
+                                   text=True, timeout=90)
+                finally:
+                    server.shutdown()
+                    thread.join(5)
+        finally:
+            app.close()
+
+    with TemporaryDirectory() as tmp:
+        run(tmp, False)
+        run(tmp, True)
+
+
+if __name__ == "__main__":
+    main()

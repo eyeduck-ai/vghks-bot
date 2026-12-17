@@ -1,6 +1,6 @@
 "use strict";
 window.ReviewHandoff=(()=>{
- const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"IVI 分析",surgery:"刀表更新"};
+ const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"IVI 分析",glaucoma:"青光眼分析",surgery:"刀表更新"};
  let context=null,busy=false,selectionScope="";
  const selectedPatients=new Map();
  function scope(){
@@ -65,7 +65,7 @@ window.ReviewHandoff=(()=>{
  function receiveAnalysis(event){
   const {data,origin,source:frameWindow}=event;
   if(!root||root.read_only||busy||origin!==location.origin||!account||data?.account!==account||
-   !["retina","cataract","surgery"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
+   !["retina","glaucoma","cataract","surgery"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
    !Array.isArray(data.mrns)||!data.mrns.length||data.mrns.length>20000||
    data.mrns.some(mrn=>typeof mrn!=="string"||!mrn.trim()))return;
   const source={account,module:data.module,cohort_id:data.cohort,frameWindow,mrns:[...new Set(data.mrns.map(mrn=>mrn.trim()))]};

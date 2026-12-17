@@ -103,70 +103,6 @@ window.RetinaTimeline = (() => {
     return "";
   }
 
-  // One scale per open report. Each image is fitted to its own natural dimensions.
-  function imageZoom(viewport,img,view) {
-    const group = box("rt-zoom");
-    group.setAttribute("role","group");
-    group.setAttribute("aria-label","附件縮放");
-    viewport.tabIndex = 0;
-    viewport.setAttribute("role","region");
-    viewport.setAttribute("aria-label","醫囑圖片預覽，可捲動查看");
-    const percent = ClinicalUI.zoomInput("rt-percent","附件縮放百分比",setScale);
-    const less = action("−",()=>step(-1),"rt-zoom-step","縮小附件");
-    const more = action("＋",()=>step(1),"rt-zoom-step","放大附件");
-    group.append(box("rt-zoom-steps",less,percent,more));
-    const fitButtons = box("rt-zoom-modes");
-    for (const [key,mode] of [["best","比例"],["width","寬度"],["height","高度"]]) {
-      const name = "最適"+mode;
-      const button = action(mode,()=>{
-        view.fit = key;
-        viewport.scrollTop = viewport.scrollLeft = 0;
-        apply();
-      },"",key==="best" ? "回到最適比例" : name);
-      button.prepend(el("span","rt-fit-prefix","最適"));
-      button.dataset.fit = key;
-      fitButtons.append(button);
-    }
-    group.append(fitButtons);
-    const controls = [less,percent,more,...fitButtons.children];
-    for (const control of controls) control.disabled = true;
-    function apply() {
-      if (!img.isConnected || !img.naturalWidth || !img.naturalHeight ||
-          !viewport.clientWidth || !viewport.clientHeight) return;
-      const w = viewport.clientWidth/img.naturalWidth, h = viewport.clientHeight/img.naturalHeight;
-      if (view.fit) view.scale = view.fit==="width" ? w : view.fit==="height" ? h : Math.min(1,w,h);
-      img.style.width = Math.floor(img.naturalWidth*view.scale*100)/100+"px";
-      percent.showScale(view.scale);
-      for (const control of controls) control.disabled = false;
-      for (const button of fitButtons.children)
-        button.setAttribute("aria-pressed",String(button.dataset.fit===view.fit));
-    }
-    function setScale(next) {
-      // Retain the centre of the inspected area, even across the first scrollbar.
-      const x = (viewport.scrollLeft+viewport.clientWidth/2)/viewport.scrollWidth;
-      const y = (viewport.scrollTop+viewport.clientHeight/2)/viewport.scrollHeight;
-      const min = Math.min(.01,viewport.clientWidth/img.naturalWidth/2,viewport.clientHeight/img.naturalHeight/2);
-      view.fit = "";
-      view.scale = Math.max(min,Math.min(4,next));
-      apply();
-      viewport.scrollLeft = x*viewport.scrollWidth-viewport.clientWidth/2;
-      viewport.scrollTop = y*viewport.scrollHeight-viewport.clientHeight/2;
-      return view.scale;
-    }
-    function step(direction) {
-      const n = view.scale;
-      if (n<.25 || (n===.25 && direction<0)) return setScale(direction<0 ? n*.8 : Math.min(.25,n*1.25));
-      setScale((direction>0 ? Math.floor(n*4+1e-9)+1 : Math.ceil(n*4-1e-9)-1)/4);
-    }
-    const observer = new ResizeObserver(apply);
-    observer.observe(viewport);
-    img.addEventListener("load",apply);
-    return {group,destroy() {
-      observer.disconnect();
-      img.removeEventListener("load",apply);
-    }};
-  }
-
   let instance = 0;
   function mount(container, initial, callbacks = {}) {
     const root = el("section", "rt");
@@ -402,7 +338,7 @@ window.RetinaTimeline = (() => {
           // Historical VA and injection evidence can predate the requested exam period.
           ...recent(),
           eye:"all", desc:true, first:true, previous:true, origin:"", acuity:true, injections:true,
-          hiddenDates:new Set(), collapsed:defaultFolds()
+          reportsOnly:false, hiddenDates:new Set(), collapsed:defaultFolds()
         };
         tell("");
       }
@@ -1004,13 +940,30 @@ window.RetinaTimeline = (() => {
       }
       tabs.querySelector('[aria-selected="true"]').focus({preventScroll:true});
     }
+    function jumpToDay(date) {
+      const record = records.get(date);
+      if (destroyed || !record || !inRange(date)) return;
+      switchPanel(timeline);
+      if (!mountedDays.has(date) || filter.hiddenDates.has(date)) {
+        // Trend dates can include visits hidden by timeline-only filters.
+        filter.hiddenDates.delete(date);
+        const row = visibleRow(record);
+        if (!row.reports.length) filter.reportsOnly = false;
+        if (!row.available.length && !row.acuity.length && !row.events.length) {
+          if (record.acuity.some(eyeShown)) filter.acuity = true;
+          if (record.events.some(eyeShown)) filter.injections = true;
+        }
+        render();
+      }
+      ClinicalTimeline.focusDay(timeline,mountedDays.get(date)?.node);
+    }
     function renderTrend() {
       if (trend) return trend.refresh();
       trend = window.RetinaTrend.mount(chart,{
         rangeButtons, edges,
         rows:()=>dates.filter(row=>inRange(row.date) && !filter.hiddenDates.has(row.date)),
         eye:()=>filter.eye, supportsCst:data.supports_cst!==false,
-        getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage,
+        getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage, day:jumpToDay,
         readText(row,report) {
           const note = popup(row.date+"　"+report.name);
           note.body.append(el("pre","",report.text || "未保存影像或報告文字。"));
@@ -1090,26 +1043,24 @@ window.RetinaTimeline = (() => {
           add("first","距首針"),add("previous","距前針"));
         const originBar = box("rt-row",field("基準日",origin));
         if (filter.origin) originBar.append(action("清除基準",()=>{filter.origin="";render();}));
-        settings.append(options,originBar);
+        settings.append(add("reportsOnly","只看有報告的日期"),options,originBar);
         order.append(action(filter.desc ? "新到舊" : "舊到新",()=>{filter.desc=!filter.desc;render();}));
-        compact.append(el("span","rt-sub",shown.length+" 個日期"));
-        if (columns.some(c=>c.collapsed)) compact.append(action("展開所有欄",()=>{
+        compact.append(el("span","rt-sub",(filter.reportsOnly ? "有報告 " : "")+shown.length+" 個日期"));
+        if (filter.hiddenDates.size) compact.append(reveal);
+        const showColumns = action("展開所有欄",()=>{
           filter.collapsed.clear();
           render(true);
-        }));
-        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports).filter(report=>report.images.length>1);
-        const allOpen = reports.length && reports.every(report=>expanded.has(report.id));
-        const expand = action(allOpen ? "全部報告收合" : "全部報告展開",()=>{
-          for (const report of reports) {
-            if (allOpen) expanded.delete(report.id);
-            else expanded.add(report.id);
-          }
-          render();
         });
-        expand.disabled = !reports.length;
-        compact.append(expand);
+        showColumns.disabled = !columns.some(c=>c.collapsed);
+        const reports = shown.filter(row=>!row.folded).flatMap(row=>row.reports);
+        const expand = el("button","rt-expand-all");
+        ClinicalTimeline.reportExpansion(expand,reports,expanded,()=>{
+          render();
+          tools.querySelector(".rt-expand-all")?.focus({preventScroll:true});
+        });
+        compact.append(showColumns,expand);
       }
-      if (filter.hiddenDates.size) order.append(reveal);
+      if (!images && filter.hiddenDates.size) order.append(reveal);
       settings.append(order);
       if (!images) actions.append(compact);
       actions.append(configure);
@@ -1296,8 +1247,7 @@ window.RetinaTimeline = (() => {
         }
         if (parts.length) summaryLines.push(row.date+"　"+parts.join(" · "));
       }
-      run(exportButton,()=>callbacks.exportReport({...chosen,origin:filter.origin},
-        {summary:selectedItems.title,summaryLines}));
+      run(exportButton,()=>callbacks.exportReport(chosen,{summary:selectedItems.title,summaryLines}));
     }
     function imageAsset(item,title,open) {
       const pdf = item.mime === "application/pdf";
@@ -1450,7 +1400,6 @@ window.RetinaTimeline = (() => {
       groups.set("all",all);
       const label = row.date+" "+report.name;
       const modal = popup(label,true);
-      modal.dialog.classList.add("rt-image-modal");
       const header = modal.dialog.querySelector(".rt-dialog-head");
       const current = el("strong","rt-image-eye");
       current.setAttribute("aria-live","polite");
@@ -1458,11 +1407,11 @@ window.RetinaTimeline = (() => {
       const filters = box("rt-image-filter");
       filters.setAttribute("role","group");
       filters.setAttribute("aria-label","本份報告顯示眼別");
-      const controls = box("rt-viewer-nav",filters);
-      header.insertBefore(controls,header.lastElementChild);
-      const view = {fit:"best",scale:1};
-      let active, displayed, zoom;
-      modal.dialog.addEventListener("close",()=>zoom?.destroy(),{once:true});
+      const viewer = ClinicalImageViewer.create(modal.dialog,{
+        filters, describe:item=>eyeName(item.eye), blocked:()=>pending
+      });
+      let active, displayed;
+      modal.dialog.addEventListener("close",viewer.dispose,{once:true});
       for (const [key,items] of groups) {
         const button = action(key === "all" ? "全部" : key,()=>switchTo(key));
         button.dataset.eye = key;
@@ -1479,28 +1428,18 @@ window.RetinaTimeline = (() => {
           button.setAttribute("aria-pressed",String(button.dataset.eye === key));
         const position = items.findIndex(item=>item.id === (displayed || initial).id);
         const scope = key === "all" ? "整份報告" : eyeName(key);
-        imagePager(items,Math.max(0,position),label+" "+scope+" ",(index,nav)=>{
-          if (nav.parentElement !== controls) {
-            controls.querySelector(".rt-pages")?.remove();
-            controls.append(nav);
-          }
-          show(items[index]);
-        },modal.dialog);
+        viewer.pages(items,Math.max(0,position),label+" "+scope+" ",show);
       }
       // Keep an in-progress edit when widening the filter or viewing the same OU
       // attachment in the other column. A different image gets its own fresh editor.
       function show(item) {
         if (displayed?.id === item.id) return;
-        zoom?.destroy();
-        zoom = null;
         displayed = item;
         const title = label+" "+eyeName(item.eye)+" 第 "+(all.indexOf(item)+1)+" 張";
         current.textContent = eyeName(item.eye);
         current.dataset.eye = known(item.eye);
         modal.dialog.setAttribute("aria-label",title);
         modal.error.hidden = true;
-        modal.body.replaceChildren();
-        modal.dialog.scrollTop = 0;
         const eye = select(eyes,known(item.eye),"影像眼別");
         const editor = data.supports_cst === false ? null : cstEditor(item,eye);
         const saveButton = action("儲存核對",()=>{
@@ -1525,64 +1464,10 @@ window.RetinaTimeline = (() => {
         edit.oninput = ()=>{ modal.error.hidden = true; };
         if (editor) edit.append(editor.panel);
         edit.append(saveButton);
-        const toolbar = box("rt-image-tools",edit);
-        const asset = imageAsset(item,title);
-        const viewport = box("rt-original",asset);
-        if (asset.tagName==="IMG") {
-          zoom = imageZoom(viewport,asset,view);
-          toolbar.append(zoom.group);
-        }
-        toolbar.append(pick("images",item,"勾選 "+title,"納入報告"));
-        modal.body.append(toolbar,viewport,metrics(item));
+        viewer.preview(imageAsset(item,title),edit,pick("images",item,"勾選 "+title,"納入報告"),metrics(item));
         if (item.features?.length) modal.body.append(featureScores(item.features));
       }
       switchTo(sides.includes(side) && forEye(initial,side) ? side : "all");
-    }
-    // The dialog and the inline viewer share navigation, but not their current page.
-    function imagePager(items,position,title,show,dialog) {
-      const count = items.length;
-      const nav = box("rt-pages");
-      nav.setAttribute("role","group");
-      nav.setAttribute("aria-label",title+"影像切換");
-      const number = el("span","rt-num");
-      number.setAttribute("aria-live","polite");
-      // Replace the previous filter's keyboard handler, including a one-image view.
-      if (count === 1) {
-        if (dialog) dialog.onkeydown = null;
-        number.textContent = "1 / 1";
-        nav.append(number);
-        return show(0,nav);
-      }
-      let index;
-      const prev = action("上一張",()=>draw(index-1,prev),"rt-turn rt-prev",title+"上一張");
-      const next = action("下一張",()=>draw(index+1,next),"rt-turn rt-next",title+"下一張");
-      function draw(target,focus) {
-        const page = (target+count)%count;
-        // Do not clear a draft on an active dot or switch the attachment during a save.
-        if (page === index || (dialog && pending && index !== undefined)) return;
-        index = page;
-        const start = Math.max(0,Math.min(index-2,count-5));
-        const dots = box("rt-dots");
-        for (let i=start;i<Math.min(count,start+5);i++) {
-          const text = title+"第 "+(i+1)+" 張 "+eyeName(items[i].eye);
-          const dot = action("",()=>draw(i,true),"rt-dot",text);
-          if (i === index) dot.setAttribute("aria-current","true");
-          dots.append(dot);
-        }
-        number.textContent = (index+1)+" / "+count;
-        nav.replaceChildren(prev,dots,next,number);
-        show(index,nav);
-        if (focus) (focus === true ? dots.children[index-start] : focus).focus({preventScroll:true});
-      }
-      (dialog || nav).onkeydown = event => {
-        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
-            event.target.closest("select,textarea,input:not([type=checkbox]),[contenteditable=true]")) return;
-        const target = {ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:count-1}[event.key];
-        if (target === undefined) return;
-        event.preventDefault();
-        draw(target,true);
-      };
-      draw(Math.min(position,count-1));
     }
     function photo(row,report,side,item,index,nav,expand) {
       const title = row.date+" "+report.name+" "+eyeName(item.eye)+" 第 "+(index+1)+" 張";
@@ -1604,14 +1489,14 @@ window.RetinaTimeline = (() => {
     }
     function gallery(row,report,side) {
       const card = box("rt-report");
-      const values = getReportCst(report,side);
-      if (values.length) card.append(reportCst(row,report,side,values));
       const items = report.images;
       const count = items.length;
       const title = row.date+" "+report.name+" "+(side === "Color" ? "" : eyeName(side)+" ");
       // Each eye keeps its own position, but both follow the report's expansion state.
       const key = JSON.stringify([report.id,side,side === "Color" ? filter.eye : ""]);
       card.dataset.key = key;
+      const values = getReportCst(report,side);
+      if (values.length) card.append(reportCst(row,report,side,values));
       const full = expanded.has(report.id);
       if (count === 1) card.append(photo(row,report,side,items[0],0));
       if (count > 1) {
@@ -1620,6 +1505,7 @@ window.RetinaTimeline = (() => {
           if (full) expanded.delete(report.id);
           else expanded.add(report.id);
           render();
+          timeline.querySelector('[data-key="'+CSS.escape(key)+'"] .rt-expand')?.focus({preventScroll:true});
         },"rt-expand",title+caption);
         expand.setAttribute("aria-expanded",String(full));
         if (full) {
@@ -1628,10 +1514,10 @@ window.RetinaTimeline = (() => {
         } else {
           const panel = box("rt-single");
           const page = items.findIndex(item=>item.id === pages.get(key));
-          imagePager(items,Math.max(0,page),title,(index,nav)=>{
+          ClinicalImageViewer.pager(items,Math.max(0,page),title,(index,nav)=>{
             pages.set(key,items[index].id);
             panel.replaceChildren(photo(row,report,side,items[index],index,nav,expand));
-          });
+          },{describe:item=>eyeName(item.eye)});
           card.append(panel);
         }
       }
@@ -1749,26 +1635,13 @@ window.RetinaTimeline = (() => {
       if (unplaced.childElementCount) day.append(unplaced);
     }
     function dayBlock(row) {
-      const day = el("article","rt-day");
-      day.dataset.date = row.date;
       function fold() {
         if (row.folded) filter.hiddenDates.delete(row.date);
         else filter.hiddenDates.add(row.date);
-        const top = day.getBoundingClientRect().top;
         render();
-        const next = timeline.querySelector('[data-date="'+row.date+'"]');
-        if (next) {
-          window.scrollBy(0,next.getBoundingClientRect().top-top);
-          next.querySelector(".rt-fold-date")?.focus({preventScroll:true});
-        }
+        return mountedDays.get(row.date)?.node;
       }
-      if (row.folded) {
-        const line = action(row.date,fold,"rt-fold-date","展開 "+row.date);
-        line.setAttribute("aria-expanded","false");
-        day.classList.add("rt-folded-day");
-        day.append(line);
-        return day;
-      }
+      if (row.folded) return ClinicalTimeline.day(row.date,true,fold);
       const date = toggle(row.date,false,checked=>{
         for (const kind of Object.keys(labels)) {
           for (const item of row[kind]) choose(kind,item.id,checked);
@@ -1776,13 +1649,11 @@ window.RetinaTimeline = (() => {
         syncChecks();
       },"勾選 "+row.date+" 的全部顯示項目");
       row.check = date.querySelector("input");
-      const collapse = action("",fold,"rt-link rt-fold-date","收合 "+row.date);
-      collapse.setAttribute("aria-expanded","true");
-      const rail = box("rt-rail",box("rt-row rt-date",collapse,date));
+      const day = ClinicalTimeline.day(row.date,false,fold,date);
+      const rail = day.querySelector(".rt-rail");
       const links = box("rt-shortcuts");
       if (row.soap.length) links.append(action("當日 SOAP",()=>showRecords(row.date),"rt-link rt-soap"));
       if (filter.origin) links.append(el("span","rt-sub","距基準 "+weeks(row.date,filter.origin)));
-      day.append(rail);
       clinicalRow(day,row,"acuity");
       const reports = group(row.reports,report=>report.key);
       const available = new Set(row.available.map(report=>report.key));
@@ -1805,7 +1676,15 @@ window.RetinaTimeline = (() => {
         const cell = box(column.collapsed ? "rt-fold" : "rt-exam");
         cell.style.gridColumn = String(index+2);
         day.append(cell);
-        if (column.collapsed) return;
+        if (column.collapsed) {
+          if (available.has(column.key)) {
+            cell.append(action(column.label,()=>{
+              filter.collapsed.delete(column.key);
+              render(false,column.key);
+            },"rt-open-column","展開 "+row.date+" "+columnLabel(column)+" 欄"));
+          }
+          return;
+        }
         cell.dataset.eye = column.side;
         cell.setAttribute("aria-label",columnLabel(column));
         if (!reports.has(column.key)) {
@@ -1820,9 +1699,11 @@ window.RetinaTimeline = (() => {
     function columnHead(column) {
       const label = columnLabel(column);
       const button = action("",()=>{
+        const restore = rememberTimeline();
         if (column.collapsed) filter.collapsed.delete(column.key);
         else filter.collapsed.add(column.key);
         render();
+        restore();
         const replacement = timeline.querySelectorAll(".rt-column-head")[columns.findIndex(c=>c.key===column.key)];
         replacement?.focus({preventScroll:true});
       },"rt-column-head",(column.collapsed ? "展開 " : "收合 ")+label+" 欄");
@@ -1845,15 +1726,14 @@ window.RetinaTimeline = (() => {
           syncChecks();
         };
         column.check = check;
-        head.append(check);
+        const hit = el("label","rt-column-pick");
+        hit.append(check);
+        head.append(hit);
       }
       return head;
     }
     function jumpTo(column) {
-      const heads = timeline.querySelectorAll(".rt-column");
-      const target = heads[columns.findIndex(c=>c.key===column.key)];
-      body.scrollLeft = target.offsetLeft-heads[0].offsetLeft;
-      target.querySelector(".rt-column-head").focus({preventScroll:true});
+      ClinicalTimeline.jumpTo(timeline,columns.findIndex(c=>c.key===column.key));
     }
     function daySignature(row) {
       if (row.folded) return "folded";
@@ -1907,64 +1787,9 @@ window.RetinaTimeline = (() => {
     });
     function layout(left, targetKey) {
       timelineDirty=false;
-      const heads = columns.map(columnHead);
-      // Both grids use the same tracks. Only the body scrolls horizontally, leaving
-      // the header sticky in the document without nesting a second vertical viewport.
-      const tracks = columns.map(c=>c.collapsed ? "var(--rt-fold)" : "var(--rt-width)");
-      timeline.style.setProperty("--rt-tracks", ["var(--rt-rail)",...tracks].join(" "));
-      timeline.classList.toggle("rt-only",columns.filter(c=>!c.collapsed).length===1);
-      timeline.querySelector(".rt-head-viewport")?.remove();
-      timeline.querySelector(":scope > .rt-blank")?.remove();
-      reconcileDays();
-      if (columns.length) {
-        const step = direction => {
-          const offset = body.scrollLeft;
-          const stops = heads.map(h=>h.offsetLeft-heads[0].offsetLeft);
-          const to = direction>0 ? stops.find(x=>x>offset+2) : stops.findLast(x=>x<offset-2);
-          body.scrollLeft = to ?? (direction>0 ? body.scrollWidth : 0);
-        };
-        const prev = action("",()=>step(-1),"rt-shift","上一欄");
-        const next = action("",()=>step(1),"rt-shift","下一欄");
-        const jump = select({"":"滾輪橫移",...Object.fromEntries(columns.map((c,i)=>
-          ["c"+i,columnLabel(c)]))},"","跳至檢查欄");
-        jump.title = "在欄標上使用滾輪橫移，或選擇檢查快速定位";
-        jump.onchange = ()=>{
-          if (!jump.value) return;
-          jumpTo(columns[Number(jump.value.slice(1))]);
-          jump.value = "";
-        };
-        const control = box("rt-navigate",prev,jump,next);
-        const row = box("rt-head-row",control,...heads);
-        const head = box("rt-head-viewport",row);
-        timeline.prepend(head);
-        const sync = ()=>{head.scrollLeft = body.scrollLeft;};
-        body.onscroll = sync;
-        head.addEventListener("focusin",e=>{
-          const target = e.target.closest(".rt-column");
-          if (!target) return;
-          const start = target.offsetLeft-heads[0].offsetLeft;
-          const end = start+target.offsetWidth+control.offsetWidth-body.clientWidth;
-          if (start<body.scrollLeft) body.scrollLeft = start;
-          else if (end>body.scrollLeft) body.scrollLeft = end;
-          sync();
-        });
-        const pan = event=>{
-          if (event.ctrlKey || event.metaKey || event.altKey) return;
-          const amount = Math.abs(event.deltaX)>Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-          const before = body.scrollLeft;
-          body.scrollLeft += amount*(event.deltaMode===1 ? 32 : event.deltaMode===2 ? body.clientWidth : 1);
-          if (before!==body.scrollLeft) {
-            event.preventDefault();
-            sync();
-          }
-        };
-        head.addEventListener("wheel",pan,{passive:false});
-        body.onwheel=event=>{if (event.shiftKey) pan(event);};
-        body.scrollLeft = left;
-        const target = columns.find(c=>c.key===targetKey);
-        if (target) jumpTo(target);
-        sync();
-      } else body.onscroll=body.onwheel=null;
+      ClinicalTimeline.layout(timeline,columns.map(c=>({
+        key:c.key,collapsed:c.collapsed,caption:columnLabel(c),head:columnHead(c)
+      })),reconcileDays,left,targetKey);
       if (!shown.length) timeline.append(el("p","rt-blank",data.partial ?
         "目前只有部分資料，尚無符合篩選條件的紀錄。" : "目前篩選範圍內沒有可顯示的資料。請調整日期、眼別或檢查欄。"));
     }
@@ -1972,7 +1797,8 @@ window.RetinaTimeline = (() => {
       const left = reset ? 0 : body.scrollLeft;
       const rows = dates.filter(row=>inRange(row.date));
       columns = makeColumns(rows);
-      shown = rows.map(visibleRow).filter(row=>row.acuity.length || row.events.length || row.available.length || row.soap.length);
+      shown = rows.map(visibleRow).filter(row=>filter.reportsOnly ? row.reports.length :
+        row.acuity.length || row.events.length || row.available.length || row.soap.length);
       if (filter.desc) shown.reverse();
       renderTools();
       renderNotices();
