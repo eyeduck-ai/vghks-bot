@@ -52,21 +52,18 @@
   .ctw-aside .ctw-detail h4 {flex-basis:100%;margin:4px 0 0}
   .ctw-aside .ctw-detail button:not(.gt-prescription) {width:auto}
 }
-@container ctw-view (max-width:690px) {
+@container ctw-view (max-width:800px) {
   .ctw-toolbar {gap:6px 10px}
   .ctw-limits {display:none}
   .ctw-measures {gap:8px}
   .ctw-toolbar .ctw-units button {padding-inline:7px}
 }
-@container ctw-view (max-width:450px) {
-  .ctw-aside {grid-template-columns:minmax(0,1fr)}
-  .ctw-chart {padding:7px 4px}
-  .ctw-toolbar .ctw-controls {margin-left:0}
-  .ctw-toolbar .ctw-caption {order:1;margin-left:auto}
-}
 .ctw-scroll {scrollbar-width:none}
 .ctw-scroll:focus-visible,.ctw-slider:focus-visible {outline:2px solid #177b86;outline-offset:2px}
-.ctw-controls {display:inline-flex;align-items:center;gap:2px;padding:2px;background:#edf3ef;border-radius:7px;margin-left:auto}
+.ctw-controls {
+  display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px;padding:2px;
+  background:#edf3ef;border-radius:7px;margin-left:auto
+}
 .rt .ctw-controls button,.gt-view .ctw-controls button {
   border:0;min-width:28px;min-height:28px;background:transparent;padding:3px 8px;
   font-size:13px;font-weight:600;line-height:1.3;border-radius:5px;white-space:nowrap
@@ -75,6 +72,13 @@
   color:#135c46;background:#fff;box-shadow:0 1px 3px #214b3730;opacity:1
 }
 .ctw-controls button:is(:first-child,:last-child) {font-size:16px}
+@container ctw-view (max-width:450px) {
+  .ctw-aside {grid-template-columns:minmax(0,1fr)}
+  .ctw-chart {padding:7px 4px}
+  .ctw-toolbar .ctw-controls {flex-basis:100%;margin-left:0}
+  .ctw-toolbar .ctw-controls button {flex:1 0 auto;padding-inline:4px}
+  .ctw-toolbar .ctw-caption {margin-left:auto}
+}
 .ctw-rail {container:ctw / inline-size;padding:7px 2px 4px;user-select:none;touch-action:pan-y}
 .ctw-track {
   position:relative;background:#edf3ef;height:26px;touch-action:none;cursor:pointer;

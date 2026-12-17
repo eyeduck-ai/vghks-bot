@@ -241,6 +241,8 @@ def _verify(page, pdf_requests):
 
 def _print_and_jump(page):
     """Both offline reports print the chosen chart window with the selected timeline."""
+    for months in (6, 12, 18):
+        expect(page.get_by_role("button", name=f"顯示最近 {months} 個月", exact=True)).to_be_visible()
     dates = page.get_by_label("趨勢圖日期")
     dates.select_option(index=dates.locator("option").count() - 1)
     page.get_by_role("button", name="放大時間軸").click()
@@ -445,10 +447,30 @@ def _course(page, preview):
     deck.locator('[title="上一張"]:visible').click()
     expect(deck.locator("figure").first).to_be_visible()
     photo = deck.locator("img:visible")
+    widths = []
+    for width in (1800, 1920, 2500):
+        page.set_viewport_size({"width": width, "height": 1080})
+        widths.append(photo.bounding_box()["width"])
+    assert widths[0] < widths[1] < widths[2] and widths[1] > 720, widths
+    page.set_viewport_size({"width": 1200, "height": 855})
     photo.click()
-    expect(photo).to_have_css("position", "fixed")
-    photo.click()
-    expect(photo).to_have_css("position", "static")
+    viewer = page.locator(".paper-viewer[open]")
+    expect(viewer.locator("strong")).to_contain_text("OD OCT")
+    expect(viewer.locator("span")).to_have_text("1 / 2")
+    viewer.locator("img").click()
+    expect(viewer.locator(".original")).to_be_visible()
+    page.keyboard.press("ArrowRight")
+    expect(viewer.locator("span")).to_have_text("2 / 2")
+    expect(viewer.locator(".original")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(deck.locator(".slide").last).to_be_checked()
+    expect(deck.locator("figure").last.locator("img")).to_be_visible()
+    page.keyboard.press("ArrowLeft")
+    expect(deck.locator(".slide").first).to_be_checked()
+    page.keyboard.press("Enter")
+    expect(viewer.locator("span")).to_have_text("1 / 2")
+    page.keyboard.press("Escape")
+    expect(deck.locator("img")).to_have_count(2)
     page.locator("#expand").check()
     expect(page.locator("img:visible")).to_have_count(count)
     page.locator("#expand").uncheck()
@@ -467,6 +489,116 @@ def _course(page, preview):
         build.mkdir(parents=True, exist_ok=True)
         download.value.save_as(build / "IVI-course-demo.html")
         page.screenshot(path=build / "rt-report-new.png", full_page=True)
+
+
+def _ivi_columns(page, preview):
+    """Keep shared images, exam columns, and multiple reports of one kind distinct."""
+    page.set_viewport_size({"width": 1700, "height": 920})
+    page.goto("http://retina.test/")
+    for script in ("clinical-export.js", "retina-export.js"):
+        page.add_script_tag(path=STATIC / script)
+    page.evaluate("""async () => {
+        const reports=[], date="2024-01-01", images=[];
+        for(const [name,sides] of [
+            ["Microsonography",["OD","OS","OU"]],["Microsonography",["OD"]],
+            ["Fundus Color Photo Picture, eac",[""]],["FAG",["OD","OS"]]
+        ]) {
+            const report={name,images:[]};
+            reports.push(report);
+            for (const eye of sides) {
+                const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+                const id="PRIVATE_"+images.length;
+                canvas.width=400+images.length;
+                ctx.fillStyle="#18403c";
+                ctx.fillRect(0,0,canvas.width,canvas.height);
+                ctx.fillStyle="white";
+                ctx.font="22px sans-serif";
+                ctx.fillText("DEMO "+(images.length+1)+"  "+eye,20,72);
+                const url=URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
+                report.images.push({id,eye,mime:"image/png",url});
+                images.push(id);
+            }
+        }
+        const data={dates:[{date,acuity:[],reports}],events:[
+            {id:"PRIVATE_EVENT",date:"2024-06-01",eye:"OS",drug:"E8"}
+        ]};
+        window.done=RetinaExport.prepare(data,{images,events:["PRIVATE_EVENT"],acuity:[]});
+    }""")
+    with page.expect_download() as result:
+        page.locator(".r-proof .r-strong").click()
+    page.evaluate("() => window.done")
+    path = result.value.path()
+    html = path.read_text(encoding="utf8")
+    assert html.count("data:image/png;base64,") == 7 and "PRIVATE_" not in html
+    page.route("http://retina.test/columns", lambda route: route.fulfill(path=path, content_type="text/html"))
+    page.goto("http://retina.test/columns")
+    only = page.get_by_label("只看有報告的日期")
+    only.check()
+    expect(page.locator("article:visible")).to_have_count(1)
+    page.get_by_role("tab", name="趨勢圖").click()
+    expect(only).to_be_hidden()
+    page.locator(".tr-ivi").click()
+    page.get_by_role("button", name="查看當日時間軸").click()
+    expect(only).not_to_be_checked()
+    expect(page.locator("article").last).to_be_focused()
+    only.check()
+    columns = page.locator(".columns > button")
+    expect(columns).to_have_text(["OCT OD", "OCT OS", "Color", "FAG OD", "FAG OS"])
+    shared = page.locator('.images .cell[data-eye="OU"] img')
+    color = page.locator('.images .cell[data-eye="Color"] img')
+    fag = page.locator('.images .deck[data-exam="FAG"] img')
+    expect(shared).to_have_count(1)
+    expect(shared).to_be_visible()
+    expect(color).to_be_hidden()
+    expect(fag).to_have_count(2)
+    expect(fag.first).to_be_hidden()
+    expect(fag.last).to_be_hidden()
+    columns.nth(2).click()
+    expect(color).to_be_visible()
+    expect(color).to_have_attribute("alt", "Color")
+    page.locator("#timeline .restore").click()
+    for i, eye in enumerate(("OD", "OS")):
+        expect(fag.nth(i)).to_be_visible()
+        expect(fag.nth(i)).to_have_attribute("alt", eye+" FAG")
+    assert page.evaluate("""() => {
+        const headers=[...document.querySelectorAll('.columns > button')];
+        return [...document.querySelectorAll('.images .cell')].every(cell=>{
+            const col=Number(cell.dataset.col), box=cell.getBoundingClientRect();
+            const last=cell.dataset.eye==="OU" ? col+1 : col;
+            return Math.abs(box.left-headers[col].getBoundingClientRect().left)<2 &&
+                   Math.abs(box.right-headers[last].getBoundingClientRect().right)<2;
+        });
+    }""")
+    if preview:
+        page.screenshot(path=STATIC.parents[1] / ".build" / "rt-export-columns.png", full_page=True)
+    columns.first.click()
+    expect(shared).to_be_visible()
+    columns.nth(1).click()
+    expect(shared).to_be_hidden()
+    page.locator("#timeline .restore").click()
+    od = page.locator('.images [data-eye="OD"] .deck[data-exam="OCT"] img')
+    expect(od).to_have_count(2)
+    od.first.click()
+    viewer = page.locator(".paper-viewer[open]")
+    expect(viewer.locator("span")).to_have_text("1 / 2")
+    expect(viewer.locator("img")).to_have_js_property("naturalWidth", 400)
+    page.keyboard.press("ArrowRight")
+    expect(viewer.locator("strong")).to_contain_text("OU OCT")
+    expect(viewer.locator("img")).to_have_js_property("naturalWidth", 402)
+    page.keyboard.press("Escape")
+    expect(shared).to_be_visible()
+    od.last.click()
+    expect(viewer.locator("span")).to_have_text("1 / 1")
+    expect(viewer.locator("img")).to_have_js_property("naturalWidth", 403)
+    page.keyboard.press("Escape")
+    page.locator("h2 button").first.click()
+    expect(shared).to_be_hidden()
+    page.emulate_media(media="print")
+    expect(page.locator("article img:visible")).to_have_count(7)
+    expect(page.locator("article:visible")).to_have_count(2)
+    page.emulate_media(media="screen")
+    page.locator(".restore-days").click()
+    expect(page.locator("article img:visible")).to_have_count(7)
 
 
 def _glaucoma_timeline(page):
@@ -699,6 +831,7 @@ def main():
             _mount(page)
             _verify(page, pdf_requests)
             _course(page, args.preview)
+            _ivi_columns(page, args.preview)
             _glaucoma(page)
             assert not failures, failures
         finally:

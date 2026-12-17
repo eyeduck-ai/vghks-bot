@@ -2,10 +2,10 @@
 [hidden] {display:none!important}
 body {margin:0;background:#f5f8f6;color:#193e32;--green:#20614d;--selection-bg:#e3f3eb;--selection-border:#4d907c;
   font:15px/1.5 "Segoe UI","Microsoft JhengHei UI",sans-serif;font-variant-numeric:tabular-nums}
-main {max-width:1640px;margin:20px auto;background:white;border:1px solid #cbdcd4;border-top:4px solid var(--green)}
+main {margin:12px clamp(8px,1vw,24px);background:white;border:1px solid #cbdcd4;border-top:4px solid var(--green)}
 header {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 main>header {padding:16px 22px;gap:4px 18px}
-#chart {max-width:1380px;margin:auto;padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid #cbdcd4}
+#chart {padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid #cbdcd4}
 h1,h2,figure {margin:0}
 h1 {font-size:25px;font-weight:680;color:var(--green)}
 h2 {font-size:17px}
@@ -62,8 +62,8 @@ figcaption strong {font-weight:500}
   }
   .ready .pager {display:flex}
   .ready .photo:not(.current) {display:none}
-  .ready .photo img {height:clamp(185px,18vw,335px)}
-  :is([data-kind=vf],[data-kind=pachometry]) .ready .photo img {height:clamp(275px,28vw,465px)}
+  .ready .photo img {height:clamp(185px,18vw,74dvh)}
+  :is([data-kind=vf],[data-kind=pachometry]) .ready .photo img {height:clamp(275px,31vw,80dvh);max-height:80dvh}
 }
 @media screen and (max-width:940px) {
   main {margin:0}

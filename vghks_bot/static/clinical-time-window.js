@@ -6,9 +6,10 @@ window.ClinicalTimeWindow = (() => {
   const ms = 86400000;
   const iso = t => new Date(t * ms).toISOString().slice(0,10);
   const clamp = (n,lo,hi) => Math.min(hi,Math.max(lo,n));
-  function recent(end) {
+  function recent(end,months) {
     const date = new Date(end * ms), day = date.getUTCDate();
-    date.setUTCMonth(date.getUTCMonth() - 17, 0);
+    // Clamp the day to the target month's last day (e.g. August 31 to February 29).
+    date.setUTCMonth(date.getUTCMonth() - months + 1, 0);
     date.setUTCDate(Math.min(day,date.getUTCDate()));
     return date.getTime() / ms;
   }
@@ -115,9 +116,13 @@ window.ClinicalTimeWindow = (() => {
   function mount({root,scroll,padding,draw,selected,state = {},format = iso}) {
     const minus = button("−","縮小時間軸",()=>zoom(2));
     const plus = button("＋","放大時間軸",()=>zoom(.5));
-    const latest = button("18 個月","顯示最近 18 個月",()=>preset("recent"));
+    const periods = new Map([6,12,18].map(months=>[
+      months,button(months+" 個月","顯示最近 "+months+" 個月",()=>preset(months))
+    ]));
     const fit = button("全期","顯示完整期間",()=>preset("all"));
-    const controls = box("ctw-controls",minus,latest,fit,plus);
+    const controls = box("ctw-controls",minus,...periods.values(),fit,plus);
+    controls.setAttribute("role","group");
+    controls.setAttribute("aria-label","趨勢圖顯示區間");
     const start = slider("start","調整顯示起日"), end = slider("end","調整顯示迄日");
     const pan = slider("pan","平移顯示區間");
     const grip = box("ctw-grip",start,pan,end);
@@ -136,7 +141,10 @@ window.ClinicalTimeWindow = (() => {
     scroll.classList.add("ctw-scroll");
     let lo, hi, span, min, from, to, drag, frame, aligned;
     const viewport = () => Math.max(1,scroll.clientWidth-2*padding);
-    const initial = state.initialDay === "first" ? "all" : "recent";
+    const initial = state.initialDay === "first" ? "all" : 18;
+    function presetStart(mode) {
+      return mode === "all" ? lo : Math.max(lo,recent(hi,periods.has(mode) ? mode : 18));
+    }
     function mark() {
       if (!span) return;
       const t = selected();
@@ -154,7 +162,7 @@ window.ClinicalTimeWindow = (() => {
         from = clamp(state.from,lo,hi-size);
         to = from + size;
       } else {
-        from = mode === "all" ? lo : Math.max(lo,recent(hi));
+        from = presetStart(mode);
         to = hi;
       }
       oldest.textContent = format(lo);
@@ -170,8 +178,10 @@ window.ClinicalTimeWindow = (() => {
       const full = to-from === span;
       minus.disabled = fit.disabled = full;
       plus.disabled = to-from <= min;
-      latest.disabled = span === 0;
-      latest.setAttribute("aria-pressed",String(!full && from === recent(hi) && to === hi));
+      for (const [months,control] of periods) {
+        control.disabled = span === 0;
+        control.setAttribute("aria-pressed",String(!full && to === hi && from === recent(hi,months)));
+      }
       fit.setAttribute("aria-pressed",String(full));
       rail.hidden = span === 0;
       if (!span) return;
@@ -223,7 +233,7 @@ window.ClinicalTimeWindow = (() => {
       } else align();
     }
     function preset(mode) {
-      const left = mode === "all" ? lo : Math.max(lo,recent(hi));
+      const left = presetStart(mode);
       change(left,hi-left,mode);
     }
     function zoom(factor,anchor = selected()) {

@@ -141,6 +141,9 @@ def verify(page, preview=None):
     page.set_viewport_size({"width": 355, "height": 830})
     page.get_by_label("顯示完整期間").click()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    controls = page.get_by_role("group", name="趨勢圖顯示區間").locator("button")
+    expect(controls).to_have_text(["−", "6 個月", "12 個月", "18 個月", "全期", "＋"])
+    assert controls.evaluate_all("buttons=>buttons.every(b=>b.offsetTop===buttons[0].offsetTop)")
     assert page.locator(".ctw-aside").bounding_box()["y"] > page.locator(".ctw-chart").bounding_box()["y"]
     if preview:
         page.screenshot(path=preview / "glaucoma-trend-narrow.png", full_page=True)
@@ -171,6 +174,8 @@ def verify(page, preview=None):
     expect(page.locator(".gt-rx")).to_have_count(0)
     expect(page.locator('.gt-report[data-kind="oct"]')).to_be_visible()
     expect(page.get_by_label("放大時間軸")).to_be_disabled()
+    for months in (6, 12, 18):
+        expect(page.get_by_label(f"顯示最近 {months} 個月")).to_be_disabled()
     page.evaluate("chart.update({...data, dates:[]})")
     expect(page.locator(".gt-rx")).to_have_count(3)
     page.evaluate("chart.update({...data, dates:[], medications:[]})")
@@ -339,6 +344,24 @@ def verify_long_course(page, preview=None):
     assert scroller.evaluate("n=>Math.abs(n.scrollLeft+n.clientWidth-n.scrollWidth)<2")
     if preview:
         page.screenshot(path=preview / "glaucoma-time-window.png", full_page=True)
+    pressed = page.locator('.ctw-controls [aria-pressed="true"]')
+    page.get_by_label("顯示最近 6 個月").click()
+    expect(pressed).to_have_text("6 個月")
+    expect(dates).to_have_text("2025-02-28 – 2025-08-31")
+    # Follow new data by calendar month, keeping the requested period across a remount.
+    page.evaluate("""chart.update({...course, dates:[...course.dates,
+        {...course.dates.at(-1),date:"2026-03-31"}]})""")
+    expect(dates).to_have_text("2025-09-30 – 2026-03-31")
+    page.evaluate("chart.destroy(); window.chart = openChart()")
+    expect(dates).to_have_text("2025-02-28 – 2025-08-31")
+    page.get_by_label("顯示最近 12 個月").click()
+    expect(pressed).to_have_text("12 個月")
+    expect(dates).to_have_text("2024-08-31 – 2025-08-31")
+    page.evaluate("chart.update({...course,dates:course.dates.slice(-2)})")
+    expect(dates).to_have_text("2024-11-12 – 2025-08-31")
+    expect(pressed).to_have_text("全期")
+    page.evaluate("chart.update(course)")
+    expect(pressed).to_have_text("12 個月")
     scroller.press("0")
     expect(dates).to_have_text("2019-01-02 – 2025-08-31")
     assert scroller.evaluate("n=>n.scrollWidth===n.clientWidth")

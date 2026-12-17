@@ -65,7 +65,9 @@ window.RetinaExport = (() => {
     for (const [index,image] of images.entries()) {
       if (!(image.pixels instanceof Blob)) throw new Error("影像編碼未完成，請重新匯出。");
       const figure = el("figure"), caption = el("figcaption");
-      const title = eye(image.eye)+" "+deck.dataset.exam+(image.page ? " · 第 "+image.page+" 頁" : "");
+      figure.dataset.eye=sideOf(image.eye);
+      const title = (deck.dataset.exam==="Color" && !image.eye ? "" : eye(image.eye)+" ")+
+        deck.dataset.exam+(image.page ? " · 第 "+image.page+" 頁" : "");
       caption.append(el("strong",title));
       for (const m of image.metrics) {
         const value = Number(m.value);
@@ -110,6 +112,56 @@ window.RetinaExport = (() => {
     return deck;
   }
 
+  // The diagnostic columns are fixed across dates. A shared OU image is
+  // serialized once and spans the eye pair instead of duplicating its pixels.
+  function examColumns(rows) {
+    const images=rows.flatMap(row=>row.images);
+    const columns=[];
+    const pair=name=>{
+      for (const side of ["OD","OS"]) columns.push({name,side,label:[name,side].filter(Boolean).join(" ")});
+    };
+    const labels=new Set(images.map(img=>exams.get(img.report.name) || "其他檢查"));
+    const primary=labels.has("OCT") ? "OCT" : labels.has("FAG") ? "FAG" : "";
+    pair(primary);
+    if (labels.has("Color")) columns.push({name:"Color",side:"Color",label:"Color"});
+    if (primary!=="FAG" && labels.has("FAG")) pair("FAG");
+    for (const name of ["OCT","FAG","其他檢查"]) {
+      const items=images.filter(img=>(exams.get(img.report.name) || "其他檢查")===name);
+      if (name==="其他檢查" && items.some(img=>sideOf(img.eye))) pair(name);
+      if (items.some(img=>!sideOf(img.eye))) columns.push({name,side:"",label:name+" 待核對"});
+    }
+    return columns;
+  }
+
+  function imageRow(images,columns,pixels) {
+    const row=div("band images"), ordinals=new Map();
+    const groups=columns.map(()=>new Map()), shared=new Map();
+    for (const image of images) {
+      const name=exams.get(image.report.name) || "其他檢查";
+      const side=name==="Color" ? "Color" : sideOf(image.eye);
+      const index=columns.findIndex(c=>c.name===name && c.side===(side==="OU"?"OD":side));
+      if (side==="OU" && !shared.has(index)) shared.set(index,new Map());
+      const group=side==="OU" ? shared.get(index) : groups[index];
+      if (!ordinals.has(image.report)) ordinals.set(image.report,ordinals.size);
+      if (!group.has(image.report)) group.set(image.report,[]);
+      group.get(image.report).push(image);
+    }
+    function cellFor(index,group,both=false) {
+      const col=columns[index], cell=div("cell");
+      cell.dataset.eye=both ? "OU" : col.side;
+      cell.dataset.col=index;
+      cell.setAttribute("aria-label",both ? col.name+" OU" : col.label);
+      if (both) cell.style.gridColumn=(index+1)+" / span 2";
+      if (!group.size) cell.classList.add("empty");
+      for (const [report,items] of group) cell.append(imageDeck(items,pixels,ordinals.get(report)));
+      row.append(cell);
+    }
+    // This order must also be the order in which serialize() consumes PNGs.
+    groups.forEach((group,index)=>cellFor(index,group));
+    for (const [index,group] of shared) cellFor(index,group,true);
+    return row;
+  }
+
   function band(cls,items,fill) {
     const row = div("band "+cls);
     for (const side of sides) {
@@ -142,7 +194,7 @@ window.RetinaExport = (() => {
       }));
       const reports=all(block,".deck").map(deck=>{
         const name=deck.dataset.exam;
-        const images=all(deck,"figure").map(figure=>({figure,eye:side(figure)}));
+        const images=all(deck,"figure").map(figure=>({figure,eye:figure.dataset.eye}));
         const values=new Map();
         if (name==="OCT") for (const item of images) for (const tag of all(item.figure,"[data-cst]")) {
           const eye=tag.dataset.eye,value=Number(tag.dataset.cst);
@@ -163,7 +215,7 @@ window.RetinaExport = (() => {
       return mark;
     }
     let focus="all",trend;
-    function editImage(row,report,side,item) {
+    function editImage(row,report,side,item,fromTimeline=false) {
       const images=row.reports.filter(r=>r.id===report.id).flatMap(r=>r.images);
       const dialog=document.createElement("dialog");
       dialog.className="paper-viewer";
@@ -181,7 +233,8 @@ window.RetinaExport = (() => {
       };
       const prior=control("‹","上一張",()=>draw(index-1)),next=control("›","下一張",()=>draw(index+1));
       const close=control("×","關閉",()=>dialog.close());
-      const visible=images.filter(i=>focus==="all" || !i.eye || i.eye==="OU" || i.eye===focus);
+      const scope=fromTimeline ? (["OD","OS"].includes(side) ? side : "all") : focus;
+      const visible=images.filter(i=>scope==="all" || !i.eye || i.eye==="OU" || i.eye===scope);
       prior.hidden=next.hidden=visible.length===1;
       toolbar.append(title,prior,position,next,close);
       dialog.append(toolbar,holder);
@@ -193,10 +246,13 @@ window.RetinaExport = (() => {
       }
       function draw(n) {
         restore();
+        holder.classList.remove("original");
         index=(n+visible.length)%visible.length;
         const {figure}=visible[index];
         title.textContent=row.date+"　"+one(figure,"figcaption strong").textContent;
         position.textContent=(index+1)+" / "+visible.length;
+        const slide=figure.previousElementSibling;
+        if (slide?.matches(".slide")) slide.checked=true;
         home=one(figure,".photo");
         const img=one(home,"img");
         img.loading="eager";
@@ -208,10 +264,101 @@ window.RetinaExport = (() => {
           draw(index+(e.key==="ArrowLeft"?-1:1));
         }
       };
-      dialog.onclose=()=>{restore();dialog.remove();};
+      dialog.onclose=()=>{
+        restore();
+        dialog.remove();
+        if (fromTimeline) one(home,"input").focus({preventScroll:true});
+      };
+      holder.onclick=()=>holder.classList.toggle("original");
       draw(visible.indexOf(item));
       dialog.showModal();
     }
+    for (const row of days) for (const report of row.reports) for (const item of report.images) {
+      const photo=one(item.figure,".photo");
+      photo.onclick=e=>{
+        e.preventDefault();
+        editImage(row,report,report.side,item,true);
+      };
+      photo.onkeydown=e=>{
+        if (e.key==="Enter") {e.preventDefault();photo.click();return;}
+        if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+        const slides=all(photo.closest(".deck"),".slide");
+        if (!slides.length) return;
+        e.preventDefault();
+        const index=slides.indexOf(item.figure.previousElementSibling);
+        const slide=slides[(index+(e.key==="ArrowLeft"?-1:1)+slides.length)%slides.length];
+        slide.checked=true;
+        one(slide.nextElementSibling,".photo input").focus({preventScroll:true});
+      };
+    }
+
+    const headers=all(timeline,".columns > button");
+    const reset=one(timeline,".restore");
+    const columns=headers.map((button,index)=>{
+      const cells=all(timeline,'.images .cell[data-col="'+index+'"]');
+      for (const cell of cells) {
+        if (cell.classList.contains("empty") || cell.dataset.eye==="OU") continue;
+        const link=document.createElement("button");
+        link.className="reveal";
+        link.textContent=button.textContent;
+        link.onclick=()=>{button.click();button.focus({preventScroll:true});};
+        cell.append(link);
+      }
+      button.onclick=()=>{
+        button.setAttribute("aria-expanded",String(button.getAttribute("aria-expanded")!=="true"));
+        layout();
+      };
+      return {button,cells};
+    });
+    function layout() {
+      const folded=columns.map(c=>c.button.getAttribute("aria-expanded")==="false");
+      const sizes=folded.map(small=>small?"74px":"minmax(0,1fr)");
+      timeline.style.setProperty("--tracks",sizes.join(" "));
+      timeline.classList.toggle("detached",folded[0] || folded[1]);
+      columns.forEach(({cells},i)=>{
+        for (const cell of cells) cell.classList.toggle("folded",folded[i] && (cell.dataset.eye!=="OU" || folded[i+1]));
+      });
+      reset.disabled=!folded.some(Boolean);
+    }
+    reset.onclick=()=>{
+      for (const button of headers) button.setAttribute("aria-expanded","true");
+      layout();
+    };
+    if (headers.length) {
+      timeline.classList.add("interactive");
+      if (headers.length>2 && one(timeline,'.deck[data-exam="OCT"]')) {
+        for (const button of headers.slice(2)) {
+          if (button.dataset.secondary) button.setAttribute("aria-expanded","false");
+        }
+      }
+      layout();
+    }
+    const expand=one(document,"#expand"), reportsOnly=one(document,"#reports-only");
+    // Closing a date is a view preference only. Never remove a selected item
+    // from the trend, the downloaded file or the printed timeline.
+    const dateButtons=all(timeline,"article h2").map(when=>{
+      const button=document.createElement("button");
+      button.setAttribute("aria-expanded","true");
+      button.title="收合或展開當日紀錄";
+      button.append(...when.childNodes);
+      when.append(button);
+      button.onclick=()=>{
+        const folded=when.closest("article").classList.toggle("day-folded");
+        button.setAttribute("aria-expanded",String(!folded));
+        restoreDays.hidden=!one(timeline,".day-folded");
+      };
+      return button;
+    });
+    const restoreDays=one(timeline,".restore-days");
+    if (expand) expand.onchange=()=>{
+      if (expand.checked) {
+        reset.click();
+        restoreDays.click();
+      }
+    };
+    restoreDays.onclick=()=>{
+      for (const button of dateButtons) if (button.getAttribute("aria-expanded")==="false") button.click();
+    };
     for (const button of all(eyes,"button")) button.onclick=()=>{
       focus=button.dataset.eye;
       for (const child of eyes.children) child.setAttribute("aria-pressed",String(child===button));
@@ -221,7 +368,12 @@ window.RetinaExport = (() => {
       if (!trend) {
         trend=RetinaTrend.mount(panel,{
           rows:()=>days,eye:()=>focus,initialDay:"first",supportsCst,supportsVa,drugs,
-          day:date=>jump(days.findIndex(d=>d.date===date)),
+          day:date=>{
+            const index=days.findIndex(d=>d.date===date);
+            if (reportsOnly && !days[index]?.reports.length) reportsOnly.checked=false;
+            if (dateButtons[index]?.getAttribute("aria-expanded")==="false") dateButtons[index].click();
+            jump(index);
+          },
           examLabels:new Map(labels.map(s=>[s,s])),
           cstIndicator,editImage,getReportCst:report=>report.cst
         });
@@ -246,7 +398,23 @@ window.RetinaExport = (() => {
       eyes.append(button);
     }
     chart.append(eyes,div("rt-trends"));
-    timeline.append(div("columns",el("span","追蹤時間"),el("strong","OD　右眼"),el("strong","OS　左眼")));
+    const columns=examColumns(rows), restore=el("button","展開所有欄");
+    restore.className="restore";
+    const headings=div("columns",div("when",el("span",dates?"就診日期":"追蹤時間"),restore));
+    timeline.style.setProperty("--tracks","repeat("+columns.length+",minmax(0,1fr))");
+    for (const col of columns) {
+      const button=el("button",col.label);
+      button.dataset.eye=col.side;
+      button.setAttribute("aria-expanded","true");
+      button.title=col.name ? "收合或展開 "+col.label : (col.side==="OD"?"右眼":"左眼");
+      if (col.name==="Color" || col.name==="FAG") button.dataset.secondary="true";
+      if (!col.name) button.disabled=true;
+      headings.append(button);
+    }
+    const restoreDays=el("button","展開所有日期");
+    restoreDays.className="restore-days";
+    restoreDays.hidden=true;
+    timeline.append(restoreDays,headings);
     main.append(head,timeline,chart);
     const pixels = [];
     const events = data.events.filter(e=>!e.excluded).sort((a,b)=>a.date.localeCompare(b.date));
@@ -255,30 +423,28 @@ window.RetinaExport = (() => {
     for (const row of rows) {
       const block = el("article"), when = el("h2"), results = el("section");
       block.dataset.day=Math.round((Date.parse(row.date)-Date.parse(zero))/86400000);
-      const ordinals=new Map(row.images.map((image,i)=>[image.report,i]));
       when.append(el("span",week(row.date,zero)));
       if (dates) when.append(el("small",row.date));
       if (row.acuity.length) results.append(band("acuity",row.acuity,(cell,items)=>{
         for (const v of items) cell.append(acuityRow(v));
       }));
-      if (row.images.length) results.append(band("images",row.images,(cell,items)=>{
-        // Images are appended and encoded in the same order as the final markup.
-        // Only sequential numbers, never clinical identifiers, appear in control IDs.
-        const reports = new Map();
-        for (const image of items) {
-          if (!reports.has(image.report)) reports.set(image.report,[]);
-          reports.get(image.report).push(image);
-        }
-        for (const images of reports.values()) {
-          if (images.length>1) multiple=true;
-          cell.append(imageDeck(images,pixels,ordinals.get(images[0].report)));
-        }
-      }));
+      if (row.images.length) {
+        const cells=imageRow(row.images,columns,pixels);
+        if (cells.querySelector(".slide")) multiple=true;
+        results.append(cells);
+      }
       if (row.events.length) results.append(band("treatments",row.events,(cell,items)=>{
         for (const event of items) cell.append(injection(event,history));
       }));
       block.append(when,results);
       timeline.append(block);
+    }
+    if (pixels.length && rows.some(row=>!row.images.length)) {
+      const label=el("label"), input=el("input");
+      input.type="checkbox";
+      input.id="reports-only";
+      label.append(input,"只看有報告的日期");
+      head.append(label);
     }
     if (multiple) {
       const label = el("label"), expand = el("input");
@@ -289,7 +455,7 @@ window.RetinaExport = (() => {
     }
     const notes = [];
     if (events.length && rows.some(row=>row.events.length)) notes.push("針次與間隔按各眼完整紀錄計算，含未選取的注射。");
-    if (pixels.length) notes.push("點圖放大，再點還原。");
+    if (pixels.length) notes.push("點圖放大，按左右鍵翻頁，Esc 返回。");
     if (main.querySelector(".candidate,.verified")) notes.push("CST　✓ 已核對　⚠ 辨識候選");
     if (notes.length) timeline.append(el("footer",notes.join("　")));
     // Only bundled code and fixed vocabulary enter the executable script.
