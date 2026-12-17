@@ -349,9 +349,13 @@ def joint_navigation(page, preview):
     expect(r("#r-import")).to_be_hidden()
     expect(r("#r-refresh")).to_be_hidden()
     expect(r("#r-close")).to_be_hidden()
+    # The bundled visits have fixed dates. Each patient opens with a rolling
+    # 18-month display window, which can exclude the entire synthetic course.
+    rt.get_by_role("button", name="清除日期篩選").click()
     expect(r(".rt-day").first).to_be_visible()
     r("#r-rows .patient-rail-item").last.click()
     expect(r("#r-patient")).to_contain_text("DEMO4")
+    rt.get_by_role("button", name="清除日期篩選").click()
     expect(r(".rt-day").first).to_be_visible()
     shared_timeline(r)
     capture(page, preview, "combined-ivi-timeline")
