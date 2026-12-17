@@ -2,6 +2,7 @@
 import json
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ from vghks_bot.glaucoma_drugs import medications
 from vghks_bot.retina_download import demo
 from vghks_bot.retina_download.archive import (
     GLAUCOMA_SCHEMA,
+    SCHEMA,
     export_zip,
     valid_glaucoma_roster,
     verify_zip,
@@ -294,6 +296,26 @@ class GlaucomaDownloadTests(unittest.TestCase):
         self.assertEqual((fetch.call_count, reports.call_count, images.call_count), (4, 4, 4))
         attempt(start + timedelta(days=30))
         self.assertEqual((fetch.call_count, reports.call_count, images.call_count), (4, 6, 4))
+
+    def test_simultaneous_exports_keep_existing_zip_and_each_other(self):
+        def export(batch):
+            patients = [{"mrn": str(batch * 10 + n), "status": "skipped", "issues": [],
+                         "counts": {}, "files": [], "date_range": []} for n in range(1, 5)]
+            return export_zip(self.folder, self.folder, patients, [], demo=False, schema=schema)
+
+        for schema, prefix in ((GLAUCOMA_SCHEMA, "Glaucoma"), (SCHEMA, "Retina")):
+            with self.subTest(schema=schema), patch(
+                "vghks_bot.retina_download.archive.timestamp", return_value="2026-01-02T03:04:05.000000+08:00"
+            ):
+                original = self.folder / f"{prefix}-2026-01-02T030405-000000.zip"
+                original.write_bytes(b"existing")
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    paths = list(pool.map(export, range(3)))
+                self.assertEqual(original.read_bytes(), b"existing")
+                self.assertEqual(len(set(paths)), 3)
+                for batch, path in enumerate(paths):
+                    rows = verify_zip(path, schema=schema)["patients"]
+                    self.assertEqual([r["mrn"] for r in rows], [str(batch * 10 + n) for n in range(1, 5)])
 
     def test_schema_limits_and_no_fallback_to_retina_or_mixed_demo(self):
         def export(mrns, *, demo=False):

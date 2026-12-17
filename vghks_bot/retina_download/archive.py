@@ -238,7 +238,6 @@ def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint
     stamp = timestamp()[:26].replace(":", "").replace(".", "-")
     prefix = "Glaucoma" if schema == GLAUCOMA_SCHEMA else "Retina"
     name = f"{prefix}-{'DEMO-' if demo else ''}{stamp}"
-    result = folder / (name + ".zip")
     files, summaries = {}, []
     manifest = {"format": schema, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
                 "scope": "ophthalmology-outpatient-all-available", "selected": sorted(selected),
@@ -266,7 +265,15 @@ def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint
                 manifest["selected"] = filtered(manifest["selected"], export=True)
             z.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
         verify_zip(partial, checkpoint, schema=schema)
-        if result.exists():
-            raise FileExistsError()
-        os.replace(partial, result)
-    return result
+        # Multiple exports can share a clock tick. Publish only a verified ZIP
+        # and never replace another writer's file. POSIX rename would overwrite.
+        publish = os.rename if os.name == "nt" else os.link
+        for index in range(1000):
+            suffix = f"-{index}" if index else ""
+            result = folder / f"{name}{suffix}.zip"
+            try:
+                publish(partial, result)
+            except FileExistsError:
+                continue
+            return result
+        raise FileExistsError("匯出檔案同名次數過多，請稍後再試。")
