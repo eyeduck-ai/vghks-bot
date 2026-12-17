@@ -27,6 +27,8 @@
   background: var(--ui-surface);
 }
 
+#toolSourcePanel.setup-collapsed { border-inline-start-color: var(--selection-border); }
+
 #content > .page > .toolbar > button:not(.primary, .danger, .quiet),
 #content > .page > .page-heading button:not(.primary, .danger, .quiet),
 #content .patient-date-toolbar button:not(.primary) {

@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#263850"/><path d="M27 15l-6 34m22-34l-6 34M15 26h36M13 39h36" stroke="#fff" stroke-width="5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <view id="sidebar" viewBox="64 0 64 64"/>
+  <defs>
+    <path id="mark" d="M27 15l-6 34m22-34l-6 34M15 26h36M13 39h36" stroke-width="5"/>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#263850"/>
+  <use href="#mark" stroke="#fff"/>
+  <rect x="64" width="64" height="64" rx="16" fill="#fff"/>
+  <use href="#mark" x="64" stroke="#263850"/>
+</svg>

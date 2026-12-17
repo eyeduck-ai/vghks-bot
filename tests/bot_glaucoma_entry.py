@@ -162,7 +162,7 @@ def check_report(page, find, preview):
         report.route("http**://**/*", lambda route: (errors.append("network"), route.abort()))
         try:
             report.goto(path.as_uri())
-            expect(report.locator("body")).to_have_css("background-color", "rgb(247, 246, 242)")
+            expect(report.locator("body")).to_have_css("background-color", "rgb(241, 243, 245)")
             expect(report.locator(".paper-tabs [aria-selected=true]")).to_have_css(
                 "background-color", "rgb(38, 56, 80)")
             expect(report.locator("article")).to_have_count(2)

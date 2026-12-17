@@ -7,6 +7,49 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+NAVY = "rgb(38, 56, 80)"
+WHITE = "rgb(255, 255, 255)"
+CANVAS = "rgb(241, 243, 245)"
+CURRENT_PATIENT = "rgb(223, 233, 245)"
+
+
+def check_navigation(page, active):
+    """The same navigation is rendered by the main and standalone workspaces."""
+    from playwright.sync_api import expect
+
+    sidebar = page.locator("#featureSidebar")
+    expect(sidebar).to_be_visible()
+    expect(sidebar).to_have_css("background-color", NAVY)
+    expect(page.locator("html")).to_have_css("background-color", CANVAS)
+    selected = sidebar.locator(".workspace-nav-button.active")
+    expect(selected).to_have_attribute("aria-current", "page")
+    expect(selected).to_have_attribute("data-page" if active == "patients" else "data-tool", active)
+    expect(selected).to_have_css("background-color", WHITE)
+    expect(selected).to_have_css("color", NAVY)
+    expect(sidebar.locator(".workspace-nav-button:not(.active)").first).to_have_css("color", WHITE)
+
+
+def check_current_patient(row):
+    from playwright.sync_api import expect
+
+    expect(row).to_have_css("background-color", CURRENT_PATIENT)
+    expect(row).to_have_css("box-shadow", f"{NAVY} 3px 0px 0px 0px inset")
+
+
+def check_toggle_contrast(button):
+    # The hovered and keyboard-focused arrows may use different shades.
+    contrast = button.evaluate("""el=>{
+        const style=getComputedStyle(el);
+        const luminance=color=>{
+            const rgb=color.match(/[0-9.]+/g).map(Number);
+            if (rgb.length!==3) throw Error("Expected an opaque sidebar control: "+color);
+            const [r,g,b]=rgb.map(v=>v/255).map(v=>v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
+            return .2126*r+.7152*g+.0722*b;
+        };
+        return (luminance(style.color)+.05)/(luminance(style.backgroundColor)+.05);
+    }""")
+    assert contrast >= 4.5, (button, contrast)
+
 
 def check_strip(page, container, button, panel, next_panel, *, mobile=False):
     from playwright.sync_api import expect
@@ -14,12 +57,16 @@ def check_strip(page, container, button, panel, next_panel, *, mobile=False):
     expand, collapse = container.locator(button[0]), container.locator(button[1])
     rail = container.locator(panel)
     expect(rail).to_be_visible()
+    if panel == "#featureSidebar":
+        check_toggle_contrast(collapse)
     for edge in (0.05, 0.95):
         collapse.click()
         expect(rail).to_be_hidden()
         expect(expand).to_have_attribute("aria-expanded", "false")
         expect(expand).to_be_focused()
         expand.scroll_into_view_if_needed()
+        if panel == "#featureSidebar":
+            check_toggle_contrast(expand)
         box = expand.bounding_box()
         content = container.locator(next_panel).bounding_box()
         if mobile:
@@ -80,6 +127,9 @@ def browser_test(preview):
                 page.set_default_timeout(5000)
                 page.goto(url)
                 expect(page.locator("#manualMembers input")).to_have_count(24)
+                check_navigation(page, "patients")
+                if preview and width in (1440, 390):
+                    page.screenshot(path=preview / f"sidebar-patients-{width}.png", full_page=width == 390)
                 check_strip(page, page, ("#sidebarExpand", "#sidebarCollapse"), "#featureSidebar", ".main-shell",
                             mobile=width <= 780)
                 if width == 1440:
@@ -88,8 +138,22 @@ def browser_test(preview):
                 page.locator("#useTools").click()
                 page.locator("#toolStart").click()
                 expect(page.locator(".review-handoff-check").first).to_be_visible()
+                check_navigation(page, "review")
+                current = page.locator(".review-patient-row.is-selected")
+                check_current_patient(current)
+                other = page.locator(".review-patient-row:not(.is-selected)").first
+                other.locator(".review-handoff-check").check()
+                expect(page.locator("#reviewSelectionCount")).to_have_text("已選 1 位")
+                expect(other).not_to_have_css("background-color", CURRENT_PATIENT)
+                expect(current.locator(".review-handoff-check")).not_to_be_checked()
                 check_strip(page, page, ("#reviewPatientsToggle",) * 2, "#reviewPatientPanel", "#reviewDetail",
                             mobile=width <= 780)
+                expect(other.locator(".review-handoff-check")).to_be_checked()
+                if preview:
+                    expect(page.locator("#reviewDetail .patient-mrn-copy")).to_be_visible()
+                    page.mouse.move(width - 1, 0)
+                    page.evaluate("window.scrollTo(0,0)")
+                    page.screenshot(path=preview / f"sidebar-review-expanded-{width}.png", full_page=width == 390)
                 if preview and width == 1440:
                     page.locator("#reviewPatientsToggle").click()
                     page.locator("#sidebarCollapse").click()
@@ -101,6 +165,8 @@ def browser_test(preview):
                 page.locator("#toolStart").click()
                 pane = page.frame_locator("#cataractFrame")
                 expect(pane.locator("#cataractPatientsToggle")).to_be_visible()
+                check_navigation(page, "cataract")
+                check_current_patient(pane.locator('.patient-rail-row:has([aria-current="true"])'))
                 mobile = pane.locator("body").evaluate("el=>innerWidth<=780")
                 check_strip(page, pane, ("#cataractPatientsToggle",) * 2, "#cataractPatients", ".cataract-main",
                             mobile=mobile)
@@ -112,7 +178,7 @@ def browser_test(preview):
                         page.mouse.move(300, 0)
                         page.screenshot(path=preview / "sidebar-cataract.png")
                 page.close()
-            print("PASS: sidebar and patient rails on desktop, tablet and narrow screens")
+            print("PASS: dark navigation, current patient and restore controls on desktop, tablet and narrow screens")
         finally:
             browser.close()
 

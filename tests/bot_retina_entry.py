@@ -21,6 +21,15 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
+from bot_sidebar_entry import (
+    CANVAS,
+    CURRENT_PATIENT,
+    NAVY,
+    check_current_patient,
+    check_navigation,
+    check_toggle_contrast,
+)
+
 FIRST, SECOND = "00000001", "00000002"
 
 
@@ -142,12 +151,10 @@ def check_handoff(page, queue, preview):
     expect(first).to_be_checked()
     expect(second).to_be_checked()
     expect(patient(frame, SECOND)).to_have_attribute("aria-current", "true")
-    current = frame.locator('.patient-rail-row:has([aria-current="true"])')
-    expect(current).to_have_css("background-color", "rgb(232, 237, 243)")
-    assert "rgb(38, 56, 80)" in current.evaluate("row => getComputedStyle(row).boxShadow")
-    expect(first).to_have_css("accent-color", "rgb(38, 56, 80)")
+    check_current_patient(frame.locator('.patient-rail-row:has([aria-current="true"])'))
+    expect(first).to_have_css("accent-color", NAVY)
     checked = frame.locator(f'.patient-rail-row:has(input[data-handoff-mrn="{FIRST}"])')
-    expect(checked).not_to_have_css("background-color", "rgb(232, 237, 243)")
+    expect(checked).not_to_have_css("background-color", CURRENT_PATIENT)
     if preview:
         page.screenshot(path=preview / "ivi-transfer-selection.png")
     send.click()
@@ -667,8 +674,8 @@ def check_frame(page, key, selected, queue, preview=None):
     expect(page.locator("#toolWorkspaceLabel")).to_have_text("IVI 分析")
     expect(page.locator("#toolSelectionSummary .patient-chip")).to_have_count(len(selected))
     expect(page.locator("#toolSetupBody")).to_be_visible()
-    expect(page.locator("#toolStart")).to_have_css("background-color", "rgb(38, 56, 80)")
-    expect(page.locator(".workspace-nav-button.active")).to_have_css("background-color", "rgb(232, 237, 243)")
+    expect(page.locator("#toolStart")).to_have_css("background-color", NAVY)
+    check_navigation(page, "retina")
     queue.members = selected
     page.locator("#toolStart").click()
     iframe = page.locator("#moduleFrame")
@@ -746,6 +753,10 @@ def check_layout(page, iframe, mode, preview):
         page.evaluate("window.scrollTo(0, 0)")
         # Wait for the iframe's media-query change before reading its new viewport.
         expect(frame.locator("#r-toggle")).to_have_attribute("aria-expanded", str(width >= 1280).lower())
+        check_navigation(page, "retina")
+        expect(frame.locator("body")).to_have_css("background-color", CANVAS)
+        if width >= 1280:
+            check_current_patient(frame.locator('.patient-rail-row:has([aria-current="true"])'))
         box = iframe.evaluate("""node => {
             const r = node.getBoundingClientRect(), doc = node.contentDocument;
             const scroll = doc.querySelector('.rt-scroll');
@@ -834,8 +845,8 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     expect(iframe).to_have_attribute("src", "/tools?module=retina")
     frame = page.frame_locator("#moduleFrame")
     expect(frame.locator("#r-blank")).to_be_visible()
-    expect(page.locator("html")).to_have_css("background-color", "rgb(247, 246, 242)")
-    expect(frame.locator("body")).to_have_css("background-color", "rgb(247, 246, 242)")
+    check_navigation(page, "retina")
+    expect(frame.locator("body")).to_have_css("background-color", CANVAS)
     expect(frame.locator("#r-open")).to_be_enabled()
     expect(frame.locator("#r-import")).to_be_enabled()
     expect(frame.locator("#r-queue")).to_be_hidden()
@@ -892,7 +903,9 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     page.reload()
     expect(frame.locator(".rt-day")).to_have_count(2)
     expect(page.locator("#sidebarExpand")).to_be_visible()
+    check_toggle_contrast(page.locator("#sidebarExpand"))
     page.locator("#sidebarExpand").click()
+    check_navigation(page, "retina")
     page.locator("#exit").click()
     expect(page.locator("body")).to_have_text("IVI 分析已結束。可以關閉此分頁。")
 

@@ -565,17 +565,13 @@ button.patient-chip .patient-chip-remove{flex:none;color:var(--ui-muted);font-si
 /* Small boundary arrows keep their click target separate from their visual size. */
 .shell>.sidebar,.shell>.sidebar-restore{grid-area:1/1}
 .shell>.main-shell{grid-area:1/2}
-:root[data-density] .sidebar-toggle,.sidebar-toggle{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;min-width:20px;min-height:36px;height:36px;padding:0;border:0;border-radius:0;background:transparent;color:var(--ui-muted);box-shadow:none}
-.sidebar-toggle:hover{background:var(--ui-accent-soft);color:var(--ui-accent)}
-.sidebar-toggle:focus-visible{outline:2px solid var(--ui-focus);outline-offset:0;background:var(--ui-accent-soft)}
+:root[data-density] .sidebar-toggle,.sidebar-toggle{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;min-width:20px;min-height:36px;height:36px;padding:0;border:0;border-radius:0;box-shadow:none}
 .sidebar-arrow{width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-right:5px solid currentColor}
 #sidebarCollapse{grid-area:1/1;position:sticky;z-index:5;align-self:start;justify-self:end;top:calc(50dvh - 18px);margin-top:calc(50dvh - 18px);margin-right:-10px}
 .shell.sidebar-collapsed{grid-template-columns:16px minmax(0,1fr)}
 .sidebar-restore{position:sticky;top:0;align-self:start;height:100dvh}
 @media(min-width:781px){
- #sidebarExpand{width:100%;min-width:0;height:100%;background:var(--ui-canvas);box-shadow:inset -1px 0 var(--line)}
- #sidebarExpand:is(:hover,:focus-visible){background:var(--ui-accent-soft);color:var(--ui-accent)}
- #sidebarExpand:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
+ #sidebarExpand{width:100%;min-width:0;height:100%}
 }
 #sidebarExpand .sidebar-arrow{border-right:0;border-left:5px solid currentColor}
 @media(pointer:coarse){

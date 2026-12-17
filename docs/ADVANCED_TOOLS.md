@@ -68,6 +68,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 操作 | 沿用方式 |
 | --- | --- |
 | 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。 |
+| 功能面板 | 主程式與單機檢閱器共用 `workspace-shell.css`。墨藍底限於 `#featureSidebar` 和收合、展開按鈕。以 `.active` 與 `aria-current="page"` 同步標示白底導覽項目。帳號選單、病人欄與內容區維持淺色。 |
 | 配色 | 先載入 `palette.css`。畫布、卡片、表頭依序使用 `--ui-canvas`、`--ui-surface`、`--ui-subtle`。主要操作用 `--ui-accent`，選取用 `--selection-bg`、`--selection-border`，鍵盤焦點用 `--ui-focus`。眼別用 `--eye-od`、`--eye-os` 搭配文字或形狀。注射、處置、處方與警示保留各自語意色。 |
 | 換人及勾選 | `.patient-workspace` 配窄版 `.patient-rail` 與主區。列內分開 `.patient-rail-check` 和 `.patient-rail-item`，以 `aria-current` 標示目前病人。搜尋、換人、收合不清掉勾選。收合後整條窄欄可展開。 |
 | 轉送 | 參照 `static/retina-shell.js` 的 `bot:analysis-handoff`。外框核對同源、目前 frame、帳號、工具及清單，再送 `/tools/handoff`。伺服器重建成員、去重、保留來源，拒絕跨帳號、已移除、回送自己及唯讀寫入。提供「加入待處理」與「加入並開啟」。 |
