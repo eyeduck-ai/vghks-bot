@@ -628,10 +628,13 @@ def _glaucoma_filters(page):
     compact = page.locator("article.compact")
     readings = compact.locator(".values > .readings")
     expect(readings).to_be_visible()
+    rx = compact.locator(".treatments .rx")
+    expect(rx).to_contain_text("Xalatan")
     date = compact.locator("h2 button")
     date.click()
     expect(date).to_have_attribute("aria-expanded", "false")
     expect(readings).to_be_hidden()
+    expect(rx).to_be_hidden()
     only = page.locator("#reports-only")
     only.check()
     expect(compact).to_be_hidden()
@@ -644,6 +647,7 @@ def _glaucoma_filters(page):
     expect(date).to_have_attribute("aria-expanded", "true")
     expect(only).not_to_be_checked()
     expect(readings).to_be_visible()
+    expect(rx).to_be_visible()
 
     oct_head = page.locator(".columns > button").first
     oct_cell = days.first.locator('.exam[data-kind="oct"]')
@@ -653,14 +657,27 @@ def _glaucoma_filters(page):
     oct_cell.locator(".reveal").click()
     expect(oct_head).to_have_attribute("aria-expanded", "true")
     expect(oct_cell.locator("img:visible")).to_have_count(2)
-    oct_head.click()
+    for column in page.locator(".columns > button").all():
+        column.click()
+    expect(days.locator("figure:visible")).to_have_count(0)
+    assert days.evaluate_all("""rows=>rows.every(row=>{
+        const strip=row.querySelector(".treatments").getBoundingClientRect();
+        return Math.abs(strip.right-row.getBoundingClientRect().right)<2 &&
+            Math.abs(strip.left-row.querySelector(".values").getBoundingClientRect().right)<2;
+    })""")
+    days.first.locator("h2 button").click()
+    expect(days.first.locator(".treatments")).to_be_hidden()
     days.last.locator("h2 button").click()
     expect(days.last.locator(".readings")).to_be_hidden()
     expect(days.last.locator(".exam:visible")).to_have_count(0)
+    expect(page.locator("article.day-folded > .treatments")).to_have_count(2)
+    expect(page.locator("article.day-folded > .treatments:visible")).to_have_count(0)
     only.check()
     page.emulate_media(media="print")
     expect(page.locator("article:visible")).to_have_count(3)
     expect(days.locator(".readings:visible")).to_have_count(3)
+    expect(days.locator(".treatments .rx:visible")).to_have_count(7)
+    expect(days.locator(".treatments .procedure:visible")).to_have_count(3)
     expect(days.locator("figure img:visible")).to_have_count(9)
     expect(days.locator("figure [data-step]:visible")).to_have_count(0)
     page.emulate_media(media="screen")
@@ -670,6 +687,7 @@ def _glaucoma_filters(page):
     expect(oct_head).to_have_attribute("aria-expanded", "true")
     page.locator(".restore-days").click()
     expect(days.last.locator(".readings")).to_be_visible()
+    expect(days.locator(".treatments:visible")).to_have_count(3)
     page.locator("#expand").check()
     expect(days.locator("figure img:visible")).to_have_count(9)
     page.locator("#expand").uncheck()
@@ -684,17 +702,24 @@ def _glaucoma_timeline(page, preview):
     expect(page.locator(".columns > button[aria-expanded]")).to_have_text(["OCT", "VF", "Color", "Pachometry"])
     expect(days.locator(".values h2 span")).to_have_text(WEEKS)
     expect(days.locator(".values h2 small")).to_have_text(DATES)
-    for text in ("VA", "0.3", "IOP", "11", "Timoptol"):
+    for text in ("VA", "0.3", "IOP", "11"):
         expect(days.first.locator(".values")).to_contain_text(text)
+    expect(days.locator(".values > :not(h2,.readings)")).to_have_count(0)
+    expect(page.locator("article > .treatments .rx")).to_have_count(7)
+    expect(page.locator("article > .treatments .procedure")).to_have_count(3)
     assert days.evaluate_all("""rows => {
         const bounds = [...document.querySelectorAll('.columns > *')].map(node=>node.getBoundingClientRect());
         const first = rows[0].querySelector(".values > .readings").getBoundingClientRect();
         return bounds.every((box,i)=>!i || bounds[i-1].right<=box.left+1) && rows.every(row=>{
             const readings=row.querySelector(".values > .readings").getBoundingClientRect();
             if (Math.abs(readings.left-first.left)>1 || Math.abs(readings.right-first.right)>1) return false;
-            if (row.classList.contains("compact")) return !row.querySelector(".exam");
-            const cells = [row.querySelector(".values"), ...row.querySelectorAll(".exam")];
+            const left=row.querySelector(".values"), events=row.querySelector(".treatments").getBoundingClientRect();
+            if (Math.abs(events.left-bounds[1].left)>2 || Math.abs(events.right-bounds.at(-1).right)>2) return false;
+            if (row.classList.contains("compact"))
+                return !row.querySelector(".exam") && events.top<left.getBoundingClientRect().bottom;
+            const cells = [left, ...row.querySelectorAll(".exam")];
             return cells.slice(1).map(node=>node.dataset.kind).join() === "oct,vf,color,pachometry" &&
+                cells.slice(1).every(cell=>cell.getBoundingClientRect().bottom<=events.top+1) &&
                 cells.every((cell,i)=>Math.abs(bounds[i].left-cell.getBoundingClientRect().left)<2);
         });
     }""")
@@ -734,6 +759,12 @@ def _glaucoma_timeline(page, preview):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
         expect(days.locator(".readings:visible")).to_have_count(3)
+        expect(days.locator(".treatments:visible")).to_have_count(3)
+        if width <= 640:
+            assert days.evaluate_all("""rows=>rows.every(row=>{
+                const area=row.querySelector(".treatments").getBoundingClientRect();
+                return [...row.querySelectorAll(".values,.exam")].every(n=>n.getBoundingClientRect().bottom<=area.top+1);
+            })"""), width
         expect(days.locator("figure img:visible")).to_have_count(6)
     page.set_viewport_size({"width": 1200, "height": 855})
 
@@ -780,6 +811,9 @@ def _glaucoma(page, preview):
         dates.splice(1,0,{date:"2024-01-29",measurements:[
             {side:"OD",exam:"IOP",value:13},{side:"OS",exam:"Va",raw:"0.4"}
         ],reports:[]});
+        const compact=dates[1].date;
+        medications.push({date:compact,start:compact,end:compact,drug:"Xalatan",eye:"OD",frequency:"QD",
+            mechanisms:["prostaglandin"],visit_id:"PRIVATE_COMPACT",row_index:0});
         dates.unshift({date:early,measurements:[{side:"OS",exam:"IOP",value:17}],reports:[]});
         const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
         const view = {folded:new Set([early,"2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
@@ -788,7 +822,7 @@ def _glaucoma(page, preview):
         picks.edit(["event","PRIVATE_SKIP"], false);
         picks.edit(["event","PRIVATE_RX2"], false);
         picks.edit(["meds",date], false);
-        if (picks.summary().count !== 20) throw new Error("SOAP and manual selections overlapped");
+        if (picks.summary().count !== 21) throw new Error("SOAP and manual selections overlapped");
         picks.edit(["meds",date], true);
         const asset = (_,file)=>file.mime==="application/pdf" ? location.origin+"/asset?access=PRIVATE_TOKEN" :
             file.digest==="second" ? second : url;
@@ -799,10 +833,16 @@ def _glaucoma(page, preview):
             picks.edit(["reading","2024-03-11","OS","Va"],true);
             return exportCourse();
         };
+        window.noImages = ()=>{
+            picks.clear();
+            picks.edit(["event","PRIVATE_IR"],true);
+            picks.edit(["day",compact],true);
+            return exportCourse();
+        };
         window.done = exportCourse();
         return picks.summary();
     }""")
-    assert selected == {"count": 23, "hidden": 1}
+    assert selected == {"count": 24, "hidden": 1}
     dates = page.get_by_label("另外列出實際日期")
     expect(dates).to_be_checked()
     names = page.get_by_label("列出自填藥名與手術名稱")
@@ -835,13 +875,30 @@ def _glaucoma(page, preview):
         page.locator(".r-proof .r-strong").click()
     page.evaluate("() => window.done")
     readings_path = readings.value.path()
+    page.evaluate("() => { window.done = noImages(); }")
+    with page.expect_download() as no_images:
+        page.locator(".r-proof .r-strong").click()
+    page.evaluate("() => window.done")
+    no_images_path = no_images.value.path()
+    page.route("http://retina.test/no-images", lambda route: route.fulfill(
+        path=no_images_path, content_type="text/html"))
+    page.goto("http://retina.test/no-images")
+    expect(page.locator("article.compact")).to_have_count(2)
+    expect(page.locator(".exam, #reports-only, #expand")).to_have_count(0)
+    expect(page.locator(".treatments .procedure")).to_contain_text("Iridotomy")
+    expect(page.locator(".treatments .rx")).to_contain_text("Xalatan")
+    assert page.locator("article").evaluate_all("""rows=>rows.every(row=>{
+        const events=row.querySelector(".treatments").getBoundingClientRect();
+        const values=row.querySelector(".values").getBoundingClientRect();
+        return events.left>=values.right-1 && events.top<values.bottom;
+    })""")
     page.route("http://retina.test/readings", lambda route: route.fulfill(
         path=readings_path, content_type="text/html"))
     page.goto("http://retina.test/readings")
     expect(page.locator("article.compact .readings:visible")).to_have_count(2)
     expect(page.locator("h2 button small")).to_have_text(DATES[1:])
     expect(page.locator("h2 button span")).to_have_text(["0 週", "6 週"])
-    expect(page.locator(".exam, .rx, .procedure, #reports-only, #expand")).to_have_count(0)
+    expect(page.locator(".exam, .treatments, .rx, .procedure, #reports-only, #expand")).to_have_count(0)
     page.get_by_role("tab", name="趨勢圖").click()
     expect(page.locator(".gt-point")).to_have_count(2)
     expect(page.locator(".gt-nav option")).to_have_text(["2024-01-29 · 0 週", "2024-03-11 · 6 週"])
@@ -850,6 +907,7 @@ def _glaucoma(page, preview):
     page.goto("http://retina.test/relative")
     expect(page.locator("h2 button small")).to_have_count(0)
     expect(page.locator("h2 button span")).to_have_text(WEEKS)
+    expect(page.locator("article.compact > .treatments .rx")).to_contain_text("Xalatan")
     page.get_by_role("tab", name="趨勢圖").click()
     expect(page.locator(".gt-nav option")).to_have_text(WEEKS)
     expect(page.locator(".ctw-range")).to_contain_text("10 週")
@@ -869,7 +927,7 @@ def _glaucoma(page, preview):
     expect(page.locator(".procedure")).to_have_text([
         "醫囑 · Iridotomy · OS", "手術紀錄 · Trabeculectomy · OD", "手動 · 其他手術 1 · OU"
     ])
-    expect(page.locator(".values").first).to_contain_text("手動 · Timoptol · OD")
+    expect(page.locator("article > .treatments").first).to_contain_text("手動 · Timoptol · OD")
     expect(page.locator('.rx [data-mechanism="hyperosmotic"]')).to_have_text(["高滲透壓藥物"] * 2)
     expect(page.locator(".rx b", has_text="Mannitol")).to_have_text("Mannitol")
     expect(page.locator(".rx b", has_text="Isobide")).to_have_text("Isobide · 口服")
@@ -881,7 +939,7 @@ def _glaucoma(page, preview):
     expect(picker).to_have_value(DATES[1])
     picker.select_option(DATES[0])
     expect(page.locator(".gt-point")).to_have_count(6)
-    expect(page.locator(".gt-rx")).to_have_count(6)
+    expect(page.locator(".gt-rx")).to_have_count(7)
     category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')
     category.click()
     expect(page.locator(".gt-rx")).to_have_count(2)

@@ -1,7 +1,16 @@
 #chart {padding:4px clamp(8px,1.4vw,18px) 16px;border-top:1px solid var(--rule)}
 .course-table {--rail:clamp(224px,18vw,266px);--tracks:repeat(var(--count,1),minmax(0,1fr));font-size:14px}
+.course-table article+article {border-top:2px solid #b2cbc0}
 @media screen and (min-width:901px) {
   .course-table article {grid-template-columns:var(--rail) var(--tracks)}
+  /* Keep the treatment strip full width even if every exam is collapsed. */
+  .course-table:has(.columns button):not(:has(.columns button[aria-expanded=true])) article {
+    grid-template-columns:var(--rail) var(--tracks) minmax(0,1fr)
+  }
+  article:not(.compact,.day-folded):has(.treatments) .values {grid-row:1 / span 2}
+  article:not(.compact) .treatments {grid-row:2;border-top:1px solid var(--rule)}
+  .treatments {grid-column:2/-1;border-left:1px solid var(--rule)}
+  .compact .treatments {align-self:start;margin-block:5px}
   article:not(.day-folded) .exam.empty {display:grid}
   .exam.folded {padding:6px 4px;background:#f4f8f6}
   .exam.folded figure {display:none}
@@ -20,9 +29,15 @@
 .acuity[data-eye=OS] {color:#2b58a5;background:#eaf1fb}
 .acuity span {grid-column:2}
 .acuity b {color:#1c343d}
-.rx,.procedure {padding:5px 8px;border-radius:5px;font-size:13px}
-.rx {display:flex;flex-direction:column;align-items:flex-start;gap:3px;background:white;border:1px solid #c6dacf}
-.procedure {color:#51447a;background:#f0edf9;border:1px solid #d0cae4}
+.treatments {flex:1 0 100%;min-width:0}
+.procedures,.prescriptions {display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:6px 10px}
+.procedures {background:#f4f3fa;box-shadow:inset 4px 0 #a497ca}
+.prescriptions {background:#f0f6f3;box-shadow:inset 4px 0 #8bb2a2}
+.rx,.procedure {max-width:100%;padding:4px 8px;border-radius:5px;background:white;break-inside:avoid}
+.rx {display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px 8px;border:1px solid #9ebfaf}
+.rx b,.rx .g-classes {min-width:0}
+.rx small {font-size:12px}
+.procedure {color:#483879;border:1px solid #c4b9df;font-weight:600}
 .exam {min-width:0;border-left:1px solid var(--rule);padding:8px}
 .exam.empty {place-items:center;background:#fafcfb;color:#92a69d}
 .exam.empty::after {content:"—"}

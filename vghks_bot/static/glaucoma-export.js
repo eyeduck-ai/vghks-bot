@@ -209,6 +209,28 @@ window.GlaucomaExport = (() => {
     return readings;
   }
 
+  function treatmentsFor(events,medications) {
+    const strip=el("section");
+    strip.className="treatments";
+    strip.setAttribute("aria-label","當日處置與用藥");
+    if (events.length) {
+      const procedures=div("procedures");
+      for (const event of events) procedures.append(div("procedure",GlaucomaTrend.eventLabel(event)));
+      strip.append(procedures);
+    }
+    if (medications.length) {
+      const prescriptions=div("prescriptions");
+      for (const rx of medications) {
+        const item=div("rx");
+        if (!rx.manual) item.append(el("small","開立"));
+        item.append(el("b",GlaucomaTrend.rxLabel(rx)),GlaucomaTrend.badges(rx));
+        prescriptions.append(item);
+      }
+      strip.append(prescriptions);
+    }
+    return strip;
+  }
+
   function reportFor(images,label,when,pixels) {
     const figure=el("figure"), bar=el("figcaption");
     const name=el("strong",label);
@@ -242,7 +264,7 @@ window.GlaucomaExport = (() => {
 
   function build(rows,absolute,assets,aliases) {
     const {doc,nonce,main,head,timeline,chart,headings,zero}=
-      paperFor("青光眼病程",rows,assets.css,"就診與用藥");
+      paperFor("青光眼病程",rows,assets.css,"日期與量測");
     const offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
     const model={dates:[],medications:[],absolute}, pixels=[];
@@ -250,6 +272,8 @@ window.GlaucomaExport = (() => {
     const kinds=new Set(rows.flatMap(row=>row.images.map(img=>img.kind)));
     const columns=Object.keys(labels).filter(k=>kinds.size && (k!=="pachometry" || kinds.has(k)));
     if (columns.length) timeline.style.setProperty("--count",columns.length);
+    else if (rows.some(row=>row.events.length || row.medications.length))
+      headings.append(div("when",el("span","當日處置與用藥")));
     for (const kind of columns) {
       const button=el("button",labels[kind]);
       button.setAttribute("aria-expanded","true");
@@ -262,19 +286,15 @@ window.GlaucomaExport = (() => {
       const when=week(row.date,zero)+(absolute ? "　"+row.date : "");
       const measurements=row.measurements.map(measurementFor), reports=[];
       const events=row.events.map(item=>procedureFor(item,aliases));
+      const medications=row.medications.map(m=>medicationFor(m,dateFor,aliases));
+      model.medications.push(...medications);
       model.dates.push({date:dateFor(row.date),measurements,reports,events});
       info.append(heading);
       if (measurements.length) info.append(readingsFor(measurements));
       article.append(info);
-      for (const event of events) info.append(div("procedure",GlaucomaTrend.eventLabel(event)));
-      for (const m of row.medications) {
-        const rx=medicationFor(m,dateFor,aliases);
-        model.medications.push(rx);
-        info.append(div("rx",el("b",GlaucomaTrend.rxLabel(rx)),GlaucomaTrend.badges(rx)));
-      }
       timeline.append(article);
-      if (!row.images.length) continue;
-      for (const [col,kind] of columns.entries()) {
+      const exams=row.images.length ? columns : [];
+      for (const [col,kind] of exams.entries()) {
         const cell=div("exam"), groups=new Map();
         cell.dataset.kind=kind;
         cell.dataset.col=col;
@@ -293,6 +313,7 @@ window.GlaucomaExport = (() => {
         if (!groups.size) cell.classList.add("empty");
         article.append(cell);
       }
+      if (events.length || medications.length) article.append(treatmentsFor(events,medications));
     }
     timelineOptions(head,timeline);
     if (pixels.length) timeline.append(el("footer","點圖放大，按左右鍵翻頁，Esc 返回。"));
