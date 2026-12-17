@@ -1168,8 +1168,7 @@ window.RetinaTimeline = (() => {
         }
         if (parts.length) summaryLines.push(row.date+"　"+parts.join(" · "));
       }
-      run(exportButton,()=>callbacks.exportReport({...chosen,origin:filter.origin},
-        {summary:selectedItems.title,summaryLines}));
+      run(exportButton,()=>callbacks.exportReport(chosen,{summary:selectedItems.title,summaryLines}));
     }
     function imageAsset(item,title,open) {
       const pdf = item.mime === "application/pdf";

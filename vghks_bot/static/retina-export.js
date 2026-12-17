@@ -382,10 +382,10 @@ window.RetinaExport = (() => {
     });
   }
 
-  function build(rows,pick,data,dates,assets) {
+  function build(rows,data,dates,assets) {
     const {doc,nonce}=documentFor("IVI 病程",assets.css);
-    const main = el("main"), head = el("header"), zero = pick.origin || rows[0].date;
-    head.append(el("h1","IVI 病程"),el("p",rows.length+" 個日期 · "+(pick.origin?"指定日":"首個選取日")+"為第 0 週"));
+    const main = el("main"), head = el("header"), zero = rows[0].date;
+    head.append(el("h1","IVI 病程"),el("p",rows.length+" 個日期 · 首個選取日為第 0 週"));
     const timeline=div("paper-timeline"),chart=div("rt");
     head.append(tabsFor(timeline,chart));
     const eyes=div("paper-eyes");
@@ -468,7 +468,7 @@ window.RetinaExport = (() => {
 
   async function prepare(data,pick,{summary,summaryLines}={}) {
     return ClinicalExport.prepare({rows:selected(data,pick),filename:"IVI-course.html",tool:"retina",
-      summary,summaryLines,captionEye:eye,build:(pages,dates,assets)=>build(pages,pick,data,dates,assets)});
+      summary,summaryLines,captionEye:eye,build:(pages,dates,assets)=>build(pages,data,dates,assets)});
   }
   return {prepare};
 })();

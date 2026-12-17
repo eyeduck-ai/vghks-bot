@@ -105,6 +105,29 @@ def eye_numeric_history_days(payload):
             if cell["date"] and norm(cell["raw"]).casefold() not in EMPTY_MEASUREMENT}
 
 
+def has_measurement_history(payload, visit_day, through, *, glaucoma=False):
+    """Recognize a multi-date eye report without asserting coverage of other visits."""
+    if not payload or not visit_day:
+        return False
+    days = {"VA": set()}
+    if glaucoma:
+        days["IOP"] = set()
+    # Leave out case.visit_date. Only dates printed in the table count here.
+    # Parsing warnings on other exams do not invalidate usable VA/IOP rows.
+    exams = set(MODULES["glaucoma"]["numeric"]) if glaucoma else {"Va", "VAcC"}
+    for row in extract_tables({"tables": payload.get("tables", [])}, "numeric-case"):
+        if row["unparsed"] and not row["cells"] and exams.intersection(row["exams"]):
+            return False
+        for cell in row["cells"]:
+            if cell["exam"] not in exams or norm(cell["raw"]).casefold() in EMPTY_MEASUREMENT:
+                continue
+            day = cell["date"]
+            if not day or day > through or not cell["side"]:
+                return False
+            days["IOP" if cell["exam"].startswith("IOP") else "VA"].add(day)
+    return all(len(series) >= 2 and min(series) < visit_day for series in days.values())
+
+
 def extract_tables(payload, source_key, saved_at=""):
     """Support wide/date tables and named eye tables without guessing row context."""
     output = []

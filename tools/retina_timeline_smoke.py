@@ -358,8 +358,11 @@ def _display_controls(page):
         checkbox.click()
         expect(event).to_contain_text(name)
     rail = page.locator(".rt-rail").first
-    panel.get_by_label("指定基準日", exact=True).fill(DAYS[1])
-    expect(rail).to_contain_text("距基準 4 週")
+    panel.get_by_label("指定基準日", exact=True).fill("2024-02-29")
+    expect(rail).to_contain_text("距基準 8 週")
+    assert "origin" not in _export(page)
+    expect(rail).to_contain_text("距基準 8 週")
+    _settings(page)
     panel.get_by_role("button", name="清除基準", exact=True).click()
     expect(rail).not_to_contain_text("距基準")
     panel.get_by_role("button", name="顯示日期", exact=True).click()

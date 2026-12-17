@@ -40,7 +40,8 @@ def _mount(page):
         const prior = {id:"prior",date:"2024-02-13",eye:"OD",drug:"V"};
         const skipped = {...prior,id:"skip",excluded:true,eye:"OU"};
         const view = {mrn:"PRIVATE_MRN",soap:{text:"PRIVATE_SOAP"},events:[event,prior,skipped],
-                      dates:[{date,acuity:[va,extra],reports:[report]}]};
+                      dates:[{date:"2024-01-01",acuity:[{...va,id:"unselected"}],reports:[]},
+                             {date,acuity:[va,extra],reports:[report]}]};
         // Fail if a synchronous data URL or an entire report string is created.
         HTMLCanvasElement.prototype.toDataURL = ()=>{throw Error("unbounded data URL");};
         const create = URL.createObjectURL.bind(URL);
@@ -51,7 +52,8 @@ def _mount(page):
             return outer.get.call(this);
         }});
         window.start = (images,acuity=["va","extra"],events=["injection"])=>{
-            const pick = {images,acuity,events};
+            // Even an older caller's explicit clinical baseline must not affect the report.
+            const pick = {images,acuity,events,origin:"2024-02-20"};
             window.report = null;
             window.done = RetinaExport.prepare(view,pick);
         };
@@ -74,7 +76,7 @@ def _relative(page, download, images):
         path = Path(directory) / "case.html"
         download.save_as(path)
         html = path.read_text(encoding="utf8")
-        assert "PRIVATE_" not in html and "2024-03-12" not in html and "2024-02-13" not in html
+        assert "PRIVATE_" not in html and "2024-" not in html
         view = page.context.browser.new_page(offline=True, service_workers="block")
         failures = []
         view.on("pageerror", lambda exc: failures.append(str(exc)))
@@ -83,7 +85,10 @@ def _relative(page, download, images):
         try:
             view.goto(path.as_uri())
             weeks = ["0 週"] if images else ["0 週", "4 週"]
+            expect(view.locator("main > header")).to_contain_text("首個選取日為第 0 週")
             expect(view.locator("h2 span")).to_have_text(weeks)
+            assert view.locator("article").evaluate_all("rows=>rows.map(r=>Number(r.dataset.day))") == (
+                [0] if images else [0, 28])
             view.get_by_role("tab", name="趨勢圖").click()
             expect(view.locator(".tr-caption")).to_contain_text("0 週")
             expect(view.locator(".tr-navigation option")).to_have_text(weeks)
@@ -370,7 +375,7 @@ def _course(page, preview):
             return URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
         }
         const view={mrn:"PRIVATE_MRN", dates:[],events:[]};
-        const pick={images:[],acuity:[],events:[],origin:"2024-01-01"};
+        const pick={images:[],acuity:[],events:[],origin:"2024-01-29"};
         for (const [day,date] of ["2024-01-01","2024-01-29","2024-03-11"].entries()) {
             const row={date,acuity:[],reports:[]};
             const report={name:"Microsonography",images:[],text:"PRIVATE_TEXT"};
@@ -695,8 +700,10 @@ def _glaucoma(page):
             medications.push({date,start:date,end:date,drug,eye:"",oral:drug==="Isobide",mechanisms:["hyperosmotic"],
                 name:"PRIVATE_FORM",row_index:1+i,visit_id:"PRIVATE_VISIT0"});
         }
+        const early = "2023-11-01";
+        dates.unshift({date:early,measurements:[{side:"OS",exam:"IOP",value:17}],reports:[]});
         const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
-        const view = {folded:new Set(["2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
+        const view = {folded:new Set([early,"2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
         const picks = GlaucomaExport.selection(course,course,view);
         picks.edit(["file","vf0","second"], true);
         picks.edit(["event","PRIVATE_SKIP"], false);
@@ -754,6 +761,7 @@ def _glaucoma(page):
     expect(page.locator("script[src],iframe,link,[href]")).to_have_count(0)
     expect(page.locator("script[nonce]")).to_have_count(1)
     page.get_by_role("tab", name="影像時間軸").press("End")
+    expect(page.locator(".gt-nav option")).to_have_text(["0 週", "10 週"])
     expect(page.locator(".gt-point")).to_have_count(4)
     expect(page.locator(".gt-rx")).to_have_count(6)
     category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')

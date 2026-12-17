@@ -23,7 +23,14 @@ from vghks_sdk.models import (
 )
 from vghks_sdk.order_status import classify_order_execution
 
-from .analysis_numeric import MODULES, eye_numeric_history_days, glaucoma_exam, iso_day, term_match
+from .analysis_numeric import (
+    MODULES,
+    eye_numeric_history_days,
+    glaucoma_exam,
+    has_measurement_history,
+    iso_day,
+    term_match,
+)
 from .analysis_store import digest
 from .bot_store import fresh
 from .connection_state import require_ready, should_pause
@@ -448,7 +455,10 @@ class PatientCollector:
             backfilled.add(key)
             return case, key
 
+        need_glaucoma_numeric = glaucoma
+
         def fetch_case_numeric(case, key, *, refresh_case=False):
+            nonlocal need_glaucoma_numeric
             source_key = "numeric-case:" + key
             issue_count = len(self.issues)
             force_case = refresh_case or self.options["force"]
@@ -458,6 +468,10 @@ class PatientCollector:
                                 expected_mrn=case.mrn, refresh=refresh_case,
                                 validator=lambda value, _, case=case: validate_case_report(value, self.mrn, case),
                                 canonical=bool(resources))
+            if glaucoma:
+                # Only the actual encounter owns this report in the shared cache.
+                need_glaucoma_numeric = result is not None and not has_measurement_history(
+                    result, case.visit_date.isoformat(), today().isoformat(), glaucoma=True)
             return result is not None and len(self.issues) == issue_count
 
         # The latest eye clinic report can carry prior measurement dates. Only
@@ -479,8 +493,9 @@ class PatientCollector:
                 nonlocal numeric_cases_complete
                 for case in glaucoma_visits.pop(day, ()):
                     self.glaucoma_soap(resources, case)
-                    acquired = fetch_case_numeric(case, digest(case.identity), refresh_case=refresh and case.visit_date == today())
-                    numeric_cases_complete = acquired and numeric_cases_complete
+                    if need_glaucoma_numeric:
+                        acquired = fetch_case_numeric(case, digest(case.identity), refresh_case=refresh and case.visit_date == today())
+                        numeric_cases_complete = acquired and numeric_cases_complete
 
             # Publish the most recent measurements and prescriptions before
             # retrieving any attachment or reading a historical case.

@@ -15,6 +15,7 @@ from vghks_sdk.models import (
     BinaryAsset,
     NumericHistoryFilter,
     NumericHistoryReport,
+    NumericReport,
     NumericTable,
     OrderHistoryFilter,
     SoapRecord,
@@ -99,6 +100,36 @@ class ClinicTests(unittest.TestCase):
             return original(*args, **kwargs)
         method.side_effect = read
         return ready, proceed
+
+    def test_latest_multi_day_va_supplies_prior_visits_even_if_department_history_is_empty(self):
+        records = self.sdk.records
+        first, latest, _ = demo._visits(MRN)
+        tables = demo._tables(first.visit_date, latest.visit_date)
+        records.get_numeric_report.side_effect = lambda case: NumericReport(case, tables)
+        records.get_numeric_history.return_value = NumericHistoryReport(MRN, ())
+        self.do("start")
+        chart = self.wait()
+        records.get_numeric_report.assert_called_once_with(latest)
+        records.get_numeric_history.assert_called_once_with(MRN, NumericHistoryFilter(department="70"))
+        self.assertEqual([c.args[0] for c in records.get_soap.call_args_list], [latest, first])
+        self.assertEqual(len(list(all_images(chart))), 12)
+        days = {d["date"]: d["acuity"] for d in chart["dates"]}
+        old = next(row for row in days[first.visit_date.isoformat()] if row["eye"] == "OD")
+        self.assertEqual((old["va"], old["vacc"]), ("0.3", "0.5"))
+        self.assertIsNone(self.work.resources.cached_numeric(self.work, MRN, first))
+        self.assertEqual(self.work.resources.case_numeric(MRN, latest).source, "cache")
+
+    def test_numeric_timeout_does_not_fan_out_to_prior_visits(self):
+        records = self.sdk.records
+        first, latest, _ = demo._visits(MRN)
+        records.get_numeric_report.side_effect = RequestError(
+            "synthetic timeout", category="HTTP", status_code=408, retry_safe=True)
+        self.do("start")
+        chart = self.wait("partial")
+        records.get_numeric_report.assert_called_once_with(latest)
+        self.assertEqual([c.args[0] for c in records.get_soap.call_args_list], [latest, first])
+        self.assertTrue(any(d["acuity"] for d in chart["dates"] if d["date"] == first.visit_date.isoformat()))
+        self.assertIsNotNone(self.ivi.queue.gaps.earliest([MRN]))
 
     def test_latest_evidence_va_then_first_oct_are_available_before_the_old_visit(self):
         records, orders = self.sdk.records, self.sdk.orders

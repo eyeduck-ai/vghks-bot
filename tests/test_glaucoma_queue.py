@@ -11,6 +11,8 @@ from vghks_sdk import VisitCase
 from vghks_sdk.models import (
     BinaryAsset,
     ClinicalOrder,
+    NumericReport,
+    NumericTable,
     PacsImageRef,
     PacsStudy,
     PacsStudyRef,
@@ -18,7 +20,12 @@ from vghks_sdk.models import (
     SurgeryHistoryFilter,
 )
 
-from vghks_bot.analysis_numeric import exam_name, extract_tables, glaucoma_exam
+from vghks_bot.analysis_numeric import (
+    exam_name,
+    extract_tables,
+    glaucoma_exam,
+    has_measurement_history,
+)
 from vghks_bot.bot import BotApplication
 from vghks_bot.glaucoma import handle
 from vghks_bot.review import case_key
@@ -102,6 +109,65 @@ class GlaucomaQueueTests(unittest.TestCase):
 
     def reports(self):
         return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
+
+    def test_latest_va_and_pressure_history_skips_duplicate_reads_but_preserves_all_soap(self):
+        first, extra, latest = [(today() - timedelta(days=n)).isoformat() for n in (10, 6, 3)]
+        tables = (NumericTable("Va", ("日期", "OD"), ((first, "0.6"), (latest, "0.8"))),
+                  NumericTable("IOP-pneumo", ("日期", "OS"), ((first, "18"), (extra, "16"))),
+                  NumericTable("IOP-recheck", ("日期", "OS"), ((first, "15"),)))
+        with patch.object(self.sdk.records, "get_numeric_report",
+                          side_effect=lambda case: NumericReport(case, tables)) as read:
+            self.action()
+            self.finish()
+            read.assert_called_once()
+            case = read.call_args.args[0]
+            self.assertEqual(case.visit_date.isoformat(), latest)
+            self.assertEqual(self.work.resources.case_numeric(MRN, case).source, "cache")
+            self.assertCountEqual(self.calls("soap"), [(MRN, key) for key in ("FIRST", "ONE", "TWO")])
+            self.assertFalse(self.calls("numeric-history"))
+            rows = handle(self.work, "read", self.scope)["dates"]
+            values = {row["date"]: [m["raw"] for m in row["measurements"]] for row in rows}
+            self.assertCountEqual(values[first], ["0.6", "18", "15"])
+            self.assertEqual(values[extra], ["16"])
+            self.assertEqual(values[latest], ["0.8"])
+            self.action("refresh", start="", end="")
+            self.finish()
+            read.assert_called_once()
+            self.assertIn((MRN, "OLD"), self.calls("soap"))
+            old = next(c for c in self.work.review.cases(MRN)[0] if c.case_no == "FIRST")
+            self.assertIsNone(self.work.resources.cached_numeric(self.work, MRN, old))
+
+    def test_short_latest_table_keeps_looking_until_both_histories_are_available(self):
+        def response(case):
+            day = case.visit_date
+            dates = [day] if case.case_no == "ONE" else [day, day - timedelta(days=7)]
+            return NumericReport(case, tuple(
+                NumericTable(exam, ("日期", "OD"), tuple((d.isoformat(), value) for d in dates))
+                for exam, value in (("Va", "0.8"), ("IOP", "14"))))
+
+        with patch.object(self.sdk.records, "get_numeric_report", side_effect=response) as read:
+            self.action()
+            self.finish()
+            self.assertEqual([c.args[0].case_no for c in read.call_args_list], ["ONE", "TWO"])
+            self.assertIn((MRN, "FIRST"), self.calls("soap"))
+
+    def test_incomplete_or_undated_history_keeps_fallback(self):
+        day = "2025-02-10"
+        va = {"title": "Va", "headers": ["日期", "OD"], "rows": [[day, "0.5"], ["2025-01-10", "0.4"]]}
+        report = {"case": {"visit_date": day}, "tables": [va]}
+        self.assertTrue(has_measurement_history(report, day, day))
+        self.assertFalse(has_measurement_history(report, day, day, glaucoma=True))
+        for headers, rows in [
+            (["日期", "OD"], [[day, "10"], [day, "11"]]),
+            (["日期", "OD"], [[day, "10"], ["2025-02-11", "11"]]),
+            (["日期", "OD"], [[day, "10"], ["2025-01-10", "--"]]),
+            (["日期", "OD"], [[day, "10"], ["2025-01-10", "11"], ["?", "12"]]),
+            (["日期", "眼壓"], [[day, "10"], ["2025-01-10", "11"]]),
+            (["OD"], [["10"], ["11"]]),
+        ]:
+            with self.subTest(headers=headers, rows=rows):
+                report["tables"] = [va, {"title": "IOP", "headers": headers, "rows": rows}]
+                self.assertFalse(has_measurement_history(report, day, day, glaucoma=True))
 
     def test_header_facts_are_limited_to_local_cohort_fields(self):
         store = self.analysis.store
