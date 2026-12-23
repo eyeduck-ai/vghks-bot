@@ -47,12 +47,11 @@ def labelled(text, names):
 
 
 def _surgery_headers(soap, *, strict):
-    # The background Sheets workflow keeps its original opt-in template.
-    # New OP markers can be inspected before sending a manual proposal.
-    if strict:
-        return list(re.finditer(r"(?im)^[ \t]*(?:P[ \t]*[:：][ \t]*)?(?P<tag>#[ \t]*Arrange\b[^\n]*)", soap))
+    # Immediate and scheduled sync both require OP. Keep older notes available
+    # only to the manual preview, with the original offsets and spelling.
     lines = re.finditer(r"(?im)^[ \t　]*(?:[PＰ][ \t　]*[:：][ \t　]*)?(?P<tag>[#＃][^\r\n]*)", soap)
-    return [m for m in lines if is_op_header(m["tag"]) or re.match(r"#[ \t]*Arrange\b", m["tag"], re.I)]
+    return [m for m in lines if is_op_header(m["tag"])
+            or (not strict and re.match(r"#[ \t]*Arrange\b", m["tag"], re.I))]
 
 
 def candidates(records, *, structured_only=False, strict=False, default_hospital="高榮"):
@@ -68,7 +67,7 @@ def candidates(records, *, structured_only=False, strict=False, default_hospital
           starts = _surgery_headers(soap, strict=strict)
           for ordinal, match in enumerate(starts):
             tail = soap[match.start("tag"):]
-            stop = re.search(r"\n[ \t　]*[#＃]|\n\s*\n|\n[ \t　]*(?:[SOAP]|A\+P)\s*[:：]", tail)
+            stop = re.search(r"\n[ \t　]*[#＃]|\n\s*\n|\n[ \t　]*(?:[SOAPＰ]|A\+P)\s*[:：]", tail, re.I)
             excerpt = tail[:stop.start()] if stop else tail
             parsed = parse_surgery(excerpt)
             fields = {"date": parsed["date_iso"], "hospital": default_hospital, "mrn": record["mrn"], "name": record.get("name", ""),
@@ -117,11 +116,15 @@ def candidates(records, *, structured_only=False, strict=False, default_hospital
             # Incomplete events cannot be merged across unrelated notes.
             key = digest(event if all(event) else [event, record["id"], match.start()])[:24]
             source_version = digest([record.get("soap", ""), record.get("soap_structure") or {}])
+            # On migration an OP must first match an older binding by event
+            # or block, not merely inherit the first slot of an Arrange note.
+            lineage = [record["id"], source_field, ordinal]
+            if strict or is_op_header(match["tag"]):
+                lineage.append("OP")
             source = {"record_id": record["id"], "date": record["date"], "excerpt": excerpt,
                       "field": source_field, "block_hash": digest(norm(excerpt)), "event_hash": digest(event),
                       "source_version": source_version, "block_count": len(starts), "ordinal": ordinal,
-                      # Ordinals are safe lineage only for a single Arrange block.
-                      "source_key": digest([record["id"], source_field, ordinal]) if len(starts) == 1 else ""}
+                      "source_key": digest(lineage) if len(starts) == 1 else ""}
             previous = result.get(key)
             sources = (previous["sources"] if previous else []) + [source]
             if strict and previous and any(s.get("record_id") == record["id"] and s.get("field") == source_field

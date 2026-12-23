@@ -5,11 +5,14 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 from vghks_bot.bot import BotApplication
 from vghks_bot.bot_server import BotServer
 from vghks_bot.selftest_bot import BotSyntheticSDK, wait_task
+from vghks_bot.selftest_soap import synthetic_soap
 from vghks_bot.settings import Settings
 from vghks_bot.tags import classification
 
@@ -56,7 +59,8 @@ class ReviewActivityTests(unittest.TestCase):
                {"id": "followup", "name": "追蹤", "keywords": ["# FU"]},
                {"id": "other", "name": "自訂", "keywords": ["# 別名"]}]
         self.work.save_settings({"categories": old})
-        task = wait_task(self.work, self.work.review.start({"set_id": self.group()["id"]})["task_id"])
+        with patch("vghks_bot.selftest_bot.synthetic_soap", partial(synthetic_soap, marker="# Arrange")):
+            task = wait_task(self.work, self.work.review.start({"set_id": self.group()["id"]})["task_id"])
         self.work.store.library.set_patient_tags(["TEST001"], ["surgery"])
         original = task["items"][0]["records"][0]
         self.assertEqual(original["matches"][0]["keyword"], "# Arrange")

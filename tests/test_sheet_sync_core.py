@@ -135,7 +135,7 @@ class SyncCoreTests(unittest.TestCase):
         self.assertEqual(result["updated"], 0)
         self.assertTrue(any("已綁定" in p["reason"] for p in result["pending"]))
 
-    def test_op_is_available_for_manual_review_without_new_automatic_writes(self):
+    def test_op_manual_and_automatic_agree_and_keep_op_time_out_of_arrival(self):
         for marker in ("# OP", "#OP", "＃ＯＰ"):
             text = (f"P: {marker} CATA OS on 2026/09/30 08:30\n- TEL: 0900-000-001\n"
                     "# FUNDUS\n- TEL: 0900-000-002\n# OPD appointment")
@@ -145,8 +145,66 @@ class SyncCoreTests(unittest.TestCase):
             self.assertEqual(row["fields"]["tel"], "0900-000-001")
             self.assertNotIn("08:30", row["fields"].values())
             self.assertIn("08:30", row["sources"][0]["excerpt"])
-            self.assertEqual(self.run_sync()["updated"], 0)
-            self.assertEqual(self.client.writes, 0)
+            result = self.run_sync()
+            self.assertFalse(result["pending"], result)
+            self.assertEqual(self.row()["fields"]["tel"], "0900-000-001")
+            self.assertEqual(self.row()["route"]["date"], "2026-09-30")
+            self.assertEqual(cell_text(self.row()["row"][0]), "")
+            if marker == "# OP":
+                self.assertEqual(result["updated"], 1)
+                uid = self.row()["sync_id"]
+            self.assertEqual(self.row()["sync_id"], uid)
+
+    def test_legacy_alone_is_manual_only_and_never_updates_an_op_binding(self):
+        old = soap_record("0000003", marker="# Arrange", scheduled="20261012")
+        self.assertEqual(len(candidates([old], structured_only=True)), 1)
+        self.assertEqual(self.run_sync([old])["updated"], 0)
+        self.assertEqual(self.client.writes, 0)
+        self.assertEqual(self.run_sync()["updated"], 1)
+        before = self.client.writes
+        self.assertEqual(self.run_sync([old])["updated"], 0)
+        self.assertEqual(self.client.writes, before)
+        self.assertEqual(self.row()["route"]["date"], "2026-09-30")
+
+    def seed_legacy_booking(self):
+        old = soap_record("0000003", marker="# Arrange")
+        source, = candidates([old], structured_only=True)
+        self.assertEqual(source["sources"][0]["source_key"], digest([old["id"], "assessment_plan", 0]))
+        proposal = {"id": source["id"], "fields": source["fields"], "source_fields": source["fields"],
+                    "source_records": [old["id"]], "source_bindings": source["sources"],
+                    "new_event": True, "destination": {"date": "2026-09-30", "hospital": "高榮"}}
+        preview = self.core.build_manual(self.client.read(), self.client.key, [proposal])
+        self.client.write(preview["requests"])
+        return self.row()["sync_id"]
+
+    def test_same_legacy_event_adopts_op_in_place_before_later_reschedule(self):
+        uid = self.seed_legacy_booking()
+        self.row()["row"][0] = literal("09:15")
+        for day in ("20260930", "20261012"):
+            record = soap_record("0000003", marker="#OP", scheduled=day + " 11:30", target="-1.00")
+            result = self.run_sync([record])
+            self.assertFalse(result["pending"], result)
+            self.assertEqual(self.row()["sync_id"], uid)
+            self.assertEqual(self.row()["fields"]["target"], "-1.00")
+            self.assertEqual(cell_text(self.row()["row"][0]), "09:15")
+            self.assertEqual(len(read_sync_state(self.client.book)["states"]), 1)
+        self.assertEqual(self.row()["route"]["date"], "2026-10-12")
+
+    def test_changed_legacy_event_cannot_move_or_recreate_a_row_on_marker_change(self):
+        uid = self.seed_legacy_booking()
+        old = soap_record("0000003", marker="# Arrange")["soap"]
+        new = soap_record("0000003", marker="#OP", scheduled="20261012")["soap"]
+        for text in (old + "\n" + new, new + "\n" + old, new):
+            self.record["soap"] = self.record["soap_structure"]["assessment_plan"] = text
+            result = self.run_sync()
+            self.assertTrue(result["pending"], result)
+            self.assertEqual(result["updated"], 0)
+            self.assertEqual(self.row()["sync_id"], uid)
+            self.assertEqual(self.row()["route"]["date"], "2026-09-30")
+        self.row()["row"].clear()
+        writes = self.client.writes
+        self.assertTrue(self.run_sync()["pending"])
+        self.assertEqual(self.client.writes, writes)
 
     def test_fu_uses_explicit_marker_and_keeps_permanent_binding(self):
         record = soap_record("0000004")
@@ -185,7 +243,7 @@ class SyncCoreTests(unittest.TestCase):
         self.run_sync()
         shared = read_sync_state(self.client.book)["states"]
         self.assertTrue(shared)
-        self.assertNotIn("# Arrange", repr(shared))
+        self.assertNotIn("# OP", repr(shared))
         self.assertNotIn("SN60WF", repr(shared))
         self.row()["row"][2] = literal("0000009")
         result = self.run_sync()
@@ -210,7 +268,7 @@ class SyncCoreTests(unittest.TestCase):
     def test_multiple_intermediate_sources_quarantine_old_single_binding(self):
         self.run_sync()
         original = self.record["soap"]
-        self.record["soap"] += "\n\n# Arrange CATA OD (IOL DIB00 T-0.50) on 20261012"
+        self.record["soap"] += "\n\n#OP CATA OD (IOL DIB00 T-0.50) on 20261012"
         self.record["soap_structure"]["assessment_plan"] = self.record["soap"]
         self.assertTrue(self.run_sync()["pending"])
         self.record["soap"] = original.replace("20260930", "20261012")
@@ -260,6 +318,97 @@ class SchedulerTests(unittest.TestCase):
     def tearDown(self):
         self.app.close()
         self.temp.cleanup()
+
+    def use_memory_sheet(self):
+        # Drive the due check ourselves. Keep the queue, review, planning,
+        # write and readback paths real, replacing only the external services.
+        self.app.scheduler_stop.set()
+        client = MemorySheets()
+        analysis = self.work.analysis
+        analysis.automatic_sheet_sync = Analysis.automatic_sheet_sync.__get__(analysis)
+        analysis.google.public.return_value = {"configured": True, "spreadsheet_id": client.key}
+        analysis.client_factory = lambda: client
+        return client
+
+    def sync_today(self, plans, *, scheduled):
+        from dataclasses import replace
+
+        from async_helpers import wait_workspace_task
+        from vghks_sdk import SoapRecord
+
+        sdk = self.work.gateway.connection
+
+        def visit(mrn):
+            return [replace(sdk.visits(mrn)[0], case_no="CURRENT", doctor_card=sdk.card)]
+
+        def soap(case):
+            self.assertEqual(case.patient_mrn, sdk.context)
+            subjective = "#OP VT OS on 20261012"
+            plan = plans[case.patient_mrn]
+            return SoapRecord(case, (subjective, plan), subjective=subjective,
+                              assessment_plan=plan, present_sections=("S", "AP"))
+
+        sdk.records.get_visit_cases = visit
+        sdk.records.get_soap = soap
+        sync = self.work.sheet_sync
+        previous = sync.settings().get("last_task")
+        if scheduled:
+            sync.settings({"enabled": True})
+            sync.schedule()
+            key = sync.settings()["last_task"]
+        else:
+            key = sync.run()["task_id"]
+        self.assertNotEqual(key, previous)
+        task = wait_workspace_task(self.work, key)
+        self.assertEqual(task["status"], "completed", task["message"])
+        self.assertEqual({item["mrn"]: item["records"][0]["soap_structure"]["assessment_plan"]
+                          for item in task["items"]}, plans)
+        return sync.status()["last_result"]["updated"]
+
+    def test_scheduled_and_immediate_sync_write_both_op_forms_and_keep_fu_binding(self):
+        client = self.use_memory_sheet()
+        plans = {"TEST001": "#OP CATA OD (IOL SN60WF) on 20260930 08:30\n#FU 3 months",
+                 "TEST002": "# OP CATA OS (IOL SN60WF) on 20260930 09:00"}
+
+        def check_rows(lens, fu_mrns, arrival):
+            surgeries = [row for sheet in client.book["sheets"] if sheet["properties"]["title"].isdigit()
+                         for row in entries(sheet) if row["kind"] == "patient" and row["fields"]["mrn"] in plans]
+            self.assertCountEqual([row["fields"]["mrn"] for row in surgeries], plans)
+            for row in surgeries:
+                self.assertEqual(row["fields"]["iol"], lens)
+                self.assertEqual(row["route"]["date"], "2026-09-30")
+                self.assertEqual(cell_text(row["row"][0]), arrival, "OP time must not become arrival time")
+                self.assertTrue(row["sync_id"])
+            fu = next(sheet for sheet in client.book["sheets"] if sheet["properties"]["title"] == "FU")
+            cols = header_columns(fu)
+            self.assertCountEqual([(cell_text(row[cols["病歷號"]]), cell_text(row[cols["Tag"]]))
+                                   for row in fu["rows"][1:]], [(mrn, "FU") for mrn in fu_mrns])
+            fu_ids = {cell_text(row[cols["病歷號"]]): cell_text(row[cols["ScheduleSyncId"]])
+                      for row in fu["rows"][1:]}
+            return {row["fields"]["mrn"]: row for row in surgeries}, fu_ids
+
+        self.assertEqual(self.sync_today(plans, scheduled=True), 3)
+        original, first_fu = check_rows("SN60WF", ["TEST001"], "")
+        for row in original.values():
+            row["row"][0] = literal("07:15")
+        plans = {mrn: text.replace("SN60WF", "DIB00") for mrn, text in plans.items()}
+        plans["TEST002"] += "\n# FU 6 months"
+        self.assertEqual(self.sync_today(plans, scheduled=False), 3)
+        updated, next_fu = check_rows("DIB00", plans, "07:15")
+        for mrn in plans:
+            self.assertEqual(updated[mrn]["sync_id"], original[mrn]["sync_id"])
+        self.assertTrue(first_fu["TEST001"])
+        self.assertEqual(next_fu["TEST001"], first_fu["TEST001"])
+
+    def test_schedule_and_immediate_sync_ignore_arrange_opd_and_subjective_op(self):
+        client = self.use_memory_sheet()
+        plans = {"TEST001": "# Arrange CATA OD on 20260930", "TEST002": "#OPD CATA OS on 20260930"}
+        before = client.read()
+        for scheduled in (True, False):
+            with self.subTest(scheduled=scheduled):
+                self.assertEqual(self.sync_today(plans, scheduled=scheduled), 0)
+                self.assertEqual(client.writes, 0)
+                self.assertEqual(client.read(), before)
 
     def test_each_run_fetches_own_today_list_and_fresh_soap_and_offline_does_not_queue(self):
         for _ in range(2):

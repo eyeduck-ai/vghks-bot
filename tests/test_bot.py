@@ -308,7 +308,7 @@ class BotTests(unittest.TestCase):
         wait_task(self.work, run)
         self.assertEqual([c[2] for c in BotSyntheticSDK.calls if c[1] == "profile"], ["BAD"])
 
-    def test_inline_plan_label_arrange_builds_one_surgery_with_both_sources(self):
+    def test_inline_plan_label_op_builds_one_surgery_with_both_sources(self):
         group = self.group()
         self.review(group)
         cohort = self.work.review.cohort({"set_id": group["id"]})
@@ -316,7 +316,7 @@ class BotTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(len(result[0]["sources"]), 2)
         self.assertEqual(result[0]["fields"]["procedure"], "Phaco-IOL")
-        self.assertTrue(result[0]["sources"][0]["excerpt"].startswith("# Arrange"))
+        self.assertTrue(result[0]["sources"][0]["excerpt"].startswith("# OP"))
 
     def test_same_mrn_remains_independent_after_both_accounts_fetch(self):
         first = self.review()

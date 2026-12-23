@@ -263,7 +263,7 @@ def self_test(report_path: Path) -> int:
                 record = task["items"][0]["records"][0]
                 structured = record["soap_structure"]
                 assert structured["subjective"] and structured["objective"]
-                assert "# Arrange" in structured["assessment_plan"]
+                assert "# OP" in structured["assessment_plan"]
                 assert structured["medications"][0]["frequency"] == "BID"
                 assert structured["orders"][0]["quantity"] == "1.00"
                 assert structured["chronic_prescription_periods"][0]["start_date"] == "2026-09-21"
@@ -273,7 +273,7 @@ def self_test(report_path: Path) -> int:
                 assert mixed.chronic_prescription_periods[0].estimated_cycles == 3
                 from .tags import classification
 
-                scoped = Settings().update({"categories": [{"id": "ap", "name": "AP", "keywords": ["# Arrange"], "scope": "ap"}]})
+                scoped = Settings().update({"categories": [{"id": "ap", "name": "AP", "keywords": ["# OP"], "scope": "ap"}]})
                 hits = classification(record, scoped)
                 assert hits["matches"][0]["source_field"] == "assessment_plan" and not hits["tag_scope_issues"]
                 assert workspace.library_search({})["records"][0]["ap_preview"][0]["label"] == "A+P"
@@ -303,7 +303,7 @@ def self_test(report_path: Path) -> int:
                 surgical = workspace.analysis.surgery_candidates({"cohort_id": cohort["id"]})["candidates"]
                 assert len(surgical) == 2 and all(c["fields"]["procedure"] == "Phaco-IOL" for c in surgical)
                 assert all(len(c["sources"]) == 2 for c in surgical)
-                result["checks"].append("inline P: Arrange candidates and same-day source merging")
+                result["checks"].append("inline P: OP candidates and same-day source merging")
                 run = workspace.analysis.start({"cohort_id": cohort["id"], "modules": ["retina", "cataract"]})["run_ids"][0]
                 assert workspace.idle.wait(10) and workspace.snapshot(run)["status"] == "completed"
                 result["checks"].append("retina and cataract reuse the account-scoped analysis core")
@@ -463,7 +463,7 @@ def self_test(report_path: Path) -> int:
         for original, displayed in (("\ue3a4", "凃"), ("\uea81", "眞"), ("\ue03e", "綉"), ("\ue897", "恒")):
             assert profile["mapping"].get(original) == displayed, "SDK patient-name display profile missing"
         result["checks"].append("SDK-owned patient-name display profile includes all confirmed characters without changing raw decoding")
-        assert search("# Arrange", ["P: # Arrange CATA"])
+        assert search("# OP", ["P: # OP CATA"])
         try:
             search("(a+)+$", ["a" * 60000 + "!"], timeout=.6)
             raise AssertionError("regex timeout missing")

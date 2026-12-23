@@ -4,13 +4,13 @@ from html import escape
 from vghks_sdk.parsing.prq import parse_soap
 
 
-def synthetic_soap(case, label="TEST original", *, mixed_prescriptions=False):
+def synthetic_soap(case, label="TEST original", *, mixed_prescriptions=False, marker="# OP"):
     def pre(text):
         return '<div class="soap"><pre>'+escape(text)+'</pre></div>'
 
     subjective = "合成病歷 " + label + " 🙂 主訴文字"
     objective = "<script>not executable</script>\nVa OD 0.4 / OS HM"
-    assessment_plan = ("Cataract OD\nP: # Arrange CATA OD (IOL SN60WF +21.0 T-0.50) on 20260930\n"
+    assessment_plan = (f"Cataract OD\nP: {marker} CATA OD (IOL SN60WF +21.0 T-0.50) on 20260930\n"
                        "- TEL: 0900000000\n# APPLY Cataract OD")
     medication_header = "藥"+"\u3000"*12+"  名\u3000劑量\u3000 單位 途徑 頻次   天數  總發藥量"
     medication_row = f"{'SYNTHETIC DROP':<32}{'1':<7}{'DROP':<5}{'OU':<5}{'BID':<7}{'7':<6}1.00"

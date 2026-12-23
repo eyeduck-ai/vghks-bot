@@ -404,9 +404,29 @@ class StrictCandidateTests(unittest.TestCase):
         record.pop("soap_structure")
         self.assertEqual(candidates([record], structured_only=True, strict=True), [])
 
+    def test_op_requires_a_heading_and_keeps_older_and_other_paragraphs_out(self):
+        record = soap_record()
+        old = "# Arrange CATA OD on 20260911\n- TEL: 0900-000-002"
+        op = "Ｐ：＃　ｏｐ VT+MP OS (sharkskin+TWIN)\n- 手術日期：115/09/30 08:30"
+        for field in ("assessment_plan", "plan", "assessment"):
+            for text in (old + "\n" + op, op + "\np: " + old):
+                with self.subTest(field=field, text=text):
+                    record["soap_structure"] = {field: text}
+                    row, = candidates([record], structured_only=True, strict=True)
+                    self.assertTrue(row["automatic_ready"])
+                    self.assertEqual(row["fields"]["date"], "2026-09-30")
+                    self.assertEqual(row["fields"]["procedure"], "VT+MP")
+                    self.assertEqual(row["fields"]["tel"], "")
+                    self.assertEqual(row["sources"][0]["excerpt"], op.removeprefix("Ｐ："))
+        for marker in ("# Arrange", "#arrange", "# OPD", "#OPEN", "# OP-note", "history #OP", "#\nOP"):
+            record["soap_structure"] = {"assessment_plan": marker + " CATA OD on 20260930"}
+            self.assertEqual(candidates([record], structured_only=True, strict=True), [], marker)
+
     def test_multiple_sides_procedures_cancel_and_duplicate_blocks_are_pending(self):
-        for header in ("# Arrange CATA OD OS (IOL A) on 20261030", "# Arrange CATA OD + VT OS on 20261030",
-                       "# Arrange CATA OD on 20261030 cancelled", "# Arrange CATA OD/OS on 20261030"):
+        for header in ("# OP CATA OD OS (IOL A) on 20261030", "# OP CATA OD + VT OS on 20261030",
+                       "# OP CATA OD on 20261030 cancelled", "# OP CATA OD/OS on 20261030",
+                       "#OP CATA OD (IOL? T?) on 20261030", "# OP VT OD on 20261030 25:00",
+                       "#OP VT OD on 20261030 08:30 或 20261031", "#OP VT OD 待定"):
             record = soap_record()
             record["soap_structure"]["assessment_plan"] = header
             self.assertFalse(candidates([record], structured_only=True, strict=True)[0]["automatic_ready"])

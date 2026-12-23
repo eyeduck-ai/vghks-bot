@@ -71,7 +71,7 @@ class StructuredSoapTests(unittest.TestCase):
         self.assertIs(incomplete["soap_structure"], unchanged)
 
     def test_each_tag_scope_only_reads_its_own_source(self):
-        pairs = {"s": "主訴文字", "o": "Va OD", "ap": "# Arrange",
+        pairs = {"s": "主訴文字", "o": "Va OD", "ap": "# OP",
                  "medications": "SYNTHETIC DROP", "orders": "SYNTHETIC FUNDUS"}
         for scope, keyword in pairs.items():
             with self.subTest(scope=scope):

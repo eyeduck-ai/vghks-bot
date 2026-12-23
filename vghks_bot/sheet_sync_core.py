@@ -41,7 +41,7 @@ from .surgery_candidates import candidates, followup_candidates
 
 
 def source_keys(row):
-    # A single Arrange in an encounter remains the same source when its date or
+    # A single OP in an encounter remains the same source when its date or
     # clinical fields change. Multiple blocks require their explicit evidence.
     return list(dict.fromkeys(s.get("source_key") or digest([s["record_id"], s.get("field", "soap"), 0])
                              for s in row.get("sources", []) if s.get("block_count", 1) == 1))
@@ -124,7 +124,7 @@ def validate_fu_binding(book, uid, mrn_hash):
                             "cells": [native_cell(cell) for cell in row]}}
 
 
-def bind_candidate(book, row, states):
+def bind_candidate(book, row, states, *, automatic=False):
     keys = set(source_keys(row))
     if any(set(value.get("source_conflicted", [])).intersection(s["record_id"] for s in row.get("sources", []))
            for value in states.values()):
@@ -157,6 +157,14 @@ def bind_candidate(book, row, states):
         return entry, state, ""
     if not keys and any(s.get("block_count", 1) > 1 for s in row.get("sources", [])):
         return None, None, "同一來源有多段手術標記且尚未綁定，請先人工確認配對。"
+    # A previous template can share the encounter but describe another
+    # operation. Do not fall back to patient/side alone or recreate a deleted
+    # row if neither the source key nor the event matched above.
+    if automatic:
+        records = {s["record_id"] for s in row.get("sources", [])}
+        if any(value.get("kind") == "surgery" and records.intersection(value.get("source_records", []))
+               for value in states.values()):
+            return None, None, "同次就診已有手術綁定，無法確認是否為同一筆手術，請人工核對。"
     exact, related = matches(book, row["fields"])
     same = [item for item in exact + related if
             patient_key(item["entry"]["fields"]["mrn"]) == patient_key(row["fields"]["mrn"])
@@ -199,7 +207,7 @@ def automatic_proposal(book, row, states):
             or not fields.get("date") or fields.get("side") not in {"OD", "OS", "OU"}
             or not fields.get("procedure")):
         return None, None, [pending(row, "來源包含取消、缺值或多義內容，請人工核對。", proposal)]
-    entry, old, reason = bind_candidate(book, row, states)
+    entry, old, reason = bind_candidate(book, row, states, automatic=True)
     if reason:
         return None, None, [pending(row, reason, proposal)]
     state = source_state(row, old)

@@ -214,7 +214,7 @@ class ExamSDK:
         ]
 
 
-def soap_record(mrn="0000001", day="2026-09-18", side="OD", scheduled="20260930", target="-0.50", marker="# Arrange"):
+def soap_record(mrn="0000001", day="2026-09-18", side="OD", scheduled="20260930", target="-0.50", marker="# OP"):
     record = {
         "id": digest([mrn, day, side])[:24],
         "mrn": mrn,

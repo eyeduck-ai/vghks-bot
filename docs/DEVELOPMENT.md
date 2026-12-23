@@ -103,7 +103,7 @@ py -3.11 -m venv .venv
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 白內障以 `test_cataract_order_scope.py` 驗證六位合成病人只有兩位需續跑、單眼 VAcC 表格及混合錯誤，以 `test_cataract_reads.py` 核對舊快取與缺項。爬蟲紀錄用 `test_activity.py` 驗證當頁讀取、跨帳號隔離、離線辨識及整批搜尋，再以 `bot_sidebar_entry.py` 核對同名任務的病歷號。辨識文字僅供目前帳號的活動頁顯示，不回寫任務、DEBUG 或效能紀錄。
-- 檢閱 TAG 以 `test_keywords.py`、`test_review_activity.py` 驗證辨識、設定升級與舊任務，以 `test_surgery_timing.py`、`test_sheet_sync_core.py` 核對刀日、時間與自動寫入範圍。`test_review_contacts.py` 核對 A+P 電話不寫回基本資料。`bot_soap_entry.py` 以 Edge 及 Playwright 驗證桌面鍵盤、窄版觸控、完整原文與結構化欄位定位、同份病歷兩筆手術的分別跳轉，可用 `--browser-python` 指定環境。
+- 檢閱 TAG 以 `test_keywords.py`、`test_review_activity.py` 驗證辨識、設定升級與舊任務，以 `test_surgery_timing.py`、`test_sheet_sync_core.py` 核對刀日、時間與自動寫入範圍。以 `test_sheet_sync_core.SchedulerTests` 驗證當日門診排程和立即同步，使用合成 SDK 及記憶體刀表檢查兩種 OP 寫法、舊標記略過、報到時間和 FU 綁定。以 `SyncCoreTests` 驗證舊排程改用 OP 與改期衝突。`test_review_contacts.py` 核對 A+P 電話不寫回基本資料。`bot_soap_entry.py` 以 Edge 及 Playwright 驗證桌面鍵盤、窄版觸控、完整原文與結構化欄位定位、同份病歷兩筆手術的分別跳轉，可用 `--browser-python` 指定環境。
 - 非同步使用 `tests/async_helpers.py` 的共同期限，明確事件控制順序，`finally` 釋放並確認收尾。逾時診斷限不阻塞的安全計數、等待標籤與執行緒堆疊。大量合成資料可用 `Library.batch()`，被測操作或等待前先提交。
 
 ## 效能驗收
