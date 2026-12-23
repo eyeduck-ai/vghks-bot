@@ -7,7 +7,7 @@ import unicodedata
 from .analysis_numeric import iso_day, norm, side
 from .analysis_store import digest
 from .settings import FOLLOWUP_TAG
-from .surgery import parse_surgery
+from .surgery import is_op_header, parse_surgery
 from .tags import classification
 
 PROCEDURES = {"CATA": "Phaco-IOL", "LENSX+CATA": "LenSx-Phaco-IOL",
@@ -46,6 +46,15 @@ def labelled(text, names):
                               if "?" not in m.group(1) and "{" not in m.group(1)))
 
 
+def _surgery_headers(soap, *, strict):
+    # The background Sheets workflow keeps its original opt-in template.
+    # New OP markers can be inspected before sending a manual proposal.
+    if strict:
+        return list(re.finditer(r"(?im)^[ \t]*(?:P[ \t]*[:：][ \t]*)?(?P<tag>#[ \t]*Arrange\b[^\n]*)", soap))
+    lines = re.finditer(r"(?im)^[ \t　]*(?:[PＰ][ \t　]*[:：][ \t　]*)?(?P<tag>[#＃][^\r\n]*)", soap)
+    return [m for m in lines if is_op_header(m["tag"]) or re.match(r"#[ \t]*Arrange\b", m["tag"], re.I)]
+
+
 def candidates(records, *, structured_only=False, strict=False, default_hospital="高榮"):
     result = {}
     for record in sorted(records, key=lambda r: (r.get("date", ""), r.get("updated_at", ""))):
@@ -56,10 +65,10 @@ def candidates(records, *, structured_only=False, strict=False, default_hospital
         else:
             source_texts = [("soap", record.get("soap", ""))]
         for source_field, soap in source_texts:
-          starts = list(re.finditer(r"(?im)^[ \t]*(?:P[ \t]*[:：][ \t]*)?(?P<tag>#[ \t]*Arrange\b[^\n]*)", soap))
+          starts = _surgery_headers(soap, strict=strict)
           for ordinal, match in enumerate(starts):
             tail = soap[match.start("tag"):]
-            stop = re.search(r"\n\s*#|\n\s*\n|\n[SOAP]\s*:", tail)
+            stop = re.search(r"\n[ \t　]*[#＃]|\n\s*\n|\n[ \t　]*(?:[SOAP]|A\+P)\s*[:：]", tail)
             excerpt = tail[:stop.start()] if stop else tail
             parsed = parse_surgery(excerpt)
             fields = {"date": parsed["date_iso"], "hospital": default_hospital, "mrn": record["mrn"], "name": record.get("name", ""),
@@ -91,7 +100,7 @@ def candidates(records, *, structured_only=False, strict=False, default_hospital
                     ambiguities["tel"] = phones
                 if "?" in header or "{" in header:
                     ambiguities["header"] = ["手術標記包含未確認欄位"]
-            # Only explicitly labelled fields in the Arrange paragraph are auto-filled.
+            # Only explicitly labelled fields in the surgery paragraph are auto-filled.
             # Other SOAP paragraphs are provided beside the preview for human selection.
             for field, names in (("diagnosis", "Diagnosis|Dx|診斷"),
                                   ("grade", "Grade|分級"), ("plan", "Plan|計畫"),

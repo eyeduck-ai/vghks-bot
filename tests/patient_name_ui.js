@@ -24,7 +24,7 @@ for(const name of ["patientName","visibleRows"]){
  assert.ok(line,"Production helper missing: "+name);vm.runInContext(line,c);
 }
 vm.runInContext(bot.slice(bot.indexOf("function patientChip("),bot.indexOf("const labels=")),c);
-vm.runInContext(bot.slice(bot.indexOf("function patientClipboardRow("),bot.indexOf("function reviewDataInfo(")),c);
+vm.runInContext(bot.slice(bot.indexOf("function reviewMobile("),bot.indexOf("function reviewDataInfo(")),c);
 const patient={mrn:"00012345",name:raw,mobile_phone:"0900000000",soap:raw+" SYNTHETIC SOAP",debug:{text:raw}};
 const before=JSON.stringify(patient),label=c.patientName(patient),chip=c.patientChip(patient,()=>{});
 assert.equal(label.children[0].textContent,display);

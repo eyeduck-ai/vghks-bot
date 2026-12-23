@@ -71,7 +71,7 @@ class PatientTagTests(unittest.TestCase):
         self.assertEqual(ExamSDK.calls, [])
 
     def test_manual_removal_preserves_automatic_match_and_other_groups(self):
-        self.app.store.library.save_record(soap_record(), "TEST", "test")
+        self.app.store.library.save_record(soap_record(marker="#OP"), "TEST", "test")
         tag = self.add_group()
         self.app.patient_tags_update({"mrns": "0000001", "tag_ids": ["surgery"]})
         result = self.app.tag_patients({"tag": "surgery"})

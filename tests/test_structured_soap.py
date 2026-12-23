@@ -149,7 +149,7 @@ class StructuredSoapTests(unittest.TestCase):
 
     def test_scope_round_trip_and_invalid_values(self):
         self.assertEqual({tag.id: tag.scope for tag in Settings().categories},
-                         {"surgery": "ap", "review": "ap", "followup": "all"})
+                         {"surgery": "ap", "review": "ap", "followup": "all", "ivi": "all", "unknown": "all"})
         for scope in ("all", "s", "o", "ap", "medications", "orders"):
             settings = rule(scope, "sample")
             self.assertEqual(Settings().update(settings.public()).categories[0].scope, scope)

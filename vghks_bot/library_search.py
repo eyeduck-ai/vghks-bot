@@ -9,7 +9,7 @@ from .migrations import migrate, statements
 from .soap_preview import ap_preview
 from .tags import classification
 
-TAG_RULES_VERSION = 1
+TAG_RULES_VERSION = 2
 
 def initialize(db):
     def apply(db):

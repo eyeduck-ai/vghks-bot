@@ -655,13 +655,22 @@ function fitReviewPatientTags(rail){
 function soapNode(record){return SOAPView.create(record);}
 async function selectReviewPatient(mrn){return window.ReviewPaging.select(mrn);}
 function patientContactRows(patient){
- const seen=new Set();
- return [["手機",patient.mobile_phone],["住家電話",patient.home_phone],["電話",patient.phone]].flatMap(([label,raw])=>{
-  const value=String(raw||"").trim();if(!value||seen.has(value))return [];seen.add(value);return [[label,value]];
+ const ap=patient.ap_phones||{},seen=new Set();
+ const key=raw=>String(raw||"").trim().replace(/[ ()-]/g,"");
+ const rows=[[ap.mobile?"手機（A+P）":"手機",reviewMobile(patient)]];
+ if(patient.basic_phone_kind!=="landline")rows.push(ap.landline?["市話（A+P）",ap.landline]:["住家電話",patient.home_phone]);
+ // The compact lookup may repeat its mobile or home number in the generic field.
+ const replaced=ap.mobile&&key(patient.phone)===key(patient.mobile_phone)||ap.landline&&key(patient.phone)===key(patient.home_phone);
+ if(!replaced)rows.push(["電話",patient.phone]);
+ return rows.flatMap(([label,raw])=>{
+  const value=String(raw||"").trim(),number=key(value);if(!number||seen.has(number))return [];seen.add(number);return [[label,value]];
  });
 }
+function reviewMobile(patient){
+ return patient.basic_phone_kind==="mobile"?patient.phone:patient.ap_phones?.mobile||patient.mobile_phone;
+}
 function patientClipboardRow(patient){
- return [patient.mrn,window.ClinicalUI?.patientName?.(patient.name)??patient.name,patient.mobile_phone]
+ return [patient.mrn,window.ClinicalUI?.patientName?.(patient.name)??patient.name,reviewMobile(patient)]
   .map(value=>String(value??"").replace(/[\t\r\n]+/g," ").trim()).join("\t");
 }
 function reviewDataInfo(patient){
@@ -684,6 +693,14 @@ function reviewDataInfo(patient){
  for(const [name,value] of rows)values.append(node("dt",name),node("dd",value));
  info.append(summary,values);return info;
 }
+function reviewSurgeryLabel(tag){
+ const {procedure,laterality,date_iso,scheduled_time}=tag.surgery;
+ // Keep short procedure names outside the sheet vocabulary visible in review only.
+ const header=String(tag.header||"").slice(tag.keyword.length).normalize("NFKC").replace(/^[\s:]+/,"");
+ const title=header.match(/^([\p{L}][\p{L} +\/-]{0,23}?)(?=\s+(?:OD|OS|OU|on)\b|\s+\d{3}|\s*\(|$)/iu)?.[1]?.trim();
+ const name=title&&!/^(?:OD|OS|OU|on|TEL|IOL)\b/i.test(title)?title:procedure;
+ return [name,laterality,date_iso||"刀日待核對",scheduled_time].filter(Boolean).join(" ");
+}
 function renderReviewDetail(){
  const previousInfoOpen=$("#reviewDetail").querySelector(".review-data-info")?.open, panel=$("#reviewDetail"),icons=new Map(),previousRecords=new Map([...$("#reviewDetail").querySelectorAll(".soap-record")].map(section=>[section.dataset.recordId,section]));
  for(const image of panel.querySelectorAll(".review-controls .review-icon")){
@@ -693,14 +710,23 @@ function renderReviewDetail(){
  const p=window.ReviewPaging?.patient()||reviewData?.patients.find(patient=>patient.mrn===reviewPatient);
  if(!p){panel.append(empty("選擇左側病人檢閱 SOAP。"));return;}
  window.FileCompare?.context(account,p.mrn,window.ClinicalUI?.patientName?.(p.name)??p.name);
- const tagTargets=new Map(),searchTargets=[],recordSections=[];
+ const autoTags=new Map(),searchTargets=[],recordSections=[];
  for(const record of p.records||[]){
   const signature=JSON.stringify(record),previous=previousRecords.get(record.id);
   const reusable=previous?._reviewRecord?.signature===signature;
   const section=reusable?previous:node("section",undefined,"soap-record"),soap=reusable?previous._reviewRecord.soap:soapNode(record);
   if(!reusable){section.dataset.recordId=record.id;section._reviewRecord={signature,soap};}
+  const marks=new Map(),categories=new Map();
   for(const target of soap.querySelectorAll("[data-tag-categories]")){
-   for(const category of JSON.parse(target.dataset.tagCategories))if(!tagTargets.has(category))tagTargets.set(category,target);
+   for(const index of JSON.parse(target.dataset.tagMatches||"[]"))if(!marks.has(index))marks.set(index,target);
+   for(const category of JSON.parse(target.dataset.tagCategories))if(!categories.has(category))categories.set(category,target);
+  }
+  for(const [index,tag] of (record.matches||[]).entries()){
+   // Each OP has its own timing and evidence, even in a single note.
+   const plan=tag.surgery?.scheduled_time!==undefined;
+   const key=plan?tag:tag.category;
+   const target=marks.get(index)||(!plan&&categories.get(tag.category));
+   if(!autoTags.has(key)||(!autoTags.get(key).target&&target))autoTags.set(key,{tag,target,plan});
   }
   if(!reusable)section.append(node("h3",record.date+" · "+record.section),node("p",[record.doctor,record.case_no,record.cached?"沿用本機版本":"已保存"].filter(Boolean).join(" · "),"caption"));
   for(const mark of soap.querySelectorAll(".soap-original mark[data-search-hit], .soap-view > .soap mark[data-search-hit]")){
@@ -753,14 +779,18 @@ function renderReviewDetail(){
   const previous=icons.get(image.getAttribute("src"))?.shift();if(previous)image.replaceWith(previous);
  }
  panel.append(controls,noteControl.panel);
- const autoTags=new Map(),summary=node("div",undefined,"review-tag-summary");
- for(const record of p.records||[])for(const tag of record.matches||[])if(!autoTags.has(tag.category))autoTags.set(tag.category,tag);
+ const summary=node("div",undefined,"review-tag-summary");
  if(autoTags.size){
   const group=node("div",undefined,"review-tag-group review-tag-section"),items=node("span",undefined,"review-tag-items");group.append(node("strong","自動 TAG"),items);
-  for(const tag of autoTags.values()){
-   const target=tagTargets.get(tag.category),badge=btn("",()=>SOAPView.reveal(target),"badge tag-evidence");
+  for(const {tag,target,plan} of autoTags.values()){
+   const badge=btn("",()=>SOAPView.reveal(target),"badge tag-evidence");
    badge.append(node("span",tag.category_name||tag.category),node("small",tag.keyword,"tag-keyword"));
-   badge.setAttribute("aria-label",`${tag.category_name||tag.category}：定位到 ${tag.keyword} 的 SOAP 依據`);
+   let info="";
+   if(plan){
+    info=reviewSurgeryLabel(tag);
+    badge.append(node("span",info,"tag-surgery-time"));
+   }
+   badge.setAttribute("aria-label",`${tag.category_name||tag.category}：定位到 ${tag.keyword}${info?" "+info:""} 的 SOAP 依據`);
    badge.title=target?"跳到 SOAP 依據":"此 TAG 的依據尚無法定位";badge.disabled=!target;items.append(badge);
   }
   summary.append(group);

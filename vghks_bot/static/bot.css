@@ -45,6 +45,7 @@ dialog.approval-dialog{padding:0;max-height:90dvh}
 .review-tag-group button.badge:hover{background:var(--ui-accent-soft);border-color:var(--selection-border)}
 .review-tag-group .tag-keyword{font-size:10px;font-weight:400;color:var(--ui-muted)}
 .review-tag-group .tag-keyword::before{content:"· ";}
+.review-tag-group .tag-surgery-time{font-variant-numeric:tabular-nums;font-weight:650}
 .review-detail .detail-actions{margin:0 0 12px}
 .review-detail .tag-jumps{flex-wrap:wrap;gap:5px;margin:8px 0}
 .review-detail .tag-jumps button{max-width:260px;overflow:hidden;text-overflow:ellipsis}

@@ -53,8 +53,8 @@ class SyntheticSDK:
 
     def soap(self, case):
         plans = {
-            "TEST001": "# Arrange CATA OD (IOL SN60WF +21.0 T-0.50) on 20260930\n- TEL: 0900-000-001\n- Explain the need for GL after surgery\n# APPLY Cataract OD",
-            "TEST002": "# Arrange VT+MP OS (sharkskin+TWIN) on 20261002\n- TEL: 0900-000-002",
+            "TEST001": "# OP CATA OD (IOL SN60WF +21.0 T-0.50) on 20260930\n- TEL: 0900-000-001\n- Explain the need for GL after surgery\n# APPLY Cataract OD",
+            "TEST002": "#OP VT+MP OS (sharkskin+TWIN) on 20261002\n- TEL: 0900-000-002",
             "TEST003": "追蹤視力。Routine follow-up. <img src=x onerror=alert(1)>",
         }
         return SoapRecord(

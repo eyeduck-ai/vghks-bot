@@ -50,6 +50,47 @@ class ReviewActivityTests(unittest.TestCase):
         self.reopen()
         self.assertEqual([tag.id for tag in self.work.settings.categories], ["custom"])
 
+    def test_marker_upgrade_preserves_old_matches_scope_and_manual_assignments(self):
+        old = [{"id": "surgery", "name": "手術", "keywords": ["# Arrange"], "scope": "ap", "parser": "surgery"},
+               {"id": "review", "name": "審查", "keywords": ["# APPLY"], "scope": "s"},
+               {"id": "followup", "name": "追蹤", "keywords": ["# FU"]},
+               {"id": "other", "name": "自訂", "keywords": ["# 別名"]}]
+        self.work.save_settings({"categories": old})
+        task = wait_task(self.work, self.work.review.start({"set_id": self.group()["id"]})["task_id"])
+        self.work.store.library.set_patient_tags(["TEST001"], ["surgery"])
+        original = task["items"][0]["records"][0]
+        self.assertEqual(original["matches"][0]["keyword"], "# Arrange")
+        self.work.review.db.delete("preferences", "default-tags-v2")
+        self.reopen(readonly=True)
+        self.assertEqual(self.work.settings.categories[0].keywords, ("# Arrange",))
+        self.assertIsNone(self.work.review.db.get("preferences", "default-tags-v2", required=False))
+        self.reopen()
+        tags = {tag.id: tag for tag in self.work.settings.categories}
+        self.assertEqual(tags["surgery"].keywords, ("#OP", "# OP"))
+        self.assertEqual(tags["review"].keywords, ("#APPLY", "# APPLY"))
+        self.assertEqual(tags["review"].scope, "s")
+        self.assertEqual(tags["followup"].keywords, ("#FU", "# FU"))
+        self.assertEqual(tags["ivi"].keywords, ("#IVI", "# IVI"))
+        self.assertEqual(tags["unknown"].keywords, ("#",))
+        self.assertEqual(tags["other"].keywords, ("# 別名",))
+        patient = self.work.review.results({"id": task["id"]})["patients"][0]
+        self.assertEqual(patient["records"][0]["matches"], original["matches"])
+        self.assertEqual(patient["manual_tags"][0]["id"], "surgery")
+        self.assertNotIn("surgery", [m["category"] for m in classification(original, self.work.settings)["matches"]])
+        self.work.save_settings({"categories": old})
+        self.reopen()
+        self.assertEqual(self.work.settings.categories[0].keywords, ("# Arrange",))
+        self.assertEqual(len(self.work.settings.categories), len(old))
+
+    def test_marker_upgrade_preserves_custom_keyword_and_name_collisions(self):
+        old = [{"id": "surgery", "name": "手術", "keywords": ["# 預約"]},
+               {"id": "user-defined", "name": "IVI", "keywords": ["注射"]},
+               {"id": "unknown", "name": "自訂", "keywords": []}]
+        self.work.save_settings({"categories": old})
+        self.work.review.db.delete("preferences", "default-tags-v2")
+        self.reopen()
+        self.assertEqual(self.work.settings.categories, Settings().update({"categories": old}).categories)
+
     def test_migration_respects_same_named_custom_rule_and_readonly_account(self):
         categories = [{"id": "my-followup", "name": "追蹤", "keywords": ["回診"], "scope": "ap"}]
         self.work.save_settings({"categories": categories})

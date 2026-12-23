@@ -56,7 +56,7 @@ class SheetAccountTests(unittest.TestCase):
     def cohort(self, *, fu=False):
         record = soap_record("0000003")
         if fu:
-            record["soap"] = "# FUNDUS synthetic followup"
+            record["soap"] = "#FU synthetic followup"
             record["soap_structure"]["assessment_plan"] = record["soap"]
         self.target.store.library.save_record(record, "TARGET", "synthetic")
         cohort = {"id": "a" * 32, "name": "Synthetic", "members": [{"mrn": record["mrn"],

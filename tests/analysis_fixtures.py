@@ -214,7 +214,7 @@ class ExamSDK:
         ]
 
 
-def soap_record(mrn="0000001", day="2026-09-18", side="OD", scheduled="20260930", target="-0.50"):
+def soap_record(mrn="0000001", day="2026-09-18", side="OD", scheduled="20260930", target="-0.50", marker="# Arrange"):
     record = {
         "id": digest([mrn, day, side])[:24],
         "mrn": mrn,
@@ -223,7 +223,7 @@ def soap_record(mrn="0000001", day="2026-09-18", side="OD", scheduled="20260930"
         "case_no": "SOAP-" + day,
         "section_code": "70",
         "section": "眼科",
-        "soap": "# Arrange CATA "
+        "soap": marker + " CATA "
         + side
         + " (IOL SN60WF T"
         + target

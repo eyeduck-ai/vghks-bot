@@ -57,10 +57,10 @@ class AnalysisTests(unittest.TestCase):
         self.app.save_accounts(
             {"accounts": [{"id": self.key, "username": "TEST", "password": "private-test"}]}
         )
-        self.record = soap_record()
+        self.record = soap_record(marker="# OP")
         with self.app.store.library.batch():
             self.app.store.library.save_record(self.record, "TEST", "synthetic")
-            self.app.store.library.save_record(soap_record(day="2026-09-17"), "TEST", "synthetic")
+            self.app.store.library.save_record(soap_record(day="2026-09-17", marker="# OP"), "TEST", "synthetic")
         self.cohort = self.app.analysis.save_cohort(
             {"source": "library", "all": True, "name": "synthetic", "filters": {"tag": "surgery"}}
         )

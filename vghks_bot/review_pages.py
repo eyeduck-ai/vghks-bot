@@ -13,6 +13,7 @@ from .bounded_search import REGEX_RECORD_OVERHEAD, validate_corpus_size
 from .bounded_search import search as regex_search
 from .demographics import merge_demographics, without_profile_contacts
 from .migrations import migrate, statements
+from .review_contacts import review_contacts
 from .settings import today
 from .soap_data import display_chronic_prescriptions
 
@@ -402,6 +403,9 @@ class ReviewPages:
             if prefetch and (patient.get("status") != "ready" or patient.get("processing") or not patient.get("records")):
                 return {"task_id": key, "mrn": mrn, "patient": None, "revision": revision, "prefetchable": False}
             patient = merge_demographics(without_profile_contacts(patient), profiles.get(mrn, {}))
+            # This overlay belongs only to the authorized detail response. List
+            # summaries, handoffs and saved profiles keep their original fields.
+            patient.update(review_contacts(patient))
             patient["manual_tags"] = manual.get(mrn, [])
             records = patient.get("records", [])
             task_matches = self.search_matches(db, key, query, mode) if query else {}

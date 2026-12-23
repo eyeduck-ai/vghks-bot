@@ -19,6 +19,7 @@ from vghks_bot.sheet_identity import header_columns
 from vghks_bot.sheet_plan import cell_text, entries
 from vghks_bot.sheet_sync_core import SheetSyncCore
 from vghks_bot.sheet_sync_state import read_sync_state
+from vghks_bot.surgery_candidates import candidates
 
 
 class Documents:
@@ -134,9 +135,22 @@ class SyncCoreTests(unittest.TestCase):
         self.assertEqual(result["updated"], 0)
         self.assertTrue(any("已綁定" in p["reason"] for p in result["pending"]))
 
-    def test_fu_uses_existing_literal_tag_and_keeps_permanent_binding(self):
+    def test_op_is_available_for_manual_review_without_new_automatic_writes(self):
+        for marker in ("# OP", "#OP", "＃ＯＰ"):
+            text = (f"P: {marker} CATA OS on 2026/09/30 08:30\n- TEL: 0900-000-001\n"
+                    "# FUNDUS\n- TEL: 0900-000-002\n# OPD appointment")
+            self.record["soap_structure"]["assessment_plan"] = self.record["soap"] = text
+            row, = candidates([self.record], structured_only=True)
+            self.assertEqual(row["fields"]["date"], "2026-09-30")
+            self.assertEqual(row["fields"]["tel"], "0900-000-001")
+            self.assertNotIn("08:30", row["fields"].values())
+            self.assertIn("08:30", row["sources"][0]["excerpt"])
+            self.assertEqual(self.run_sync()["updated"], 0)
+            self.assertEqual(self.client.writes, 0)
+
+    def test_fu_uses_explicit_marker_and_keeps_permanent_binding(self):
         record = soap_record("0000004")
-        record["soap"] = "# FUNDUS literal matches existing FU tag"
+        record["soap"] = "# FU synthetic followup"
         record["soap_structure"]["assessment_plan"] = record["soap"]
         result = self.run_sync([record])
         self.assertEqual(result["updated"], 1, result)
@@ -414,7 +428,7 @@ class SchedulerTests(unittest.TestCase):
 
     def test_manual_handoff_fu_requires_no_surgery_fields_and_keeps_fixed_minimal_values(self):
         record = soap_record("0000004")
-        record["soap"] = "# FUNDUS literal existing followup tag\nSynthetic plan"
+        record["soap"] = "#FU synthetic followup\nSynthetic plan"
         record["soap_structure"]["assessment_plan"] = record["soap"]
         self.work.store.library.save_record(record, "TEST", "synthetic")
         current = self.work.store.library.get_record(record["id"])

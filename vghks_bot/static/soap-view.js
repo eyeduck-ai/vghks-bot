@@ -4,24 +4,26 @@ window.SOAPView = (() => {
   const make = (tag, text, cls) => {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
   function marked(text, ranges=[], tag="pre", cls="soap") {
     const output=make(tag,undefined,cls), chars=Array.from(text||""), merged=[];
-    for(const [start,end,category,kind] of ranges.filter(([s,e])=>Number.isInteger(s)&&Number.isInteger(e)&&s>=0&&e>s&&e<=chars.length).sort((a,b)=>a[0]-b[0])){
+    for(const [start,end,category,kind,index] of ranges.filter(([s,e])=>Number.isInteger(s)&&Number.isInteger(e)&&s>=0&&e>s&&e<=chars.length).sort((a,b)=>a[0]-b[0])){
       const previous=merged.at(-1);
-      if(previous&&start<=previous.end){
+      if(previous&&start<previous.end){
         previous.end=Math.max(previous.end,end);
         if(category)previous.categories.add(category);
+        if(Number.isInteger(index))previous.matches.push(index);
         if(kind==="search")previous.search=true;
-      }else merged.push({start,end,categories:new Set(category?[category]:[]),search:kind==="search"});
+      }else merged.push({start,end,categories:new Set(category?[category]:[]),matches:Number.isInteger(index)?[index]:[],search:kind==="search"});
     }
     let offset=0;
-    for(const {start,end,categories,search} of merged){
+    for(const {start,end,categories,matches,search} of merged){
       const mark=make("mark",chars.slice(start,end).join(""));mark.tabIndex=-1;
       if(categories.size)mark.dataset.tagCategories=JSON.stringify([...categories]);
+      if(matches.length)mark.dataset.tagMatches=JSON.stringify(matches);
       if(search)mark.dataset.searchHit="true";
       output.append(document.createTextNode(chars.slice(offset,start).join("")),mark);offset=end;
     }
     output.append(document.createTextNode(chars.slice(offset).join("")));return output;
   }
-  function fullRanges(record){return [...(record.matches||[]).map(m=>[m.start,m.keyword_end,m.category]),...(record.highlights||[]).map(([start,end])=>[start,end,null,"search"])];}
+  function fullRanges(record){return [...(record.matches||[]).map((m,index)=>[m.start,m.keyword_end,m.category,"tag",index]),...(record.highlights||[]).map(([start,end])=>[start,end,null,"search"])];}
   function searchRanges(record,text){
     if(!record.highlights?.length||!text)return [];
     const source=Array.from(record.soap||""),terms=new Set(record.highlights.map(([start,end])=>source.slice(start,end).join("")).filter(term=>term.trim()));
@@ -35,8 +37,84 @@ window.SOAPView = (() => {
     }
     return ranges;
   }
-  function fieldRanges(record,field,text){
-    return [...(record.matches||[]).filter(m=>m.source_field===field&&m.source_index===null).map(m=>[m.source_start,m.source_keyword_end,m.category]),...searchRanges(record,text)];
+  // SDK fields can have different spacing and line breaks from the printout.
+  // Python offsets count code points. Index both sides of the compact string
+  // so a JS string search never turns an astral character into two offsets.
+  function textIndex(text){
+    const offsets=[],positions=[];
+    let compact="";
+    for(const char of text){
+      offsets.push(compact.length);
+      if(!char.trim())continue;
+      for(let i=0;i<char.length;i++)positions.push(offsets.length-1);
+      compact+=char;
+    }
+    offsets.push(compact.length);
+    return {compact,offsets,positions};
+  }
+  function projectRange(source,part,base,[from,to,...evidence]){
+    if(!Number.isInteger(from)||!Number.isInteger(to))return null;
+    const start=source.offsets[from]-base,end=source.offsets[to]-base;
+    if(!(start>=0&&end>start&&end<=part.compact.length))return null;
+    return [part.positions[start],part.positions[end-1]+1,...evidence];
+  }
+  function sectionHeadings(text){
+    const fields={S:"subjective",SUBJECTIVE:"subjective",O:"objective",OBJECTIVE:"objective",
+      A:"assessment",ASSESSMENT:"assessment",P:"plan",PLAN:"plan",AP:"assessment_plan"};
+    const headings=new Map();
+    let offset=0;
+    for(const line of text.split(/\r\n?|\n/)){
+      const compact=line.replace(/\s/g,""),label=compact.match(/^(S|O|A[+/]?P|A|P|Subjective|Objective|Assessment|Plan)[:：]/i);
+      if(label)headings.set(offset+label[0].length,fields[label[1].replace(/[+/]/,"").toUpperCase()]);
+      offset+=compact.length;
+    }
+    return headings;
+  }
+  function structuredTags(record){
+    const tags=new Map(),full=[];
+    const ranges=(field,index=null)=>{
+      const key=field+":"+index;
+      if(!tags.has(key))tags.set(key,[]);
+      return tags.get(key);
+    };
+    for(const [index,hit] of (record.matches||[]).entries()){
+      if(hit.source_field&&hit.source_field!=="soap"){
+        ranges(hit.source_field,hit.source_index).push([hit.source_start,hit.source_keyword_end,hit.category,"tag",index]);
+      }else if(!hit.scope||hit.scope==="all"){
+        full.push({range:[hit.start,hit.keyword_end,hit.category,"tag",index],targets:[]});
+      }
+    }
+    if(!full.length||!record.soap)return ranges;
+    const source=textIndex(record.soap),headings=sectionHeadings(record.soap),data=record.soap_structure;
+    function locate(field,text,index=null){
+      if(!text)return;
+      const part=textIndex(text),value=part.compact;
+      if(!value)return;
+      let base=source.compact.indexOf(value);
+      if(base<0)return;
+      // A keyword by itself is not evidence for a section. Require the whole
+      // field/row and use an explicit matching heading to resolve duplicates.
+      if(source.compact.indexOf(value,base+1)>=0){
+        const labeled=[...headings].filter(([at,name])=>name===field&&source.compact.startsWith(value,at));
+        if(labeled.length!==1)return;
+        base=labeled[0][0];
+      }else if(headings.has(base)&&headings.get(base)!==field)return;
+      for(const hit of full){
+        const range=projectRange(source,part,base,hit.range);
+        if(range)hit.targets.push({field,index,range});
+      }
+    }
+    for(const field of textFields)locate(field,data[field]);
+    for(const field of ["diagnoses","medications","orders"]){
+      data[field]?.forEach((row,index)=>locate(field,row.raw_text,index));
+    }
+    data.unclassified_blocks?.forEach((block,index)=>locate("unclassified_blocks",block,index));
+    for(const {targets} of full){
+      if(targets.length!==1)continue;
+      const {field,index,range}=targets[0];
+      ranges(field,index).push(range);
+    }
+    return ranges;
   }
   function issueNote(record){
     const issues=record.tag_scope_issues||[];
@@ -50,21 +128,24 @@ window.SOAPView = (() => {
     if(!identified.length)out.append(make("p","未辨識此區塊","caption"));
     for(const field of identified){
       if(field==="assessment"||field==="plan")out.append(make("span",field==="assessment"?"A":"P","soap-subheading"));
-      const value=data[field].trim();
-      out.append(value?marked(value,fieldRanges(record,field,value)):make("p","此區塊內容空白","caption"));
+      const value=data[field].trim(),leading=data[field].length-data[field].trimStart().length;
+      const tags=record.tagsFor(field).map(([start,end,...evidence])=>[start-leading,end-leading,...evidence]);
+      out.append(value?marked(value,[...tags,...searchRanges(record,value)]):make("p","此區塊內容空白","caption"));
     }
     return out;
   }
-  function cellRanges(text,hits){
-    const ranges=[];
-    for(const hit of hits){
-      const pattern=hit.keyword.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-      for(const match of text.matchAll(new RegExp(pattern,"giu"))){
-        const start=Array.from(text.slice(0,match.index)).length;
-        ranges.push([start,start+Array.from(match[0]).length]);
-      }
-    }
-    return ranges;
+  function cellRanges(row,columns,hits){
+    if(!hits.length||!row.raw_text)return [];
+    // The SDK adds coding_system from the header, outside the printed row.
+    const source=textIndex(row.raw_text);
+    const cells=columns.map(([key])=>textIndex(key==="coding_system"?"":String(row[key]??"")));
+    if(cells.map(cell=>cell.compact).join("")!==source.compact)return [];
+    let base=0;
+    return cells.map(cell=>{
+      const ranges=hits.map(hit=>projectRange(source,cell,base,hit)).filter(Boolean);
+      base+=cell.compact.length;
+      return ranges;
+    });
   }
   function periodDescription(period){
     if(!period)return "";
@@ -109,10 +190,20 @@ window.SOAPView = (() => {
           tr.append(th);body.append(tr);
         }
       }
-      const tr=make("tr"),hits=(record.matches||[]).filter(m=>m.source_field===field&&m.source_index===index);
-      if(hits.length){tr.className="soap-tag-row";tr.tabIndex=-1;tr.dataset.tagCategories=JSON.stringify([...new Set(hits.map(hit=>hit.category))]);}
-      for(const [key] of columns){const td=make("td"),value=String(row[key]??"");td.append(marked(value,[...cellRanges(value,hits),...searchRanges(record,value)],"span","soap-cell"));tr.append(td);}
-      if(hits.length&&!tr.querySelector("mark")){const badge=make("mark","tag","soap-row-hit");badge.tabIndex=-1;badge.title="tag 命中於此原始資料列";tr.firstElementChild.prepend(badge);}
+      const tr=make("tr"),hits=record.tagsFor(field,index),cells=cellRanges(row,columns,hits);
+      if(hits.length){
+        tr.className="soap-tag-row";tr.tabIndex=-1;
+        tr.dataset.tagCategories=JSON.stringify([...new Set(hits.map(hit=>hit[2]))]);
+        tr.dataset.tagMatches=JSON.stringify(hits.map(hit=>hit[4]));
+      }
+      columns.forEach(([key],i)=>{
+        const td=make("td"),value=String(row[key]??"");
+        td.append(marked(value,[...(cells[i]||[]),...searchRanges(record,value)],"span","soap-cell"));tr.append(td);
+      });
+      if(hits.length&&!cells.some(cell=>cell.length)){
+        const badge=make("mark","tag","soap-row-hit");badge.tabIndex=-1;badge.title="tag 命中於此原始資料列";
+        badge.dataset.tagMatches=tr.dataset.tagMatches;tr.firstElementChild.prepend(badge);
+      }
       body.append(tr);
     });
     wrap.append(table);out.append(wrap);return out;
@@ -125,6 +216,7 @@ window.SOAPView = (() => {
       out.append(make("p",data?"此份 SOAP 未辨識到結構化區塊，以下顯示完整原文。":"此份病歷未保存結構資料；在病歷檢閱選擇「重新下載病歷」可重新取得。","soap-notice"),marked(record.soap,fullRanges(record)));
       return out;
     }
+    record={...record,tagsFor:structuredTags(record)};
     if(data.parsing_issues?.length){
       const issue=make("details",undefined,"soap-issues");issue.append(make("summary","部分資料尚未完整解析，請核對原文"),make("p",data.parsing_issues.join(" · "),"caption"));out.append(issue);
     }
@@ -132,7 +224,11 @@ window.SOAPView = (() => {
     out.append(summaryTable(record,"diagnoses","診斷",[["coding_system","分類"],["code","代碼"],["name","診斷名稱"]],"DIAGNOSES"));
     out.append(summaryTable(record,"medications","藥囑",[["name","藥名"],["dose","劑量"],["unit","單位"],["route","途徑"],["frequency","頻次"],["days","天數"],["total_quantity","總發藥量"]],"MEDICATIONS"));
     out.append(summaryTable(record,"orders","醫囑",[["name","醫囑名稱"],["quantity","數量"]],"ORDERS"));
-    if(data.unclassified_blocks?.length){const other=make("details",undefined,"soap-original");other.append(make("summary","其他原文"));for(const block of data.unclassified_blocks)other.append(marked(block));out.append(other);}
+    if(data.unclassified_blocks?.length){
+      const other=make("details",undefined,"soap-original");other.append(make("summary","其他原文"));
+      data.unclassified_blocks.forEach((block,index)=>other.append(marked(block,record.tagsFor("unclassified_blocks",index))));
+      out.append(other);
+    }
     const raw=make("details",undefined,"soap-original");raw.append(make("summary","完整原文"),marked(record.soap,fullRanges(record)));raw.open=!!record.highlights?.length;out.append(raw);
     return out;
   }

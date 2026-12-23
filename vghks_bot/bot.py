@@ -24,7 +24,7 @@ from .jobs import Application, BusyError
 from .review import Review
 from .scanned_records import ScanArchive
 from .scanner import create_sdk, safe_failure
-from .settings import FOLLOWUP_TAG, Account, credentials, timestamp, today
+from .settings import FOLLOWUP_TAG, Account, credentials, timestamp, today, upgrade_review_tags
 from .sheet_management import SheetManagement
 from .sheet_sync import SheetSync
 from .storage import StorageError
@@ -70,6 +70,20 @@ class Workspace(Application):
     def _migrate_default_tags(self):
         if self.root.read_only:
             return
+        self._migrate_followup_tag()
+        key = "default-tags-v2"
+        if self.review.db.get("preferences", key, required=False):
+            return
+        if (self.store.directory / "settings.json").exists():
+            tags = upgrade_review_tags(self.settings.categories)
+            if tags[:50] != self.settings.categories:
+                self.save_settings({"categories": tags[:50]})
+            if len(tags) > 50:
+                self.store.warnings.append("自動 TAG 已達 50 個，尚未加入部分新規則。請保留空位後重新開啟。")
+                return
+        self.review.db.save("preferences", {"id": key, "version": 2})
+
+    def _migrate_followup_tag(self):
         key = "default-tags-v1"
         if self.review.db.get("preferences", key, required=False):
             return

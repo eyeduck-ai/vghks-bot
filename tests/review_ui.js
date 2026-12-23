@@ -339,6 +339,25 @@ async function profileTests(){
  assert.equal(calls.length,0,"copying a patient header started a data request");c.reviewPatient="P1";
  c.reviewData.patients[0]={...compact,records:[]};c.renderReviewDetail();contacts=$("#reviewDetail").querySelector(".review-contact-info");
  assert.deepEqual(contacts.children.map(child=>child.textContent),["手機 0912000000","住家電話 07-0000000"],"compact phone was omitted or duplicated");
+ const apPhones={mobile:"0900000001",landline:"070000001"};
+ c.reviewData.patients[0]={...compact,records:[],ap_phones:apPhones};c.renderReviewDetail();
+ contacts=$("#reviewDetail").querySelector(".review-contact-info");
+ assert.deepEqual(contacts.children.map(child=>child.textContent),["手機（A+P） 0900000001","市話（A+P） 070000001"]);
+ for(const badge of contacts.children)await badge.emit("click");
+ await $("#reviewDetail").querySelector(".review-name-copy").emit("click");
+ assert.deepEqual(copied.slice(-3),["0900000001","070000001","P1\t合成病人\t0900000001"],"TEL badges and copied mobile must agree");
+ c.reviewData.patients[0]={...compact,records:[],basic_info_at:"updated",phone:"0900-000-003",basic_phone_kind:"mobile",ap_phones:{landline:apPhones.landline}};
+ c.renderReviewDetail();contacts=$("#reviewDetail").querySelector(".review-contact-info");
+ assert.deepEqual(contacts.children.map(child=>child.textContent),["手機 0900-000-003","市話（A+P） 070000001"]);
+ await $("#reviewDetail").querySelector(".review-name-copy").emit("click");
+ assert.equal(copied.at(-1),"P1\t合成病人\t0900-000-003","updated hospital number did not replace the old copied mobile");
+ c.reviewPatient="P2";c.reviewData.patients[0]={mrn:"P2",name:"另一位合成病人",records:[],ap_phones:{landline:"070000002"}};
+ c.renderReviewDetail();contacts=$("#reviewDetail").querySelector(".review-contact-info");
+ assert.deepEqual(contacts.children.map(child=>child.textContent),["市話（A+P） 070000002"]);
+ await $("#reviewDetail").querySelector(".review-name-copy").emit("click");
+ assert.equal(copied.at(-1),"P2\t另一位合成病人\t","landline or previous patient's number leaked into the mobile column");
+ c.reviewPatient="P1";c.reviewData.patients[0]={...compact,records:[],ap_phones:apPhones};c.renderReviewDetail();
+ assert.equal(calls.length,0,"displaying and copying TEL should not request a profile");
  assert.deepEqual(historyActions,[],"rendering or copying a patient automatically opened clinical history");
  for(const [label,resource] of [["歷年數值類報告","numeric"],["歷年醫囑清單","orders"]]){
   const action=$("#reviewDetail").querySelectorAll("button").find(button=>button.textContent===label);

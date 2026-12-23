@@ -31,16 +31,34 @@ class Tag:
 
 Category = Tag  # v2 configuration/API compatibility
 
-FOLLOWUP_TAG = Tag("followup", "追蹤", ("# FU",), scope="all")
+FOLLOWUP_TAG = Tag("followup", "追蹤", ("#FU", "# FU"), scope="all")
 
 DEFAULT_TAGS = (
-    Tag("surgery", "手術", ("# Arrange",), "surgery", "ap"),
-    Tag("review", "審查", ("# APPLY",), scope="ap"),
+    Tag("surgery", "手術", ("#OP", "# OP"), "surgery", "ap"),
+    Tag("review", "審查", ("#APPLY", "# APPLY"), scope="ap"),
     FOLLOWUP_TAG,
+    Tag("ivi", "IVI", ("#IVI", "# IVI")),
+    Tag("unknown", "Unknown", ("#",)),
 )
 
 
 DEFAULT_CATEGORIES = DEFAULT_TAGS
+
+
+def upgrade_review_tags(tags):
+    """Update only the old built-in keywords, keeping scope, custom rules and manual tag IDs."""
+    previous = {"surgery": ("# Arrange",), "review": ("# APPLY",), "followup": ("# FU",)}
+    defaults = {tag.id: tag for tag in DEFAULT_TAGS}
+    updated = []
+    for tag in tags:
+        if tag.keywords == previous.get(tag.id):
+            tag = Tag(tag.id, tag.name, defaults[tag.id].keywords, tag.parser, tag.scope)
+        updated.append(tag)
+    for key in ("ivi", "unknown"):
+        new = defaults[key]
+        if not any(tag.id == key or tag.name.casefold() == new.name.casefold() for tag in updated):
+            updated.append(new)
+    return tuple(updated)
 
 
 def tags_from(values) -> tuple[Tag, ...]:

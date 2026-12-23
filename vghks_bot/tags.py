@@ -1,27 +1,65 @@
-"""Literal tags in the full SOAP or an explicitly identified SDK section."""
+"""Review markers and literal user rules in the original SOAP or an SDK section."""
 from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from functools import lru_cache
 
 from .settings import Settings
 from .soap_data import SCOPE_LABELS, scope_sources, scope_status
 from .surgery import parse_surgery
 
 SECTION = re.compile(r"(?im)^(?:[SOAP]|Subjective|Objective|Assessment|Plan|主訴|診斷|計畫)\s*[:：]")
+MARKERS = {"surgery": "OP", "review": "APPLY", "followup": "FU", "ivi": "IVI"}
+UNKNOWN_LINE = re.compile(
+    r"(?im)^[ \t　]*(?:(?:A\+P|AP|[SOAP])[ \t　]*[:：][ \t　]*)?"
+    r"(?P<hash>[#＃])(?![ \t　]*[\d#＃])")
+NEXT_PARAGRAPH = re.compile(r"\n[ \t　]*(?:[#＃]|\r?\n)")
+
+
+@lru_cache(maxsize=128)
+def _rules(category):
+    # Older task snapshots and custom keywords retain literal matching. The
+    # built-in pair represents a single marker, with optional horizontal space.
+    token = MARKERS.get(category.id)
+    words = list(category.keywords)
+    patterns = []
+    if token and "#" + token in words and "# " + token in words:
+        words.remove("#" + token)
+        words.remove("# " + token)
+        # Match full-width letters in place so offsets still refer to the original text.
+        letters = "".join(f"[{letter}{chr(ord(letter) + 0xFEE0)}]" for letter in token)
+        boundary = r"(?=[\s:：]|$)" if token == "OP" else r"(?![a-z0-9_ａ-ｚ０-９＿])"
+        patterns.append((None, re.compile(r"(?<![#＃])[#＃][ \t　]*" + letters + boundary, re.I)))
+    for word in words:
+        if category.id != "unknown" or word != "#":
+            patterns.append((word, re.compile(re.escape(word), re.I)))
+    return tuple(patterns)
+
+
+def _occurrences(category, text, known):
+    for word, pattern in _rules(category):
+        for match in pattern.finditer(text):
+            yield match.start(), match.end(), word or match.group()
+    if category.id == "unknown" and "#" in category.keywords:
+        for match in UNKNOWN_LINE.finditer(text):
+            start = match.start("hash")
+            if not any(pattern.match(text, start) for pattern in known):
+                yield start, start + 1, match["hash"]
 
 
 def extract_tags(value: str | dict, settings: Settings) -> list[dict]:
     record = {"soap": value} if isinstance(value, str) else value
     full_text = record.get("soap", "")
     hits = {}
+    known = [pattern for tag in settings.categories for word, pattern in _rules(tag)
+             if word is None or word.startswith(("#", "＃"))]
     for category in settings.categories:
         for source in scope_sources(record, category.scope):
-            for keyword in category.keywords:
-                for found in re.finditer(re.escape(keyword), source["text"], re.IGNORECASE):
-                    key = (source["field"], source["index"], found.start(), category.id)
-                    if key not in hits or found.end() > hits[key][0]:
-                        hits[key] = (found.end(), category, keyword, source)
+            for start, end, keyword in _occurrences(category, source["text"], known):
+                key = (source["field"], source["index"], start, category.id)
+                if key not in hits or end > hits[key][0]:
+                    hits[key] = (end, category, keyword, source)
     headings = {}
     for (field, index, start, _), (_, _, _, source) in hits.items():
         if not source["text"][source["text"].rfind("\n", 0, start) + 1:start].strip():
@@ -34,7 +72,9 @@ def extract_tags(value: str | dict, settings: Settings) -> list[dict]:
         next_index = bisect_left(positions, keyword_end)
         end = positions[next_index] if next_index < len(positions) else len(text)
         tail = text[keyword_end:end]
-        breaks = [m.start() for m in (re.search(r"\n[ \t\r]*\n", tail), SECTION.search(tail)) if m]
+        # A following marker can have a different scope (e.g. OP in A+P and
+        # FU in full SOAP). Its date or TEL must not become part of this plan.
+        breaks = [m.start() for m in (NEXT_PARAGRAPH.search(tail), SECTION.search(tail)) if m]
         if breaks:
             end = keyword_end + min(breaks)
         excerpt = text[start:end].rstrip()
