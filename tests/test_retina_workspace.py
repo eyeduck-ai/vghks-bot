@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 import threading
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -13,41 +15,46 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
+import retina_demo as demo
 from vghks_sdk.models import PdfAttachmentRef
 
 from vghks_bot.bot import BotApplication
 from vghks_bot.bot_server import BotServer
 from vghks_bot.retina_case import EXAMS, all_images, default_period, project
-from vghks_bot.retina_download import demo
-from vghks_bot.retina_download.archive import checkpoints, encoded, export_zip
-from vghks_bot.retina_download.collect import Patient
+from vghks_bot.retina_download.archive import checkpoints, encoded
 from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_library import RetinaLibrary
-from vghks_bot.retina_offline import Offline, ViewerHandler
 from vghks_bot.retina_workbench import RetinaWorkbench
 from vghks_bot.selftest_bot import BotSyntheticSDK
-from vghks_bot.server import LocalServer
 from vghks_bot.settings import Settings
 
 SUBJECTS = ("DEMO1", "DEMO2", "DEMO3", "DEMO4")
-PREFIX = "/api/analysis/retina/"
 
 
 def _bundle(folder):
-    job = Job(folder, SUBJECTS, connector=demo.connect)
-    rows = []
-    with demo.connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache:
+    """Construct the historical four-slot ZIP layout solely from test records."""
+    job = Job(folder, SUBJECTS)
+    path = folder / "legacy.zip"
+    files, patients = {}, []
+    with (demo.connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache,
+          ZipFile(path, "w") as archive):
         for slot, mrn in enumerate(SUBJECTS, 1):
-            patient = Patient(job, sdk, cache, slot, mrn)
-            if slot > 2:
-                patient.skipped = True
-            else:
-                patient.scan()
-                patient.download(set(EXAMS) if slot == 1 else set())
-            rows.append(patient.result())
-        return export_zip(folder, cache.root, rows, EXAMS, demo=True)
+            row = demo.patient(job, sdk, cache, slot, mrn, selected=slot == 1, skipped=slot > 2)
+            name = f"patients/{slot:02}/patient.json"
+            payload = encoded(row)
+            archive.writestr(name, payload, compress_type=ZIP_DEFLATED)
+            files[name] = {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+            summary = {k: row[k] for k in ("mrn", "status", "counts", "date_range", "issues")}
+            patients.append({"path": name, **summary})
+            for item in row["files"]:
+                archive.write(cache.root / item["path"], item["path"])
+                files[item["path"]] = {"size": item["size"], "sha256": item["sha256"]}
+        manifest = {"format": "retina-offline-v1", "demo": True, "selected": list(EXAMS),
+                    "patients": patients, "files": files}
+        archive.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
+    return path
 
 
 def _changed_zip(src, dest, modify):
@@ -74,7 +81,7 @@ def _serve(server):
         thread.start()
 
         def request(path, data=None, *, auth=True, csrf=True):
-            headers = {}
+            headers = {"X-Database-Context": server.application.context_token}
             if auth:
                 headers["X-VGHKS-Session"] = server.application.session_token
             if csrf:
@@ -154,6 +161,54 @@ class RetinaWorkspaceTests(TestCase):
                 with self.assertRaises(ValueError):
                     self.library.import_zip(invalid)
                 self.assertEqual(self.library.members(), [])
+
+    def test_verify_command_is_read_only_and_only_prints_importable_count_or_fixed_error(self):
+        def run(*args):
+            return subprocess.run(
+                [sys.executable, "-B", "-X", "utf8", "-m", "vghks_bot.retina_download.archive", *args],
+                cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding="utf-8", timeout=30)
+
+        source = self.folder / "private-file.zip"
+        original = self.bundle.read_bytes()
+        source.write_bytes(original)
+        result = run("--verify", source)
+        self.assertEqual((result.returncode, result.stdout.strip(), result.stderr),
+                         (0, "IVI 資料包驗證通過，可匯入 2 人。", ""))
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(list(self.folder.iterdir()), [source])
+
+        # A correctly hashed ZIP must still fail on cross-patient attachments.
+        def foreign_attachment(rows):
+            rows[1]["orders"][0].update(selection="selected", report_status="ready",
+                                        attachments=[{**rows[0]["files"][0], "status": "ready"}])
+
+        _changed_zip(self.bundle, source, foreign_attachment)
+        for invalid in (source, self.folder / "missing-private-file.zip"):
+            result = run("--verify", invalid)
+            self.assertEqual((result.returncode, result.stdout, result.stderr.strip()),
+                             (1, "", "IVI 資料包驗證失敗。"))
+        result = run("--private-argument", source)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("private-argument", result.stderr)
+        self.assertNotIn(str(source), result.stderr)
+
+    def test_zip_limits_schema_and_damaged_attachment_are_rejected(self):
+        for limit in ("MAX_BUNDLE", "MAX_FILE"):
+            with self.subTest(limit=limit), patch("vghks_bot.retina_library." + limit, 1), self.assertRaises(ValueError):
+                self.library.import_zip(self.bundle)
+        with ZipFile(self.bundle) as archive:
+            files = {k: archive.read(k) for k in archive.namelist()}
+        image = next(name for name in files if name.endswith(".jpg"))
+        manifest = json.loads(files["manifest.json"])
+        invalid = self.folder / "corrupt.zip"
+        for change in ({"manifest.json": encoded({**manifest, "format": "glaucoma-offline-v1"})},
+                       {"../extra": b"not listed"}, {image: files[image][:-1] + b"!"}):
+            with ZipFile(invalid, "w") as archive:
+                for name, content in {**files, **change}.items():
+                    archive.writestr(name, content)
+            with self.assertRaises(ValueError):
+                self.library.import_zip(invalid)
+            self.assertEqual(self.library.members(), [])
 
     def test_edits_preserve_evidence_and_reject_stale_revision(self):
         self.library.import_zip(self.bundle)
@@ -589,27 +644,6 @@ class RetinaWorkspaceTests(TestCase):
             work.refresh(mrn, (day, day))
             self.assertEqual(len(list(all_images(work.library.read(mrn)))), 12)
 
-    def test_offline_viewer_session_import_and_asset_scope(self):
-        app = Offline(self.folder)
-        server = LocalServer(0, app)
-        server.RequestHandlerClass = ViewerHandler
-        with _serve(server) as request:
-            self.assertIn(b"moduleFrame", request("/")[1])
-            self.assertIn(b"retina.js", request("/tools?module=retina")[1])
-            self.assertEqual(request(PREFIX + "list", {}, auth=False)[0], 401)
-            self.assertEqual(request(PREFIX + "import", {}, csrf=False)[0], 403)
-            self.assertEqual(request(PREFIX + "import", b"not a bundle")[0], 400)
-            status, payload = request(PREFIX + "import", self.bundle.read_bytes())
-            self.assertEqual((status, json.loads(payload)["loaded"]), (200, ["DEMO1", "DEMO2"]))
-            self.assertEqual(request(PREFIX + "refresh", {"mrn": "DEMO1"})[0], 400)
-            self.assertEqual(request(PREFIX + "read", {"mrn": "DEMO3"})[0], 400)
-            chart = json.loads(request(PREFIX + "read", {"mrn": "DEMO1"})[1])
-            sha = next(all_images(chart))["asset"]
-            url = f"/api/analysis/asset?retina=1&id={sha}&mrn="
-            self.assertEqual(request(url + "DEMO1", auth=False)[0], 401)
-            self.assertEqual(request(url + "DEMO2")[0], 404)
-            self.assertEqual(hashlib.sha256(request(url + "DEMO1")[1]).hexdigest(), sha)
-
     def test_account_shell_and_read_only_boundary(self):
         app = BotApplication(Settings(), self.folder, BotSyntheticSDK)
         self.addCleanup(app.close)
@@ -622,12 +656,19 @@ class RetinaWorkspaceTests(TestCase):
             self.assertIn(b"retina.js", body)
             self.assertEqual(request(own + "retina/list", {}, auth=False)[0], 401)
             self.assertEqual(request(own + "retina/import", {}, csrf=False)[0], 403)
-            self.assertEqual(request(own + "retina/import", self.bundle.read_bytes())[0], 200)
+            self.assertEqual(request(own + "retina/import", b"not a bundle")[0], 400)
+            status, payload = request(own + "retina/import", self.bundle.read_bytes())
+            self.assertEqual((status, json.loads(payload)["loaded"]), (200, ["DEMO1", "DEMO2"]))
+            self.assertEqual(request(own + "retina/read", {"mrn": "DEMO3"})[0], 400)
             subject = {"mrn": "DEMO1"}
+            self.assertEqual(request(own + "retina/refresh", subject)[0], 400)
             chart = json.loads(request(own + "retina/read", subject)[1])
             sha = next(all_images(chart))["asset"]
             asset = f"asset?retina=1&id={sha}&mrn=DEMO1"
-            self.assertEqual(request(own + asset)[0], 200)
+            self.assertEqual(request(own + asset, auth=False)[0], 401)
+            self.assertEqual(request(own + asset.replace("DEMO1", "DEMO2"))[0], 404)
+            status, data = request(own + asset)
+            self.assertEqual((status, hashlib.sha256(data).hexdigest()), (200, sha))
             self.assertEqual(request(other + asset)[0], 404)
             self.assertEqual(request(other + "retina/read", subject)[0], 400)
             with patch.object(app, "read_only", True):

@@ -1,1 +1,1 @@
-"""Standalone, patient-scoped collection for offline retina development."""
+"""Patient-scoped IVI collection for the signed-in workspace."""

@@ -1,10 +1,22 @@
-"""Synthetic SDK responses for the standalone downloader. No hospital connection."""
+"""Synthetic SDK and patient rows shared by the IVI integration tests."""
 from base64 import b64decode
 from contextlib import nullcontext
 from datetime import date
 from types import SimpleNamespace
 
 from vghks_sdk import models as m
+
+from vghks_bot.retina_case import EXAMS
+from vghks_bot.retina_download.archive import filtered
+from vghks_bot.retina_download.collect import Patient, _case_payload, _eye_cases, _history
+from vghks_bot.retina_download.orders import collect_orders, scan_orders
+from vghks_bot.retina_download.special import (
+    collect_surgery,
+    project_reviews,
+    validate_review_detail,
+    validate_review_index,
+    validate_review_orders,
+)
 
 _FIRST = date(2025, 1, 14)
 _FOLLOWUP = date(2025, 2, 25)
@@ -97,3 +109,27 @@ def connect(login, controller):
     auth = SimpleNamespace(check=lambda only: m.AuthCheckReport(1, "demo", "", "OK", ()))
     sdk = SimpleNamespace(auth=auth, records=records, orders=orders, reviews=_retina_reviews(controller.mrns))
     return nullcontext(sdk)
+
+
+def patient(job, sdk, cache, slot, mrn, *, selected=True, skipped=False):
+    """Build a v1 row from the same synthetic SDK records as the live queue tests."""
+    if skipped:
+        return {"mrn": mrn, "status": "skipped", "issues": [], "date_range": [],
+                "counts": {}, "files": []}
+    ctx = Patient(job, sdk, cache, slot, mrn)
+    visits = ctx.verify()
+    ctx.cases = _eye_cases(visits)
+    ctx.payload["visits"] = [
+        {"visit": m.to_jsonable(case), "soap": _case_payload(ctx, case, "soap"),
+         "numeric": _case_payload(ctx, case, "numeric")} for case in ctx.cases
+    ]
+    ctx.payload["numeric_history"] = _history(ctx)
+    ctx.payload["surgery"] = collect_surgery(ctx)
+    orders = scan_orders(ctx, visits, ctx.cases)
+    ctx.payload["orders"] = collect_orders(ctx, orders, set(EXAMS) if selected else set())
+    reviews = sdk.reviews
+    index = validate_review_index(reviews.get_cases(m.ReviewCaseFilter(mrn=mrn)), mrn)
+    ctx.payload["reviews"] = project_reviews(
+        index, lambda ref, eye: validate_review_orders(reviews.get_orders(ref), mrn, ref, eye),
+        lambda ref: validate_review_detail(reviews.get_case(ref), mrn, ref))
+    return filtered(ctx.result(), export=True)

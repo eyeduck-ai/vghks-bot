@@ -9,7 +9,7 @@ from copy import copy
 from bs4 import BeautifulSoup
 from vghks_sdk.adapters.prq import PrqAdapter
 from vghks_sdk.models import BinaryAsset, PdfAttachmentRef, SurgeryHistoryFilter, to_jsonable
-from vghks_sdk.models.review import ReviewCaseFilter, ReviewCaseRef
+from vghks_sdk.models.review import ReviewCaseRef
 from vghks_sdk.parsing.assets import parse_binary_asset
 from vghks_sdk.parsing.common import normalize_inline_text
 from vghks_sdk.services.records import RecordsService
@@ -222,24 +222,6 @@ def validate_review_orders(part, mrn, ref, known_eye):
 def validate_review_detail(case, mrn, ref):
     _verify_review(case, mrn, ref)
     return to_jsonable(case)
-
-
-def collect_reviews(ctx):
-    """Retrieve PCK cases via PatNo alone, then follow validated application IDs."""
-    if not ctx.ensure("review"):
-        return _result()
-    index = ctx.read("review_index", "all", lambda: validate_review_index(
-        ctx.sdk.reviews.get_cases(ReviewCaseFilter(mrn=ctx.mrn)), ctx.mrn))
-
-    def orders(ref, known_eye):
-        return ctx.read("review_orders", [ref.apply_seq, known_eye], lambda: validate_review_orders(
-            ctx.sdk.reviews.get_orders(ref), ctx.mrn, ref, known_eye))
-
-    def detail(ref):
-        return ctx.read("review_detail", ref.apply_seq, lambda: validate_review_detail(
-            ctx.sdk.reviews.get_case(ref), ctx.mrn, ref))
-
-    return project_reviews(index, orders, detail)
 
 
 def project_reviews(index, read_orders, read_detail):

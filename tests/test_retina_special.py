@@ -17,7 +17,13 @@ from vghks_sdk.models.review import ReviewCase, ReviewCasePart, ReviewCaseRef
 from vghks_sdk.services.records import RecordsService
 
 from vghks_bot.retina_download.orders import attachment_key
-from vghks_bot.retina_download.special import collect_reviews, collect_surgery
+from vghks_bot.retina_download.special import (
+    collect_surgery,
+    project_reviews,
+    validate_review_detail,
+    validate_review_index,
+    validate_review_orders,
+)
 
 MRN = "TEST001"
 PDF = BinaryAsset(b"%PDF-1.4\nsynthetic\n%%EOF", "application/pdf")
@@ -41,8 +47,7 @@ class Context:
     mrn = MRN
 
     def __init__(self):
-        self.sdk = SimpleNamespace(reviews=Mock(), records=Mock())
-        self.ensure = Mock(return_value=True)
+        self.sdk = SimpleNamespace(records=Mock())
         self.issue = Mock()
         self.cache = {}
         self.failures = []
@@ -147,53 +152,44 @@ class SurgeryTests(unittest.TestCase):
 
 
 class ReviewTests(unittest.TestCase):
-    def test_exact_patient_filter_includes_drug_matches_and_uncertain_eye_cases(self):
-        ctx = Context()
-        service = ctx.sdk.reviews
+    def test_projection_includes_drug_matches_and_uncertain_eye_cases(self):
         cases = [review("1"), review("2", department="X"), review("3", department="Y")]
-        service.get_cases.return_value = cases
+        index = validate_review_index(cases, MRN)
         names = {"1": "待核對", "2": "8mg/0.07ml_EYLEA inj_Aflibercept", "3": "其他藥品"}
-        service.get_orders.side_effect = lambda ref: orders(ref, names[ref.apply_seq])
-        service.get_case.side_effect = lambda ref: review(ref.apply_seq, text="合成決議")
-        result = collect_reviews(ctx)
-        ctx.ensure.assert_called_once_with("review")
-        self.assertEqual(service.get_cases.call_args.args[0].to_form(), {"PatNo": MRN})
+
+        def read_orders(ref, known_eye):
+            result = validate_review_orders(orders(ref, names[ref.apply_seq]), MRN, ref, known_eye)
+            if ref.apply_seq == "3":
+                self.assertIsNone(result["orders"])
+            return result
+
+        detail = Mock(side_effect=lambda ref: validate_review_detail(
+            review(ref.apply_seq, text="合成決議"), MRN, ref))
+        result = project_reviews(index, read_orders, detail)
         self.assertEqual(result["status"], "complete")
-        self.assertEqual([r["category"] for r in result["records"]],
-                         ["ophthalmology", "ivi_candidate"])
-        self.assertEqual(service.get_case.call_count, 2)
+        self.assertEqual([r["category"] for r in result["records"]], ["ophthalmology", "ivi_candidate"])
+        self.assertEqual(detail.call_count, 2)
         drug = result["records"][1]
         self.assertEqual(drug["orders"]["rows"][0]["OrderName"], names["2"])
         self.assertEqual(drug["case"]["review_label"], "部分同意")
         self.assertEqual(drug["detail"]["fields"]["Decision"], "合成決議")
-        self.assertNotIn(names["3"], json.dumps(list(ctx.cache.values()), ensure_ascii=False))
-        self.assertEqual(collect_reviews(ctx), result)
-        self.assertEqual(service.get_orders.call_count, 3)
+        self.assertNotIn(names["3"], json.dumps(result, ensure_ascii=False))
 
-    def test_unavailable_auth_or_foreign_case_stops_followup_requests(self):
-        ctx = Context()
-        ctx.ensure.return_value = False
-        self.assertEqual(collect_reviews(ctx)["status"], "unavailable")
-        ctx.sdk.reviews.get_cases.assert_not_called()
-        ctx.ensure.return_value = True
-        ctx.sdk.reviews.get_cases.return_value = [review("1", mrn="OTHER")]
-        self.assertEqual(collect_reviews(ctx)["status"], "unavailable")
-        ctx.sdk.reviews.get_orders.assert_not_called()
-        ctx.sdk.reviews.get_case.assert_not_called()
-        self.assertFalse(ctx.cache)
+    def test_unavailable_index_or_foreign_patient_stops_followup_requests(self):
+        followup = Mock()
+        self.assertEqual(project_reviews(None, followup, followup)["status"], "unavailable")
+        followup.assert_not_called()
+        with self.assertRaises(ValueError):
+            validate_review_index([review("1", mrn="OTHER")], MRN)
 
     def test_mismatched_application_or_patient_rejected_before_caching(self):
-        ctx = Context()
-        service = ctx.sdk.reviews
-        service.get_cases.return_value = [review("1")]
-        service.get_orders.return_value = orders(ReviewCaseRef("1"), "Vabysmo", PatNo="OTHER")
-        service.get_case.return_value = review("99")
-        result = collect_reviews(ctx)
+        ref = ReviewCaseRef("1")
+        with self.assertRaises(ValueError):
+            validate_review_orders(orders(ref, "Vabysmo", PatNo="OTHER"), MRN, ref, True)
+        with self.assertRaises(ValueError):
+            validate_review_detail(review("99"), MRN, ref)
+        index = validate_review_index([review("1")], MRN)
+        result = project_reviews(index, lambda *_: None, lambda *_: None)
         self.assertEqual(result["status"], "partial")
         self.assertIsNone(result["records"][0]["detail"])
         self.assertIsNone(result["records"][0]["orders"])
-        self.assertEqual(ctx.failures, ["review_orders", "review_detail"])
-        service.get_orders.return_value = orders(ReviewCaseRef("1"), "Ozurdex Intravitreal Implant")
-        service.get_case.return_value = review("1")
-        self.assertEqual(collect_reviews(ctx)["status"], "complete")
-        service.get_cases.assert_called_once()

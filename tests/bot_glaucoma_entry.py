@@ -70,9 +70,9 @@ def check_capture(find, screenshot):
 
 
 def fixture():
+    import retina_demo as demo
     from vghks_sdk import models as m
 
-    from vghks_bot.retina_download import demo
     from vghks_bot.selftest_bot import BotSyntheticSDK
     from vghks_bot.settings import today
 

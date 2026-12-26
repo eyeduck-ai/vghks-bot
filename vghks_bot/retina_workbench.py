@@ -1,4 +1,4 @@
-"""Account-local retina workspace, shared by the main app and the offline viewer."""
+"""Account-local IVI analysis, clinical acquisition and legacy ZIP import."""
 from __future__ import annotations
 
 import re
@@ -382,7 +382,7 @@ class RetinaWorkbench:
         length = int(request.headers.get("Content-Length", "0"))
         if (request.headers.get_content_type() != "application/zip" or request.headers.get("Transfer-Encoding")
                 or not 0 < length <= MAX_BUNDLE):
-            raise ValueError("請選擇不超過 8 GiB 的下載器 ZIP。")
+            raise ValueError("請選擇不超過 8 GiB 的舊版 IVI ZIP。")
         request._body_consumed = True
         with self.lock:
             if self.busy():

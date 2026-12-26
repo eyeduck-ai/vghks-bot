@@ -49,7 +49,7 @@ def _restore(ref, data):
 
 
 def _asset(ctx, info, mime):
-    # Recheck the bytes actually handed off to the portable archive, including the
+    # Recheck the bytes actually handed off to the IVI workbench, including the
     # case where a cache file was deleted or replaced after the shared lookup.
     path, actual = ctx.resources.app.analysis.store.asset(info["digest"])
     if info["mime"] != mime or actual != mime:

@@ -2,8 +2,8 @@
 
     python -B tests/bot_retina_entry.py [--browser-python python] [--preview-dir folder]
 
-Both temporary servers use synthetic data. Edge can only access the current
-loopback server. Optional previews contain only those synthetic examples.
+Edge can only access the temporary loopback server. Optional previews contain
+only the synthetic data used by this test.
 """
 from __future__ import annotations
 
@@ -28,19 +28,17 @@ from bot_sidebar_entry import (
     NAVY,
     check_current_patient,
     check_navigation,
-    check_toggle_contrast,
 )
 
 FIRST, SECOND = "00000001", "00000002"
 
 
 def prepare(app, folder):
+    import retina_demo as demo
     from vghks_sdk.models import NumericHistoryReport
 
-    from vghks_bot.retina_case import EXAMS, all_images
-    from vghks_bot.retina_download import demo
-    from vghks_bot.retina_download.archive import checkpoints, export_zip, filtered
-    from vghks_bot.retina_download.collect import Patient
+    from vghks_bot.retina_case import all_images
+    from vghks_bot.retina_download.archive import checkpoints
     from vghks_bot.retina_download.job import Job
 
     key = app.login({"username": "TEST", "password": "synthetic", "remember": True})["account"]["id"]
@@ -52,8 +50,8 @@ def prepare(app, folder):
     work.review.db.save("draft", {"id": "current", "manual": profiles})
     work.review.save_set({"name": "合成清單", "mrns": FIRST + "\n" + SECOND})
 
-    # Seed only the second person's images. The first should have no local timeline.
-    job = Job(folder, [FIRST, SECOND, "DEMO3", "DEMO4"], connector=demo.connect)
+    # Only the second person in the cohort has a local timeline.
+    job = Job(folder, [FIRST, SECOND, "DEMO3"])
     library = work.retina.library
     with demo.connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache:
         # A broad VA index and cumulative SOAP can reach beyond the two recent visits.
@@ -63,26 +61,14 @@ def prepare(app, folder):
             mrn, demo._tables(old_va, demo._FIRST, demo._FOLLOWUP))
         sdk.records.get_soap = lambda case: replace(
             demo._soap(case), subjective=f"s/p IVI-V OD {old_ivi:%Y%m%d}, {demo._FIRST:%Y%m%d}")
-        rows = []
-        for i, mrn in enumerate(job.mrns, 1):
-            patient = Patient(job, sdk, cache, i, mrn)
-            if i <= 2:
-                patient.scan()
-                patient.download(set(EXAMS))
-            else:
-                patient.skipped = True
-            rows.append(patient.result())
-        bundle = export_zip(folder, cache.root, rows, EXAMS, demo=True)
-        library.save_live(filtered(rows[1], export=True), cache.root)
-        # An existing local archive outside the transferred cohort is still readable.
-        local = Patient(job, sdk, cache, 3, job.mrns[2])
-        local.collect_default()
-        library.save_live(filtered(local.result(), export=True), cache.root)
+        # One saved patient is outside the selected cohort, for local-only access.
+        for slot, mrn in enumerate((SECOND, "DEMO3"), 2):
+            library.save_live(demo.patient(job, sdk, cache, slot, mrn), cache.root)
     chart = library.read(SECOND)
     for index, image in enumerate(all_images(chart)):
         chart = library.annotate(SECOND, chart["version"], {
             "kind": "image", "id": image["id"], "eye": ("OD", "OS")[index % 2]})
-    return key, bundle
+    return key
 
 
 def patient(frame, mrn):
@@ -724,7 +710,7 @@ def check_frame(page, key, selected, queue, preview=None):
     expect(frame.locator("#r-refresh")).to_be_visible()
     expect(frame.locator("#r-today")).to_have_text("更新最近就診")
     expect(frame.locator("#r-today")).to_have_attribute("title", "優先更新最近一次眼科就診至今的醫囑影像與數值")
-    expect(frame.locator("#r-import, #r-zip, #r-blank, #r-open")).to_have_count(0)
+    expect(frame.locator('#r-header input[type="file"]')).to_have_count(0)
     if selected[0] == FIRST:
         expect(frame.locator(".rt-day")).to_have_count(0)
         expect(picker).to_contain_text("合成病人1")
@@ -738,6 +724,12 @@ def check_frame(page, key, selected, queue, preview=None):
         expect(picker.get_by_role("status")).to_have_text("已複製病歷號")
         assert picker.evaluate("() => window.copiedMrn") == FIRST
         expect(copy).to_be_focused()
+        picker.evaluate("""() => {Object.defineProperty(navigator, 'clipboard', {configurable:true, value:null});}""")
+        copy.click()
+        fallback = picker.get_by_role("textbox", name="病歷號，請手動複製")
+        expect(fallback).to_have_value(FIRST)
+        expect(fallback).to_be_focused()
+        assert fallback.evaluate("el => el.readOnly && !el.selectionStart && el.selectionEnd===el.value.length")
         frame.locator("#r-search").fill("合成病人2")
         expect(frame.locator("#r-rows button")).to_have_count(1)
         frame.locator("#r-search").fill("")
@@ -745,11 +737,17 @@ def check_frame(page, key, selected, queue, preview=None):
         calls = queue.calls.copy()
         frame.locator("#r-local").click()
         patient(frame, "DEMO3").click()
+        expect(fallback).to_have_count(0)
         expect(picker).to_contain_text("DEMO3")
         expect(picker).to_contain_text("年齡 未提供")
         expect(picker).to_contain_text("性別 未提供")
         expect(frame.locator("#r-refresh")).to_be_hidden()
         expect(frame.locator("#r-today")).to_be_hidden()
+        expect(frame.locator("#r-patient-actions")).to_be_hidden()
+        expect(frame.locator(".rt-day")).to_have_count(2)
+        with page.expect_response("**/analysis/retina/analyze") as extracted:
+            frame.get_by_role("button", name="數據擷取", exact=True).click()
+        assert extracted.value.ok and extracted.value.request.post_data_json["mrn"] == "DEMO3"
         assert queue.calls == calls
         frame.locator("#r-cohort").click()
         with page.expect_response(queue.url + "queue"):
@@ -771,13 +769,12 @@ def check_frame(page, key, selected, queue, preview=None):
     return iframe
 
 
-def check_layout(page, iframe, mode, preview):
+def check_layout(page, iframe, preview):
     from playwright.sync_api import expect
 
     frame = page.frame_locator("#moduleFrame")
     # Match the pointer type to the viewport without replacing the live workspace.
     touch = page.context.new_cdp_session(page)
-    sizes = []
     for width, height in ((1440, 900), (1280, 720), (1024, 768), (390, 844)):
         touch.send("Emulation.setTouchEmulationEnabled", {"enabled": width == 390})
         page.set_viewport_size({"width": width, "height": height})
@@ -797,23 +794,20 @@ def check_layout(page, iframe, mode, preview):
                 innerOverflow: doc.documentElement.scrollWidth-node.clientWidth,
                 timelineScroll: scroll.scrollWidth-scroll.clientWidth};
         }""")
-        print(f"{mode} {width}x{height} {box}", flush=True)
+        print(f"bot {width}x{height} {box}", flush=True)
         assert box["width"] >= min(width * .65, 640) and box["height"] > 230
         assert box["outerOverflow"] <= 1 and box["innerOverflow"] <= 1
         assert box["timelineScroll"] > 0
         if width >= 1280:
-            assert frame.locator("#r-patients").bounding_box()["width"] <= (160 if mode == "bot" else 138)
+            assert frame.locator("#r-patients").bounding_box()["width"] <= 160
             assert frame.locator(".rt-navigate").bounding_box()["width"] <= 134
             if width == 1440:
                 # The narrower patient list and dates must benefit both OCT eyes.
                 for side in ("OD", "OS"):
                     photo = frame.locator(f'.rt-exam[data-eye="{side}"] .rt-view').first
                     assert photo.bounding_box()["width"] >= 410
-        # Narrow navigation flows above the frame and has fewer offline actions.
-        sizes.append((box["x"], box["y"] if width > 780 else 0, box["width"], box["height"],
-                      box["timelineScroll"]))
         if preview and width in {1440, 390}:
-            page.screenshot(path=preview / f"ivi-{mode}-{width}.png", full_page=width == 390)
+            page.screenshot(path=preview / f"ivi-bot-{width}.png", full_page=width == 390)
         if width == 390:
             frame.get_by_role("tab", name="趨勢圖").click()
             presets = frame.get_by_role("group", name="趨勢圖顯示區間")
@@ -833,7 +827,7 @@ def check_layout(page, iframe, mode, preview):
             assert frame.locator(".rt-trends").evaluate("""el => el.scrollWidth <= el.clientWidth + 1 &&
                 document.documentElement.scrollWidth <= innerWidth + 1""")
             if preview:
-                page.screenshot(path=preview / f"ivi-{mode}-trend-{width}.png")
+                page.screenshot(path=preview / f"ivi-bot-trend-{width}.png")
             frame.locator(".rt-range-applied span").tap()
             expect(tip).to_be_hidden()
             edge.tap()
@@ -851,106 +845,25 @@ def check_layout(page, iframe, mode, preview):
             expect(settings).to_be_visible()
             assert settings.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.offsetWidth <= innerWidth")
             toggle.click()
-            if mode == "bot":
-                frame.locator("#r-refresh").click()
-                dialog = frame.locator("#r-range")
-                expect(dialog).to_be_visible()
-                assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
-                dialog.locator("#r-range-close").click()
-                expect(dialog).to_be_hidden()
+            frame.locator("#r-refresh").click()
+            dialog = frame.locator("#r-range")
+            expect(dialog).to_be_visible()
+            assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
+            dialog.locator("#r-range-close").click()
+            expect(dialog).to_be_hidden()
             frame.locator("#r-name").click()
             expect(patient(frame, SECOND)).to_be_focused()
             patient(frame, SECOND).click()
             expect(frame.locator("#r-patients")).to_be_hidden()
             expect(frame.locator("#r-patient")).to_contain_text(SECOND)
     touch.detach()
-    return sizes
-
-
-def check_offline(page, origin, bundle, preview, bot_sizes):
-    from playwright.sync_api import expect
-
-    expect(page.locator("#toolWorkspaceLabel")).to_have_text("IVI 分析")
-    expect(page.locator("#featureSidebar [data-tool]")).to_have_text("IVI 分析")
-    expect(page.locator("#sidebarAccount, [data-page]")).to_have_count(0)
-    iframe = page.locator("#moduleFrame")
-    expect(iframe).to_have_attribute("src", "/tools?module=retina")
-    frame = page.frame_locator("#moduleFrame")
-    expect(frame.locator("#r-blank")).to_be_visible()
-    check_navigation(page, "retina")
-    expect(frame.locator("body")).to_have_css("background-color", CANVAS)
-    expect(frame.locator("#r-open")).to_be_enabled()
-    expect(frame.locator("#r-import")).to_be_enabled()
-    expect(frame.locator("#r-queue")).to_be_hidden()
-    assert page.url == origin + "/"
-    expect(frame.locator("#r-refresh")).to_be_hidden()
-    expect(frame.locator("#r-close")).to_be_hidden()
-    with page.expect_file_chooser() as chooser:
-        page.locator("#openArchive").click()
-    chooser.value.set_files(bundle)
-    picker = frame.locator("#r-patient")
-    expect(picker).to_contain_text(FIRST)
-    expect(frame.locator("#r-alert")).to_contain_text("按「數據擷取」")
-    expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
-    picker.evaluate("""() => {Object.defineProperty(navigator, 'clipboard', {configurable:true, value:null});}""")
-    picker.get_by_role("button", name=f"複製病歷號 {FIRST}").click()
-    fallback = picker.get_by_role("textbox", name="病歷號，請手動複製")
-    expect(fallback).to_have_value(FIRST)
-    expect(fallback).to_be_focused()
-    assert fallback.evaluate("el => el.readOnly && !el.selectionStart && el.selectionEnd===el.value.length")
-    frame.locator("#r-toggle").click()
-    page.locator("#toolEditSetup").click()
-    expect(patient(frame, FIRST)).to_be_focused()
-    patient(frame, SECOND).click()
-    expect(fallback).to_have_count(0)
-    expect(picker.get_by_role("button", name=f"複製病歷號 {SECOND}")).to_be_visible()
-    expect(frame.locator(".rt-day")).to_have_count(2)
-    # In standalone mode import and patient selection still leave extraction to an explicit action.
-    expect(frame.locator('.rt-column-head[data-eye="OD"]')).to_have_count(0)
-    with page.expect_response("**/analysis/retina/analyze") as extracted:
-        frame.get_by_role("button", name="數據擷取", exact=True).click()
-    assert extracted.value.ok and extracted.value.request.post_data_json["mrn"] == SECOND
-    expect(frame.locator('.rt-column-head[data-eye="OD"]').first).to_be_visible()
-    expect(frame.locator('.rt-column-head[data-eye="OS"]').first).to_be_visible()
-    patient(frame, FIRST).click()
-    expect(frame.locator('.rt-column-head[data-eye="OD"]')).to_have_count(0)
-    patient(frame, SECOND).click()
-    expect(frame.locator('.rt-column-head[data-eye="OD"]').first).to_be_visible()
-    for name in ("趨勢圖", "影像時間軸"):
-        tab = frame.get_by_role("tab", name=name, exact=True)
-        tab.click()
-        expect(tab).to_have_attribute("aria-selected", "true")
-    expect(frame.locator(".rt-day").first).to_be_visible()
-    expect(frame.locator("#r-refresh")).to_be_hidden()
-    expect(frame.locator("#r-today")).to_be_hidden()
-    expect(frame.locator("#r-patient-actions")).to_be_hidden()
-    expect(frame.locator("#r-rows input[data-handoff-mrn]")).to_have_count(0)
-    check_display_range(page, frame)
-    frame.get_by_role("button", name="事審記錄").click()
-    expect(frame.locator(".rt-review-modal")).to_be_visible()
-    expect(frame.locator(".rt-review-state")).to_have_count(0)
-    frame.locator(".rt-review-modal .rt-close").click()
-    sizes = check_layout(page, iframe, "offline", preview)
-    for actual, expected in zip(sizes, bot_sizes, strict=True):
-        assert all(abs(a - b) < 4 for a, b in zip(actual, expected, strict=True)), (actual, expected)
-    page.locator("#sidebarCollapse").click()
-    expect(page.locator("#featureSidebar")).to_be_hidden()
-    expect(picker).to_contain_text(SECOND)
-    page.reload()
-    expect(frame.locator(".rt-day")).to_have_count(2)
-    expect(page.locator("#sidebarExpand")).to_be_visible()
-    check_toggle_contrast(page.locator("#sidebarExpand"))
-    page.locator("#sidebarExpand").click()
-    check_navigation(page, "retina")
-    page.locator("#exit").click()
-    expect(page.locator("body")).to_have_text("IVI 分析已結束。可以關閉此分頁。")
 
 
 def browser_test(preview):
     from playwright.sync_api import expect, sync_playwright
 
-    origin, token, key, viewer, offline_token, bundle = json.load(sys.stdin)
-    assert all(urlsplit(url).hostname == "127.0.0.1" for url in (origin, viewer))
+    origin, token, key = json.load(sys.stdin)
+    assert urlsplit(origin).hostname == "127.0.0.1"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge", headless=True)
         try:
@@ -994,7 +907,7 @@ def browser_test(preview):
             page.locator('[data-use-tool="retina"]').click()
             iframe = check_frame(page, key, [SECOND], queue)
             check_startup(page, iframe, queue)
-            sizes = check_layout(page, iframe, "bot", preview)
+            check_layout(page, iframe, preview)
             # The review handoff must open the same viewer focused on the transferred patient.
             page.set_viewport_size({"width": 1440, "height": 900})
             page.locator('[data-page="patients"]').click()
@@ -1051,30 +964,13 @@ def browser_test(preview):
                 assert json.loads(exported.read("summary.json"))["days"] == 30
                 assert set(exported.namelist()) == {"summary.json", "counts.csv", "timings.csv", "README.txt"}
                 assert all(SECOND.encode() not in exported.read(name) for name in exported.namelist())
-            page.goto("about:blank")
-            page.route(queue.url + "queue", queue.command)
-            page.route(queue.url + "reviews*", queue.reviews)
-            lookups = queue.review_calls.copy()
-            origin = viewer
-            root = page.goto(origin + "/#" + offline_token)
-            assert root.headers["x-frame-options"] == "DENY"
-            assert "frame-ancestors 'none'" in root.headers["content-security-policy"]
-            child = page.request.get(origin + "/tools?module=retina")
-            assert child.headers["x-frame-options"] == "SAMEORIGIN"
-            assert "frame-ancestors 'self'" in child.headers["content-security-policy"]
-            for path in ("/bot.js", "/tools?module=cataract", "/tools?module=retina&account=" + key):
-                assert page.request.get(origin + path).status == 404
             assert SECOND in auto and "DEMO3" not in auto
-            main_captures = auto.copy()
-            check_offline(page, origin, bundle, preview, sizes)
-            assert auto == main_captures
-            assert extractions == [SECOND]
+            assert extractions == ["DEMO3"]
             assert queue.calls == calls
-            assert queue.review_calls == lookups
             assert not errors, errors
         finally:
             browser.close()
-    print("PASS: IVI queue, progressive updates, reviews, access, draft safety, tool handoffs and offline import")
+    print("PASS: IVI queue, progressive updates, reviews, access, local data, draft safety and tool handoffs")
 
 
 def main():
@@ -1086,14 +982,12 @@ def main():
     if args.browser:
         return browser_test(args.preview_dir)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import retina_demo as demo
     from vghks_sdk.models.review import ReviewCase, ReviewCaseRef
 
     from vghks_bot.bot import BotApplication
     from vghks_bot.bot_server import BotServer
-    from vghks_bot.retina_download import demo
-    from vghks_bot.retina_offline import Offline, ViewerHandler
     from vghks_bot.selftest_bot import BotSyntheticSDK
-    from vghks_bot.server import LocalServer
     from vghks_bot.settings import Settings, today
 
     class SyntheticIviSDK(BotSyntheticSDK):
@@ -1111,28 +1005,20 @@ def main():
           patch("vghks_bot.retina_vision.analyze", side_effect=synthetic_eye)):
         app = BotApplication(Settings(), Path(tmp) / "app", SyntheticIviSDK)
         try:
-            key, bundle = prepare(app, Path(tmp) / "mock")
-            offline = Offline(Path(tmp) / "offline")
-            with BotServer(0, app) as server, LocalServer(0, offline) as viewer:
-                viewer.RequestHandlerClass = ViewerHandler
-                threads = [threading.Thread(target=s.serve_forever, args=(.05,), daemon=True)
-                           for s in (server, viewer)]
-                for thread in threads:
-                    thread.start()
+            key = prepare(app, Path(tmp) / "mock")
+            with BotServer(0, app) as server:
+                thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+                thread.start()
                 try:
                     cmd = [args.browser_python, "-B", __file__, "--browser"]
                     if args.preview_dir:
                         cmd.extend(["--preview-dir", str(args.preview_dir)])
-                    values = [server.origin, app.launch_token, key, viewer.origin, offline.launch_token, str(bundle)]
+                    values = [server.origin, app.launch_token, key]
                     subprocess.run(cmd, check=True, input=json.dumps(values), text=True, timeout=80)
                     connect.assert_called_once()
-                    assert offline.stopped.is_set()
                 finally:
                     server.shutdown()
-                    viewer.shutdown()
-                    offline.retina.stop(wait=True)
-                    for thread in threads:
-                        thread.join(5)
+                    thread.join(5)
         finally:
             app.close()
 

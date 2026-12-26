@@ -91,15 +91,6 @@ class SharedOrdersTest(unittest.TestCase):
         self.assertEqual(scopes, {name: [name == "download_pacs_image"] for name in BRANCHES})
         self.assertFalse(_report_attachment_scope.get())
 
-    def test_standalone_downloader_keeps_normal_pacing_for_every_branch(self):
-        scopes = self.capture_scope()
-        job = Job(self.folder / "standalone", [MRN])
-        cache = self.enterContext(checkpoints(job.folder, self.work.username))
-        ctx = Patient(job, SimpleNamespace(orders=self.orders), cache, 1, MRN)
-        row, = collect_orders(ctx, [ORDER], {EXAM})
-        self.assertEqual(row["report_status"], "ready")
-        self.assertEqual(scopes, {name: [False] for name in BRANCHES})
-
     def test_advanced_analysis_scopes_only_images_with_or_without_shared_worker(self):
         self.work.gateway.connection.orders = self.orders
         scopes = self.capture_scope()
@@ -160,8 +151,8 @@ class SharedOrdersTest(unittest.TestCase):
 
     def test_main_report_supersedes_legacy_ivi_checkpoint_but_reuses_its_valid_files(self):
         ctx = self.patient("existing")
-        standalone = Patient(ctx.controller, ctx.sdk, ctx.store, 1, MRN)
-        old, = collect_orders(standalone, [ORDER], {EXAM})
+        legacy = Patient(ctx.controller, ctx.sdk, ctx.store, 1, MRN)
+        old, = collect_orders(legacy, [ORDER], {EXAM})
         self.assertEqual(old["reports"][0]["text"], "OD")
         self.orders.get_order_report.return_value = replace(
             self.orders.get_order_report.return_value, report_text="updated")

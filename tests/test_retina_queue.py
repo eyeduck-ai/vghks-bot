@@ -10,11 +10,11 @@ from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import retina_demo as demo
 from vghks_sdk import RequestError
 from vghks_sdk.models.review import ReviewCaseFilter
 
 from vghks_bot.bot import BotApplication
-from vghks_bot.retina_download import demo
 from vghks_bot.retina_download.portal import SkipPatient
 from vghks_bot.retina_queue import Batch, Item
 from vghks_bot.retina_workbench import RetinaWorkbench

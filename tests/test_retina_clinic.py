@@ -10,6 +10,7 @@ from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import retina_demo as demo
 from vghks_sdk import RequestError
 from vghks_sdk.models import (
     BinaryAsset,
@@ -23,7 +24,6 @@ from vghks_sdk.models import (
 
 from vghks_bot.bot import BotApplication
 from vghks_bot.retina_case import all_images
-from vghks_bot.retina_download import demo
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings, timestamp, today
 

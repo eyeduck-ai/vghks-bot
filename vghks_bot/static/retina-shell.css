@@ -55,7 +55,6 @@ button:disabled{opacity:.52;cursor:default}
 #r-rows .patient-rail-item[aria-current=true]{color:var(--ui-accent)}
 @media(min-width:781px){
  #r-layout.has-patients{grid-template-columns:clamp(146px,13vw,160px) var(--patient-restore-width,16px) minmax(0,1fr)}
- #r-layout.r-standalone.has-patients{grid-template-columns:clamp(122px,11vw,138px) var(--patient-restore-width,16px) minmax(0,1fr)}
  #r-layout.has-patients.patients-collapsed{grid-template-columns:var(--patient-restore-width,16px) minmax(0,1fr)}
  #r-layout>.patient-rail-toggle[aria-expanded=true]{position:sticky;top:calc(50dvh - 18px);background:var(--ui-subtle);border:1px solid var(--line);border-radius:5px}
  #r-layout>.patient-rail-toggle[aria-expanded=true]:hover{background:var(--selection-bg)}
@@ -84,9 +83,8 @@ main{max-width:2000px;margin:auto;padding:12px}
 #r-alert.problem{color:#86420e;background:#fff3e2;border-color:#a35613}
 #r-progress progress{max-width:230px;flex:1;accent-color:var(--ui-accent)}
 #r-layout:not(.patients-collapsed) #r-progress.r-batch{display:none}
-#r-blank{text-align:center;margin:15vh auto;max-width:450px}
-#r-open,#r-accept,#r-today,button.r-strong{background:var(--ui-accent);color:white;border-color:var(--ui-accent);font-weight:600}
-#r-open:hover,#r-accept:hover,#r-today:hover,button.r-strong:hover{background:var(--ui-accent-hover)}
+#r-accept,#r-today,button.r-strong{background:var(--ui-accent);color:white;border-color:var(--ui-accent);font-weight:600}
+#r-accept:hover,#r-today:hover,button.r-strong:hover{background:var(--ui-accent-hover)}
 #r-range{width:min(470px,95vw);max-width:95vw;max-height:94dvh;border:1px solid var(--ui-border);border-radius:10px;padding:0;color:inherit;box-shadow:0 12px 42px #23293326}
 #r-range::backdrop{background:#19202c70}
 #r-range fieldset{min-width:0;margin:0;border:0;padding:0}

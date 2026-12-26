@@ -1,6 +1,6 @@
 """Verified order selection and serial, resumable PRQ attachment retrieval.
 
-Navigation references live in the local read cache only. The portable result
+Navigation references live in the local read cache only. The clinical result
 contains the source visit, text, ordered attachment manifest and coverage.
 """
 from __future__ import annotations
@@ -396,8 +396,7 @@ def _collect(ctx, order, selected, refreshed=None):
     pending = {kind: {} for kind in _REFS}
 
     def discover(links, parent=None):
-        # Keep the graph for offline review, including shared resources. Only
-        # these opaque child IDs cross the ZIP boundary, never the PRQ links.
+        # The IVI record keeps opaque child IDs, never the PRQ links.
         children = {}
         for kind, targets in links.items():
             for index, raw in enumerate(targets, 1):

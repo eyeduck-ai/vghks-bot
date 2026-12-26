@@ -58,6 +58,24 @@ def _validate(patient):
                 raise ValueError("審查與病人不符。")
 
 
+def verified_patients(archive):
+    """Read only verified, non-skipped IVI rows from the same open ZIP handle."""
+    entries = archive.infolist()
+    if (len(entries) > 100_000 or sum(i.file_size for i in entries) > MAX_BUNDLE
+            or any(i.file_size > MAX_FILE or i.flag_bits & 1 for i in entries)):
+        raise ValueError("資料包過大或已加密。")
+    manifest = verify_zip(archive)
+    found = False
+    for summary in manifest["patients"]:
+        patient = json.loads(archive.read(summary["path"]))
+        _validate(patient)
+        if patient["status"] != "skipped":
+            found = True
+            yield patient
+    if not found:
+        raise ValueError("資料包沒有已核對的病人。")
+
+
 def _merge_rows(old, new, key, combine=None):
     """Preserve existing positions (including SOAP evidence indices)."""
     if not new:
@@ -329,25 +347,14 @@ class RetinaLibrary:
     def import_zip(self, path):
         try:
             with ZipFile(path) as z, self.db(write=True) as db:
-                entries = z.infolist()
-                if (len(entries) > 100000 or sum(i.file_size for i in entries) > MAX_BUNDLE or
-                        any(i.file_size > MAX_FILE or i.flag_bits & 1 for i in entries)):
-                    raise ValueError("資料包過大或已加密。")
-                manifest = verify_zip(path)
                 loaded = []
-                for summary in manifest["patients"]:
-                    patient = json.loads(z.read(summary["path"]))
-                    _validate(patient)
-                    if patient["status"] == "skipped":
-                        continue
+                for patient in verified_patients(z):
                     self._put(db, patient, z.read, merge=False)
                     loaded.append(patient["mrn"])
-                if not loaded:
-                    raise ValueError("資料包沒有已核對的病人。")
                 return loaded
         except (ValueError, OSError, BadZipFile, TypeError, KeyError, IndexError, AttributeError,
                 RuntimeError, RecursionError) as exc:
-            raise ValueError("匯入失敗。請確認使用下載器匯出的完整 ZIP，並檢查校驗碼和病人歸屬。") from exc
+            raise ValueError("匯入失敗。請確認舊版 IVI ZIP 完整，並檢查校驗碼和病人歸屬。") from exc
 
     def save_live(self, patient, root, *, partial=False, incremental=False, repaired=None, milestones=None):
         """Partial is an unfinished stage. Incremental only checks today's records."""

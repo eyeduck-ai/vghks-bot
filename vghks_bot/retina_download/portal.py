@@ -1,10 +1,8 @@
 """Isolated PRQ session with explicit access review and application scheduling."""
 from __future__ import annotations
 
-import random
-
 from bs4 import BeautifulSoup, Comment, Tag
-from vghks_sdk import RequestPolicy, SDKSettings, VghksSDK
+from vghks_sdk import SDKSettings, VghksSDK
 from vghks_sdk.adapters.prq import PrqAdapter
 from vghks_sdk.core.connections import TLSConnectionManager
 from vghks_sdk.core.errors import AccessReviewRequiredError
@@ -56,7 +54,7 @@ class Transport(ClinicalTransport):
 
 
 class ExplicitReview:
-    """Never use the SDK's default clinical-care declaration for a research export."""
+    """Require the operator's choice for each hospital access prompt."""
 
     def __init__(self, runtime, prompt, transport):
         super().__init__(runtime)
@@ -82,53 +80,29 @@ class OrdersAdapter(ExplicitReview, CompatibleOrderAdapter):
     pass
 
 
-def _independent_download(session, controller, policy):
-    """The separate batch downloader has no gateway and keeps its slower pace."""
-    send = session.send
-    depth = 0
-
-    def counted_send(request, **kwargs):
-        # SDK throttles every attempt. Requests handles chained redirects internally.
-        nonlocal depth
-        if depth:
-            controller.sleep(random.uniform(policy.min_delay_seconds, policy.max_delay_seconds))
-        controller.checkpoint()
-        controller.increment("requests")
-        depth += 1
-        try:
-            return send(request, **kwargs)
-        finally:
-            depth -= 1
-
-    session.send = counted_send
-
-
 def connect(login, controller):
+    controller.checkpoint()
     gateway = controller.gateway
     if gateway is None:
-        policy = RequestPolicy(min_delay_seconds=2, max_delay_seconds=4, max_attempts=2,
-                               backoff_base_seconds=6, read_timeout_seconds=75)
-    else:
-        controller.checkpoint()
-        gateway.require_online()
-        policy = request_policy(gateway.settings)
+        raise ValueError("IVI 擷取需要已登入的帳號。")
+    gateway.require_online()
+    policy = request_policy(gateway.settings)
     settings = SDKSettings(request_policy=policy, allow_unverified_tls=False)
     session, _ = create_requests_session(ca_bundle=settings.ca_bundle)
     connections = TLSConnectionManager(settings)
     connections.apply_all(session)
     transport = Transport(policy=policy, verify=settings.requests_verify, session=session,
                           connections=connections, sleeper=controller.sleep,
-                          attachment_base_url=settings.prq_base_url if gateway is not None else "",
+                          attachment_base_url=settings.prq_base_url,
                           webmaas_base_url=settings.webmaas_base_url)
-    if gateway is None:
-        _independent_download(session, controller, policy)
-    else:
-        def sent():
-            controller.checkpoint()
-            controller.increment("requests")
-        kind = "clinical_repair" if getattr(controller, "repair", False) else "retina"
-        gateway.gate.bind(transport, gateway, background=True, kind=kind, cancel=controller.stopping,
-                          yielding=controller.yielding, on_send=sent)
+
+    def sent():
+        controller.checkpoint()
+        controller.increment("requests")
+
+    kind = "clinical_repair" if controller.repair else "retina"
+    gateway.gate.bind(transport, gateway, background=True, kind=kind, cancel=controller.stopping,
+                      yielding=controller.yielding, on_send=sent)
     sdk = VghksSDK(settings=settings, credentials=login, transport=transport)
     sdk.records = RecordsService(RecordsAdapter(sdk._runtime, controller.access, transport))
     sdk.orders = CompatibleOrdersService(OrdersAdapter(sdk._runtime, controller.access, transport))

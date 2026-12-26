@@ -1,4 +1,4 @@
-"""Account-local checkpoints and an explicit, portable export of selected clinical data."""
+"""Account-local checkpoints and in-place verification of existing clinical archives."""
 from __future__ import annotations
 
 import hashlib
@@ -6,16 +6,14 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
-from contextlib import closing, contextmanager
+import sys
+from contextlib import closing, contextmanager, nullcontext
 from datetime import timedelta
-from pathlib import Path
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile
 
-from vghks_sdk import __version__ as sdk_version
 from vghks_sdk.models import BinaryAsset
 
-from ..settings import timestamp, today
+from ..settings import today
 
 SCHEMA = "retina-offline-v1"
 GLAUCOMA_SCHEMA = "glaucoma-offline-v1"
@@ -178,7 +176,7 @@ def _verify_patients(z, manifest, checkpoint):
 
 def verify_zip(path, checkpoint=lambda: None, *, schema=SCHEMA):
     """Verify contents in place. No archive paths are extracted onto the host."""
-    with ZipFile(path) as z:
+    with (nullcontext(path) if isinstance(path, ZipFile) else ZipFile(path)) as z:
         manifest = json.loads(z.read("manifest.json"))
         files = manifest["files"]
         if (schema not in (SCHEMA, GLAUCOMA_SCHEMA) or manifest["format"] != schema
@@ -197,45 +195,29 @@ def verify_zip(path, checkpoint=lambda: None, *, schema=SCHEMA):
         return manifest
 
 
-def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None):
-    """Only the current run's approved rows and referenced files cross this boundary."""
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = timestamp()[:26].replace(":", "").replace(".", "-")
-    name = f"Retina-{'DEMO-' if demo else ''}{stamp}"
-    files, summaries = {}, []
-    manifest = {"format": SCHEMA, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
-                "scope": "ophthalmology-outpatient-all-available", "selected": sorted(selected),
-                "patients": summaries, "files": files}
-    with tempfile.TemporaryDirectory(dir=folder) as work:
-        partial = Path(work) / "archive.part"
-        with ZipFile(partial, "x", allowZip64=True) as z:
-            for slot, patient in enumerate(patients, 1):
-                checkpoint()
-                path = f"patients/{slot:02}/patient.json"
-                payload = encoded(filtered(patient, export=True))
-                z.writestr(path, payload, compress_type=ZIP_DEFLATED)
-                files[path] = {"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
-                summaries.append({"path": path, "mrn": patient["mrn"], "status": patient["status"],
-                                  "counts": patient["counts"],
-                                  "date_range": patient["date_range"], "issues": patient["issues"]})
-                for asset in patient["files"]:
-                    checkpoint()
-                    target = asset_path(slot, asset["sha256"], asset["media_type"])
-                    if asset["path"] != target:
-                        raise ValueError("附件所屬個案不符")
-                    z.write(root / target, target)
-                    files[target] = {"size": asset["size"], "sha256": asset["sha256"]}
-            z.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
-        verify_zip(partial, checkpoint)
-        # Multiple exports can share a clock tick. Publish only a verified ZIP
-        # and never replace another writer's file. POSIX rename would overwrite.
-        publish = os.rename if os.name == "nt" else os.link
-        for index in range(1000):
-            suffix = f"-{index}" if index else ""
-            result = folder / f"{name}{suffix}.zip"
-            try:
-                publish(partial, result)
-            except FileExistsError:
-                continue
-            return result
-        raise FileExistsError("匯出檔案同名次數過多，請稍後再試。")
+def main():
+    """Validate the same IVI records as an import, without creating a database."""
+    args = sys.argv[1:]
+    if len(args) != 2 or args[0] != "--verify":
+        print("用法為 python -m vghks_bot.retina_download.archive --verify <ZIP>", file=sys.stderr)
+        return 2
+    try:
+        # Projection checks each report's attachment references. Import these
+        # only here because both modules use the shared archive primitives.
+        from ..retina_case import project
+        from ..retina_library import verified_patients
+
+        count = 0
+        with ZipFile(args[1]) as archive:
+            for patient in verified_patients(archive):
+                project(patient)
+                count += 1
+    except Exception:
+        print("IVI 資料包驗證失敗。", file=sys.stderr)
+        return 1
+    print(f"IVI 資料包驗證通過，可匯入 {count} 人。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

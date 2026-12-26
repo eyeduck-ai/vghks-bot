@@ -8,12 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import retina_demo as demo
 from vghks_sdk.models import NumericHistoryFilter, SoapRecord
 
 from vghks_bot.analysis_fetch import clean
 from vghks_bot.analysis_store import digest
 from vghks_bot.bot import BotApplication
-from vghks_bot.retina_download import demo
 from vghks_bot.retina_download.portal import SkipPatient
 from vghks_bot.review import case_key
 from vghks_bot.selftest_bot import BotSyntheticSDK

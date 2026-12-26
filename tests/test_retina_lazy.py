@@ -8,11 +8,13 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from pypdfium2 import PdfDocument
-from test_retina_workspace import PREFIX, _serve
+from test_retina_workspace import _serve
 
-from vghks_bot.retina_offline import Offline, ViewerHandler
+from vghks_bot.bot import BotApplication
+from vghks_bot.bot_server import BotServer
 from vghks_bot.retina_workbench import _pdf_stream
-from vghks_bot.server import LocalServer
+from vghks_bot.selftest_bot import BotSyntheticSDK
+from vghks_bot.settings import Settings
 
 
 def blank_pdf(count):
@@ -26,18 +28,19 @@ def blank_pdf(count):
 class RetinaLazyTests(TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory()))
-        self.app = Offline(self.path)
-        self.lib = self.app.retina.library
-        server = LocalServer(0, self.app)
-        server.RequestHandlerClass = ViewerHandler
-        self.request = self.enterContext(_serve(server))
+        app = BotApplication(Settings(), self.path, BotSyntheticSDK)
+        self.addCleanup(app.close)
+        account = app.login({"username": "FIRST", "password": "synthetic"})["account"]["id"]
+        self.lib = app.workspace(account).retina.library
+        self.analysis = f"/api/accounts/{account}/analysis/"
+        self.request = self.enterContext(_serve(BotServer(0, app)))
 
     def test_separate_note_and_event_payloads_guard_version_and_scope(self):
         visit = {"mrn": "DEMO1", "visit_date": "2025-02-06", "case_type": "O", "section_code": "70"}
         visits = [{"visit": dict(visit, case_no="1"), "soap": {"soap": "s/p IVI-V OS 20250206"}},
                   {"visit": dict(visit, case_no="2"), "soap": {"soap": "another synthetic note"}}]
         self.lib.save_live({"mrn": "DEMO1", "status": "collected", "visits": visits}, self.path)
-        status, payload = self.request(PREFIX + "read", {"mrn": "DEMO1", "lazy_records": True})
+        status, payload = self.request(self.analysis + "retina/read", {"mrn": "DEMO1", "lazy_records": True})
         self.assertEqual(status, 200)
         view = json.loads(payload)
         self.assertNotIn(b"20250206", payload)
@@ -49,14 +52,14 @@ class RetinaLazyTests(TestCase):
         self.assertNotIn("evidence", event)
         identity = {"mrn": "DEMO1", "version": view["version"]}
         note = dict(identity, date=visit["visit_date"], soap_id="soap-0")
-        action = PREFIX + "records"
+        action = self.analysis + "retina/records"
         details = json.loads(self.request(action, note)[1])
         self.assertEqual([r["text"] for r in details["records"]], [visits[0]["soap"]["soap"]])
         evidence = dict(identity, event_id=event["id"])
         self.assertEqual(json.loads(self.request(action, evidence)[1])["evidence"][0]["soap_id"], "soap-0")
         self.assertEqual(self.request(action, dict(note, mrn="DEMO2"))[0], 400)
         change = dict(kind="event", id=event["id"], date=event["date"], drug="V", eye="OS")
-        status, saved = self.request(PREFIX + "save", dict(identity, change=change, lazy_records=True))
+        status, saved = self.request(self.analysis + "retina/save", dict(identity, change=change, lazy_records=True))
         self.assertEqual(status, 200)
         self.assertNotIn(b"20250206", saved)
         for query in (note, evidence, dict(identity, report_id="missing")):
@@ -69,7 +72,7 @@ class RetinaLazyTests(TestCase):
         sha = hashlib.sha256(pdf).hexdigest()
         asset = {"path": file.name, "sha256": sha, "media_type": "application/pdf"}
         self.lib.save_live({"mrn": "DEMO1", "status": "collected", "files": [asset]}, self.path)
-        endpoint = f"/api/analysis/asset?retina=1&id={sha}&mrn=DEMO1&page="
+        endpoint = f"{self.analysis}asset?retina=1&id={sha}&mrn=DEMO1&page="
         self.assertEqual(self.request(endpoint + "all", auth=False)[0], 401)
         self.assertEqual(self.request(endpoint.replace("DEMO1", "DEMO2") + "all")[0], 404)
         with patch.object(self.lib, "blob", wraps=self.lib.blob) as blobs, \

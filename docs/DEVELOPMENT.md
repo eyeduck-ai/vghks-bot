@@ -109,7 +109,7 @@ py -3.11 -m venv .venv
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
 - `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
-- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查目前病人與轉送勾選、主程式與 IVI 獨立版背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、Fovea 特殊值、圖表回看多頁 PDF 和列印。後者須使用裝有 Playwright 的 Python。
+- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、Fovea 特殊值、圖表回看多頁 PDF 和列印。後者須使用裝有 Playwright 的 Python。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 白內障以 `test_cataract_order_scope.py` 驗證六位合成病人只有兩位需續跑、單眼 VAcC 表格及混合錯誤，以 `test_cataract_reads.py` 核對舊快取與缺項。爬蟲紀錄用 `test_activity.py` 驗證當頁讀取、跨帳號隔離、離線辨識及整批搜尋，再以 `bot_sidebar_entry.py` 核對同名任務的病歷號。辨識文字僅供目前帳號的活動頁顯示，不回寫任務、DEBUG 或效能紀錄。
@@ -174,7 +174,7 @@ py -3.11 -m venv .venv
 ### 建置與發布
 
 - 完整建置使用 `./build.ps1`。已有固定依賴與 actionlint 時可用 `python tools/run_checks.py --build`。依序執行工作流程、來源版本、依賴、Ruff、JS、GAS、合成測試、來源自測、PyInstaller、EXE 自測、封裝、ZIP 與 SHA-256 核對。
-- 僅打包用 `python tools/build_exe.py --variant lite` 或 `--variant full`。標準版驗證文字層，OCR 版另以空白模型快取測影像 PDF。加 `--variant all --retina` 可產生獨立檢閱入口。它和[研究下載器](RETINA_ANALYSIS.md#私有建置)均不在正式 ZIP 內。
+- 僅打包用 `python tools/build_exe.py --variant lite` 或 `--variant full`，同時建置兩版用 `--variant all`。標準版驗證文字層，OCR 版另以空白模型快取測影像 PDF。
 - `tools/verify_repository.py` 的靜態資源來自 Git 索引及 `UNSTAGED_PUBLIC_ASSETS` 明列的公開檔。`tools/package_release.py` 只包入根目錄 README、CHANGELOG 及 Git 索引中的 `docs/*.md`。核對新增檔案、連結、第三方授權、空白憑證、自測檔名與雜湊。
 - actionlint 1.7.12 會核對壓縮檔及工具 SHA-256，快取於 `.build/`，報告在 `.build/ci/actionlint.json`。CI 四組測試依 `tools/test-timings-baseline.json` 分配，保留同類別的 setup／teardown。彙總時重算分組，要求完整探索清單中每項恰好成功一次。
 
@@ -235,7 +235,7 @@ python -m unittest discover -s tests -p test_release_notes.py -v
 
 ### 舊版青光眼 ZIP
 
-使用開發環境在本機驗證既有 `glaucoma-offline-v1` 資料包。請將引號內的路徑換成獲准讀取的 ZIP。
+使用開發環境在本機驗證既有 `glaucoma-offline-v1` 資料包。請將引號內的路徑換成獲准讀取的 ZIP。IVI 資料包請用[舊版 IVI ZIP 驗證指令](RETINA_ANALYSIS.md#舊版-ivi-zip)。
 
 ```powershell
 .venv/Scripts/python.exe -m vghks_bot.glaucoma_archive --verify "舊版資料包.zip"

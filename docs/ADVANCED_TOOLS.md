@@ -79,7 +79,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 快速判讀 | `ClinicalUI` 提供姓名、病歷號、年齡和比例元件。低頻選項收進設定，警示用數字或可存取圖示。參考 `progress.js` 區分等待、部分完成、無資料及失敗。只更新變動列，延遲回應須比對目前帳號、病人、條件與請求序號。 |
 | 開啟來源 | 沿用 `report-gallery.js`、`file-compare.js`、`soap-view.js`。單欄圖片不可裁切，放大後仍能切換同份報告。關閉詳細來源後回原列，保留捲動、篩選、勾選和未儲存草稿。外部文字用 `textContent`。 |
 
-獨立頁面與工具框架須各自載入色票。單檔研討報告和研究下載器會內嵌色票，白內障術前 ZIP 則在 `_viewer/` 內附上同一份色票。驗收時請斷開外部連線，檢查解壓後的首頁和病人頁、單檔報告與趨勢圖。
+獨立頁面與工具框架須各自載入色票。單檔研討報告會內嵌色票，白內障術前 ZIP 則在 `_viewer/` 內附上同一份色票。驗收時請斷開外部連線，檢查解壓後的首頁和病人頁、單檔報告與趨勢圖。
 
 ### IVI 與青光眼共用的檢閱流程
 
@@ -127,7 +127,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 - 慢箋期數保留明印與 SDK 推估的差異，雙倍包裝不能從單次用量猜測。同次同品同眼的明確補開另記期間，原始列全部保留。時間軸只列開立當日，趨勢圖僅在繪圖時連接同品同途徑且眼別明確或口服、重疊或相隔至多七天的已知期間。各次來源的點選範圍、實際處方起迄與當日涵蓋判斷獨立。
 - 主程式與舊版 ZIP 讀取模組共用 `project_measurements`，保留原始讀數，明確的戴鏡註記另存為 `correction`。只有 SDK 能核實可對齊、且警告限於非 VA／IOP 眼科表格時，檢閱時才略過該來源的數值警告。下載包、原表及共用快取的完整性維持原判定。
 
-青光眼分析只查 PRQ，不呼叫事審服務。IVI 仍使用 `retina_download` 的調閱、查詢與附件校驗。舊版青光眼 ZIP 由 [GlaucomaArchive 唯讀驗證](DEVELOPMENT.md#舊版青光眼-zip)並整理病程，與 IVI ZIP 分開處理。
+青光眼分析只查 PRQ，不呼叫事審服務。IVI 仍使用 `retina_download` 的調閱、查詢與附件校驗。舊版青光眼 ZIP 由 [GlaucomaArchive 唯讀驗證](DEVELOPMENT.md#舊版青光眼-zip)並整理病程，與[舊版 IVI ZIP](RETINA_ANALYSIS.md#舊版-ivi-zip)分開處理。
 
 ## 驗收
 

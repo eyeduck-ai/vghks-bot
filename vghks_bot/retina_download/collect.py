@@ -1,4 +1,4 @@
-"""Collect verified eye visits. Only live, integrated sessions share account resources."""
+"""Patient-scoped IVI reads and account-local attachment checkpoints."""
 from __future__ import annotations
 
 import re
@@ -16,29 +16,19 @@ from vghks_sdk.models import (
 
 from ..analysis_numeric import iso_day
 from ..clinical_identity import verified_visit_cases
-from ..connection_state import require_ready, should_pause
+from ..connection_state import should_pause
 from ..ophthalmic_orders import is_eye_visit
 from ..settings import today
 from ..soap_data import snapshot
 from ..tool_policy import CACHE
-from .archive import checkpoints, digest, filtered, visit_key
-from .orders import (
-    automatic,
-    collect_orders,
-    collect_soap_scans,
-    default_selected,
-    scan_orders,
-    selection_key,
-)
+from .archive import digest, filtered
 from .portal import SkipPatient
-from .special import collect_reviews, collect_surgery
 
 _LABELS = {
     "visits": "就診清單", "soap": "門診病歷", "numeric": "單次數值", "history": "歷年數值",
     "order_history": "歷年醫囑", "case_orders": "門診醫囑", "surgery_index": "手術紀錄",
-    "review_index": "審查清單", "review_detail": "審查明細", "review_orders": "審查藥囑",
     "study": "影像清單", "detail": "醫囑明細", "report": "醫囑報告", "image": "影像",
-    "pdf": "PDF", "review": "審查登入", "order_link": "報告連結",
+    "pdf": "PDF", "order_link": "報告連結",
     "missing_attachment": "已選檢查未提供影像或 PDF",
 }
 
@@ -55,7 +45,7 @@ def _case_payload(ctx, case, kind):
             ctx.controller.increment("cached")
         if kind == "numeric":
             return _table_payload(acquired.value["tables"])
-        # Do not copy demographics, tags or source history into the portable data.
+        # Keep demographics, tags and source history out of the IVI record.
         record = acquired.value["record"]
         return _soap_payload({"soap": record["soap"], "soap_structure": record["soap_structure"]})
     if kind == "soap":
@@ -119,7 +109,6 @@ class Patient:
         self.issues = []
         self.cases = []
         self.orders = []
-        self.skipped = False
         self.payload = {"mrn": mrn, "visits": [], "orders": [], "surgery": None,
                         "numeric_history": None, "reviews": None}
 
@@ -132,16 +121,7 @@ class Patient:
             issue.update(date=key[3], case_no=key[2])
         if issue not in self.issues:
             self.issues.append(issue)
-            labels = Counter(f"{_LABELS.get(i['kind'], i['kind'])} · {i['code']}" for i in self.issues)
-            self.progress(issues=len(self.issues), problems=[f"{s} × {n}" for s, n in labels.items()])
-
-    def ensure(self, service):
-        try:
-            require_ready(self.sdk.auth.check(only=(service,)))
-        except SDKError as exc:
-            self.issue(service, service, error_info(exc).code)
-            return False
-        return True
+            self.progress(issues=len(self.issues))
 
     def _checkpoint(self, kind, key, binary):
         identity = digest([self.slot, self.mrn, kind, key])
@@ -220,133 +200,9 @@ class Patient:
         start, end = self.period
         return bool(day) and start <= iso_day(day) <= end
 
-    def scan(self):
-        visits = self.verify()
-        self.verified = {c.identity for c in visits}
-        self.cases = _eye_cases(visits)
-        days = [c.visit_date.isoformat() for c in self.cases if c.visit_date]
-        self.progress(visits=len(self.cases), date_range=[min(days), max(days)] if days else [])
-        if not self.cases:
-            self.issue("visits", "eyes", "NO_EYE_OUTPATIENT")
-        # Keep the full verified context for history rows, limiting the expensive
-        # per-visit calls to the requested period in the interactive workspace.
-        self.orders = scan_orders(self, visits, self.cases, in_range=self.in_range)
-        self.progress(orders=len(self.orders), status="清單已掃描")
-        return visits
-
-    def collect_default(self):
-        # One private connection, one patient, no interactive pause or patient
-        # switch between the index and downloading the standard three exams.
-        visits = self.scan()
-        selected = {row["name"] for row in self.orders
-                    if default_selected(row["name"])}
-        self._download(selected, visits)
-
-    def download(self, selected):
-        # The SDK is stateful: re-establish each patient after the interactive selection.
-        visits = self.verify()
-        if not self.verified.issubset({c.identity for c in visits}) or (
-            {visit_key(c) for c in _eye_cases(visits)} != {visit_key(c) for c in self.cases}
-        ):
-            raise ValueError("VISIT_LIST_CHANGED")
-        self._download(selected, visits)
-
-    def _download(self, selected, visits):
-        current = {c.identity: c for c in visits}
-        self.payload["numeric_history"] = self.read("history", "70", lambda: _history(self))
-        self.payload["surgery"] = collect_surgery(self, in_range=self.in_range)
-        operations = self.payload["surgery"]["records"]
-        self.progress(surgeries=len(operations))
-        injection_days = {iso_day(r["surgery_date"]) for r in operations
-                          if r["category"] == "ivi_candidate"}
-        candidates = {o["case_no"] for o in self.orders if automatic(o["name"])}
-        counts = {"soap": 0, "numeric": 0}
-        for index, old in enumerate(self.cases, 1):
-            case = current[old.identity]
-            within = self.in_range(case.identity[3])
-            if not within and index != 1 and case.identity[3] not in injection_days and case.case_no not in candidates:
-                continue
-            row = {"visit": filtered(to_jsonable(case), export=True)}
-            for kind in counts:
-                if kind == "numeric" and not within:
-                    continue
-                self.progress(status=f"{_LABELS[kind]} {index}/{len(self.cases)}")
-                item = self.read(kind, visit_key(case), lambda c=case, k=kind: _case_payload(self, c, k),
-                                 shared=self.dedicated is not None and bool(case.visit_date))
-                if kind == "soap" and item and within:
-                    collect_soap_scans(self, case, item)
-                if item and item["status"] == "available":
-                    counts[kind] += 1
-                    self.progress(**counts)
-                row[kind] = item
-            self.payload["visits"].append(row)
-        scoped = [o for o in self.orders if self.in_range(o["execution_date"] or o["order_date"])]
-        self.payload["orders"] = collect_orders(self, scoped, selected)
-        if self.period:
-            for o in self.orders:
-                if automatic(o["name"]) and not self.in_range(o["execution_date"] or o["order_date"]):
-                    self.payload["orders"].append({**{k: v for k, v in o.items() if k != "_links"},
-                                                   "selection": "history", "attachments": []})
-        for row in self.payload["orders"]:
-            if (row["selection"] == "selected" and row["report_status"] in {"ready", "no_data"}
-                    and not row["attachments"]):
-                row["issues"].append("NO_DOWNLOADABLE_ATTACHMENT")
-                self.issue("missing_attachment", row["id"], "NO_DOWNLOADABLE_ATTACHMENT")
-        self.progress(status="讀取審查紀錄")
-        self.payload["reviews"] = collect_reviews(self)
-        self.progress(reviews=len(self.payload["reviews"]["records"]))
-        self.progress(status="有缺漏" if self.issues else "已讀取")
-
-    def run(self, operation, *args):
-        if self.skipped:
-            return
-        try:
-            operation(*args)
-        except (SkipPatient, SDKError, ValueError) as exc:
-            if should_pause(exc):
-                raise
-            code = "ACCESS_DECLINED" if isinstance(exc, SkipPatient) else error_info(exc).code
-            if isinstance(exc, ValueError) and str(exc) == "VISIT_LIST_CHANGED":
-                code = str(exc)
-            self.skipped = True
-            self.issue("visits", "verification", code)
-            self.progress(status="已略過")
-
     def result(self):
         days = [c.visit_date.isoformat() for c in self.cases if c.visit_date]
-        if self.skipped:
-            # A refusal must not result in exporting partial or cached content.
-            return {"mrn": self.mrn, "status": "skipped", "issues": self.issues, "date_range": [],
-                    "counts": {}, "files": []}
         return {**self.payload, "status": "partial" if self.issues else "collected",
                 "date_range": [min(days), max(days)] if days else [],
                 "counts": self.controller.counts(self.slot), "issues": self.issues,
                 "files": list(self.files.values())}
-
-
-def collect(controller, sdk, account):
-    require_ready(sdk.auth.check(only=("prq",)))
-    with checkpoints(controller.folder, account) as store:
-        patients = [Patient(controller, sdk, store, i, mrn)
-                    for i, mrn in enumerate(controller.mrns, 1)]
-        for patient in patients:
-            patient.run(patient.scan)
-        if all(p.skipped for p in patients):
-            raise NoVerifiedPatients()
-        names = {}
-        counts = Counter(names.setdefault(selection_key(o["name"]), o["name"])
-                         for p in patients if not p.skipped for o in p.orders
-                         if not automatic(o["name"]))
-        options = [{"name": n, "count": counts[n], "selected": default_selected(n)}
-                   for n in counts]
-        options.sort(key=lambda o: (not o["selected"], o["name"]))
-        selected = controller.choose(options)
-        for patient in patients:
-            patient.run(patient.download, selected)
-        if all(p.skipped for p in patients):
-            raise NoVerifiedPatients()
-        return store.root, [p.result() for p in patients], selected
-
-
-class NoVerifiedPatients(Exception):
-    pass

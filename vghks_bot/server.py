@@ -158,7 +158,6 @@ class Handler(BaseHTTPRequestHandler):
             "/glaucoma-trend.js": ("glaucoma-trend.js", "text/javascript; charset=utf-8"),
             "/glaucoma-trend.css": ("glaucoma-trend.css", "text/css; charset=utf-8"),
             "/retina-shell.js": ("retina-shell.js", "text/javascript; charset=utf-8"),
-            "/retina-workspace.js": ("retina-workspace.js", "text/javascript; charset=utf-8"),
             "/retina-export.js": ("retina-export.js", "text/javascript; charset=utf-8"),
             "/retina-trend.js": ("retina-trend.js", "text/javascript; charset=utf-8"),
             "/retina-trend.css": ("retina-trend.css", "text/css; charset=utf-8"),

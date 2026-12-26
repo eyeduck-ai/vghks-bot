@@ -49,7 +49,7 @@
 
 .workspace-wordmark > span > span { font-weight: 400; }
 
-#sidebarAccount, #featureSidebar .offline-source {
+#sidebarAccount {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -67,8 +67,6 @@
   line-height: 1.45;
   text-align: start;
 }
-
-#featureSidebar .offline-source { border: 1px solid var(--ui-control-border); }
 
 #sidebarAccount:not(:disabled):is(:hover, [aria-expanded="true"]) {
   background: var(--sidebar-hover);

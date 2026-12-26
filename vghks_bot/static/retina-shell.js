@@ -3,10 +3,9 @@
   const $ = s => document.querySelector(s);
   const query = new URLSearchParams(location.search);
   const account = query.get("account") || "", cohort = query.get("cohort") || "";
-  const standalone = !/^[0-9a-f]{32}$/.test(account);
-  const outer = standalone && window.parent !== window ? window.parent.OfflineWorkspace : null;
-  const base = standalone ? "/api" : "/api/accounts/" + account;
-  const picker = $("#r-name"), file = $("#r-zip"), access = $("#r-access");
+  if (!/^[0-9a-f]{32}$/.test(account)) return notify("請從主程式開啟 IVI 分析。",true);
+  const base = "/api/accounts/" + account;
+  const picker = $("#r-name"), access = $("#r-access");
   const showFacts = ClinicalUI.patientFacts($("#r-facts"));
   const layout = $("#r-layout"), rail = $("#r-patients"), toggle = $("#r-toggle");
   const rows = $("#r-rows"), search = $("#r-search");
@@ -15,7 +14,7 @@
   const queuePanel = $("#r-queue"), queueButton = $("#r-queue-action");
   const compact = matchMedia("(max-width:1023px)"), stacked = matchMedia("(max-width:780px)");
   let csrf = "", context = "", config, people, data, timeline, promptId, version = 0;
-  let working = false, repairScheduled = false, uploading = false, stopped = false, timeout;
+  let working = false, repairScheduled = false, timeout;
   let collapsed = compact.matches, local = false, busyMrn = "", railScroll = 0;
   let selected = new Set(), stored = new Set(), names = new Map(), eligible = new Set();
   let queue, manualRefresh, yielding = false, pendingStart = false, failedStart = false;
@@ -23,9 +22,8 @@
   let captureReady = false, captureKey = "", captureRevision = 0, capturing = false, capturePaused = false;
   let startingCapture = false;
   let statusRequest = Promise.resolve(), requestedFocus = query.get("focus");
-  const canQueue = () => !standalone && !config.read_only && people.online && !!cohort && selected.size > 0;
-  const handoffView = () => !standalone && window.parent !== window && !!cohort && !local && eligible.size > 0;
-  layout.classList.toggle("r-standalone",standalone);
+  const canQueue = () => !config.read_only && people.online && !!cohort && selected.size > 0;
+  const handoffView = () => window.parent !== window && !!cohort && !local && eligible.size > 0;
 
   function notify(message = "", problem = false) {
     const area = $("#r-alert");
@@ -37,19 +35,17 @@
   async function request(url, values) {
     const options = {headers:LocalSession.headers(),cache:"no-store",redirect:"error"};
     if (values !== undefined) {
-      const zip = values instanceof File;
-      Object.assign(options.headers, {"Content-Type":zip ? "application/zip" : "application/json",
+      Object.assign(options.headers, {"Content-Type":"application/json",
         "X-CSRF-Token":csrf,"X-Database-Context":context});
       options.method = "POST";
-      options.body = zip ? values : JSON.stringify(values);
+      options.body = JSON.stringify(values);
     }
     const response = await fetch(url,options);
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "本機資料讀取失敗。");
     return body;
   }
-  const api = (action, values = {}) => request(base+"/analysis/retina/"+action,
-    values instanceof File ? values : {...values,cohort});
+  const api = (action, values = {}) => request(base+"/analysis/retina/"+action,{...values,cohort});
 
   function setCollapsed(next) {
     if (!rail.hidden) railScroll = rows.scrollTop;
@@ -247,7 +243,7 @@
   };
   rows.onclick = event => {
     const item = event.target.closest("button");
-    if (!item || uploading) return;
+    if (!item) return;
     if (stacked.matches) {
       setCollapsed(true);
       toggle.focus({preventScroll:true});
@@ -265,16 +261,12 @@
     show().catch(fail);
   };
   function controls() {
-    const allowImport = standalone && !config?.read_only && !uploading && !working;
-    if (standalone) $("#r-open").disabled = $("#r-import").disabled = !allowImport;
     $("#r-today").hidden = $("#r-refresh").hidden = !canQueue() || !selected.has(picker.value);
-    $("#r-refresh").disabled = (working && (!queue || !!busyMrn)) || uploading || !data;
+    $("#r-refresh").disabled = (working && (!queue || !!busyMrn)) || !data;
     const current = queue?.items[picker.value];
     $("#r-today").disabled = $("#r-refresh").disabled || !current || queue.paused ||
       current.today_first || (current.mode === "today" && ["pending","running"].includes(current.state));
-    picker.disabled = uploading || !picker.value;
-    rail.inert = uploading;
-    outer?.update(people?.stored.length || 0, !picker.disabled, allowImport);
+    picker.disabled = !picker.value;
   }
   function decorateAsset(item,mrn) {
     item.url=LocalSession.resourceURL(base + "/analysis/asset?" + new URLSearchParams({retina:"1",id:item.asset,mrn}));
@@ -299,7 +291,7 @@
     return view;
   }
   // Download and local analysis have independent progress. Never start from a stale patient response.
-  const canCapture = () => !standalone && !config?.read_only && data?.supports_cst &&
+  const canCapture = () => !config?.read_only && data?.supports_cst &&
     eligible.has(picker.value) && picker.value === data.mrn;
   const captureStop = $("#r-capture-stop");
   const capturePanel = $("#r-capture");
@@ -393,7 +385,6 @@
       $("#r-summary").textContent = "";
     }
     controls();
-    if (standalone) $("#r-blank").hidden = !!mrn;
     if (!mrn) return;
     let view;
     try { view = await api("read",{mrn,lazy_records:true}); }
@@ -435,7 +426,7 @@
       analyze: config.read_only ? undefined : async () => {
         bind();
         if (canCapture()) return captureSelection(true);
-        if (working || uploading) throw new Error("請先等候目前作業完成。");
+        if (working) throw new Error("請先等候目前作業完成。");
         await start("analyze",{mrn});
       },
       exportReport: async (selection,summary) => {
@@ -510,7 +501,7 @@
     if (summary.textContent !== label) summary.textContent = label;
     queuePanel.title = queue?.reason || "本次清單 · 預設近 18 個月及歷史 IVI 文字";
     queueButton.hidden = !action;
-    queueButton.disabled = uploading || !!busyMrn;
+    queueButton.disabled = !!busyMrn;
     queueButton.textContent = action;
     bar.hidden = !queue;
     if (!queue) return;
@@ -529,7 +520,6 @@
     if (local && added) renderPatients();
   }
   async function applyStatus(state) {
-    if (stopped) return;
     const batch = state.kind === "queue", completed = working && !state.active && !batch;
     working = state.active;
     repairScheduled = !!state.repair_scheduled;
@@ -572,11 +562,10 @@
   function schedule(task) {
     statusRequest = statusRequest.then(async () => {
       clearTimeout(timeout);
-      if (stopped) return;
       try { await task(); }
       catch(e) { fail(e); }
       finally {
-        if (!stopped && (working || capturing || standalone || pendingStart || repairScheduled))
+        if (working || capturing || pendingStart || repairScheduled)
           timeout = setTimeout(poll, working || capturing ? 750 : repairScheduled ? 10000 : 30000);
       }
     });
@@ -629,28 +618,6 @@
     await poll();
   }
 
-  async function importZip() {
-    const zip = file.files[0];
-    if (!zip) return;
-    file.value="";
-    if (people.stored.length && !confirm("同病歷號會改用這次 ZIP 的資料，已儲存的核對紀錄會保留。確定匯入？")) return;
-    try {
-      uploading = true; controls(); notify("正在本機核對 ZIP、各病人與附件…");
-      const {loaded} = await api("import",zip);
-      await listing(loaded[0]);
-      notify("已匯入 "+loaded.length+" 位病人。選取病人後按「數據擷取」，即可在本機辨識該病人的影像。");
-    } catch(e) {fail(e);}
-    finally {uploading=false;controls();}
-  }
-  if (standalone) {
-    $("#r-import").hidden = false;
-    $("#r-import").onclick = $("#r-open").onclick = ()=>file.click();
-    file.onchange = importZip;
-  } else {
-    $("#r-import").remove();
-    file.remove();
-    $("#r-blank").remove();
-  }
   $("#r-today").onclick = () => {
     notify("");
     $("#r-today").disabled = true;
@@ -715,26 +682,10 @@
     dialog.showModal();
   };
   $("#r-cancel").onclick = ()=>busyMrn ? api("stop").catch(fail) : command("pause");
-  $("#r-close").onclick = async () => {
-    try {
-      await request("/api/shutdown",{});
-      stopped=true;clearTimeout(timeout);
-      const message = "IVI 分析已結束。可以關閉此分頁。";
-      if (outer) outer.closed(message);
-      else document.body.textContent = message;
-    } catch(e) {fail(e);}
-  };
   try {
-    const token = outer ? outer.takeLaunchToken() : location.hash.slice(1);
-    if (standalone && token) {
-      if (!outer) history.replaceState(null,"",location.pathname);
-      LocalSession.accept(await request("/api/session",{token}));
-    }
     config = await request(base+"/bootstrap");
     ClinicalUI.configurePatientNames(config.patient_name_profile);
     csrf = config.csrf; context = config.context || "";
-    $("#r-close").hidden = !standalone || !!outer;
-    outer?.ready();
     await listing(requestedFocus);
     document.body.classList.remove("tool-starting");
     pendingStart = !!canQueue();

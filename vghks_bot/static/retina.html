@@ -69,14 +69,11 @@
  <div class="r-group">
  <button id="r-today" title="優先更新最近一次眼科就診至今的醫囑影像與數值" hidden>更新最近就診</button>
  <button id="r-refresh" aria-haspopup="dialog" aria-controls="r-range" title="選擇這位病人的補抓日期" hidden>依區間補抓</button>
- <button id="r-import" disabled hidden>匯入 ZIP</button><input id="r-zip" type="file" accept=".zip" hidden>
- <button id="r-close" hidden>結束程式</button>
  </div>
 </header>
 <main>
  <div id="r-alert" role="alert" hidden></div>
  <div id="r-progress" role="status" hidden><span></span><progress></progress><button id="r-cancel">停止作業</button></div>
- <section id="r-blank" hidden><h2>從眼科門診資料開始</h2><p>選擇視網膜下載器產生的 ZIP，核對檔案後即可比較每次檢查與 IVI。資料只會保存在這部電腦。</p><button id="r-open">選擇 ZIP</button></section>
  <div id="r-content"></div>
 </main>
 </div>

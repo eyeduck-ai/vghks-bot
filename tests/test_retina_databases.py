@@ -6,12 +6,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import retina_demo as demo
+
 from vghks_bot.database_format import FORMAT
 from vghks_bot.databases import DatabaseManager
 from vghks_bot.retina_case import all_images
-from vghks_bot.retina_download import demo
-from vghks_bot.retina_download.archive import checkpoints, encoded, filtered
-from vghks_bot.retina_download.collect import Patient
+from vghks_bot.retina_download.archive import checkpoints, encoded
 from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_workbench import dispatch
 from vghks_bot.selftest_bot import BotSyntheticSDK
@@ -40,12 +40,11 @@ class RetinaDatabaseTests(unittest.TestCase):
     def seed(self):
         self.work.analysis.store.save_document("analysis_cohorts", {
             "id": COHORT, "members": [{"mrn": MRN, "account_id": self.key}]})
-        job = Job(self.library.folder / "acquisition", [MRN], connector=demo.connect)
+        job = Job(self.library.folder / "acquisition", [MRN])
         with demo.connect(None, job) as sdk, checkpoints(job.folder, self.work.username) as cache:
-            patient = Patient(job, sdk, cache, 1, MRN)
-            patient.collect_default()
-            self.library.save_live(filtered(patient.result(), export=True), cache.root)
-            self.asset = next(iter(patient.files.values()))
+            row = demo.patient(job, sdk, cache, 1, MRN)
+            self.library.save_live(row, cache.root)
+            self.asset = row["files"][0]
             cache.put("synthetic", self.asset)
         self.library.save_intake(COHORT, self.day, {"paused": True})
         self.library.save_coverage(MRN, {"start": "2024-01-01", "end": self.day})

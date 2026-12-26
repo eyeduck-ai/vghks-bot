@@ -1,103 +1,42 @@
-"""Offline end-to-end tests. Only the synthetic SDK and loopback UI run here."""
+"""Exercise the IVI workbench acquisition and access review with synthetic responses."""
 from __future__ import annotations
 
 import json
-import shutil
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from dataclasses import replace
 from datetime import date
-from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from zipfile import BadZipFile, ZipFile
 
-from vghks_sdk import PortalCredentials
+import retina_demo as demo
+from vghks_sdk import ParseError, PortalCredentials
 from vghks_sdk.models import BinaryAsset, PdfAttachmentRef, SoapRecord
 
-from tools.retina_downloader import DEMO_MRNS, patient_list
-from vghks_bot.retina_download import demo
-from vghks_bot.retina_download.archive import export_zip, filtered, verify_zip
-from vghks_bot.retina_download.job import Job
+from vghks_bot.bot_gateway import AccountGateway, NetworkGate
+from vghks_bot.retina_download.archive import checkpoints, filtered
+from vghks_bot.retina_download.clinic import ClinicPatient
+from vghks_bot.retina_download.job import Job, Stopped
 from vghks_bot.retina_download.portal import SkipPatient, connect
-from vghks_bot.retina_download.server import Server
+from vghks_bot.settings import Settings
+
+MRN = "SYN1"
 
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name)
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
 
-    def run_job(self, *, account="tester", selected=None, inject=lambda sdk: None):
-        def connector(login, controller):
-            cm = demo.connect(login, controller)
-            with cm as sdk:
-                inject(sdk)
-            return cm
-
-        job = Job(self.folder, DEMO_MRNS, connector=connector)
-        job.action("start", {"username": account, "password": "password-marker"})
-        with job.cv:
-            self.assertTrue(job.cv.wait_for(lambda: job.state["phase"] != "scan", 8))
-            self.assertEqual(job.state["phase"], "choose", job.state)
-            names = [o["name"] for o in job.state["options"] if o["selected"]]
-            self.assertEqual(len(names), 3)
-            with self.assertRaises(ValueError):
-                job.action("download", {"selected": ["unauthorized"]})
-            job.action("download", {"selected": names if selected is None else selected})
-        job.thread.join(15)
-        self.assertEqual(job.state["phase"], "ready", job.state)
-        return job
-
-    def test_scoped_zip_portable_and_restricted_to_this_selection(self):
-        job = self.run_job()
-        job.action("export", {})
-        job.thread.join(10)
-        self.assertEqual(job.state["phase"], "done")
-        moved = self.folder / "copied.zip"
-        shutil.copyfile(job.state["output"], moved)
-        manifest = verify_zip(moved)
-        self.assertEqual(len(manifest["patients"]), 4)
-        with ZipFile(moved) as z:
-            self.assertEqual(len(z.namelist()), 53)
-            for summary in manifest["patients"]:
-                raw = z.read(summary["path"])
-                self.assertNotIn(b"password-marker", raw)
-                self.assertNotIn(b'"_links"', raw)
-                self.assertNotIn(b'"img_url"', raw)
-                data = json.loads(raw)
-                self.assertEqual(len(data["visits"]), 2)
-                self.assertEqual(len(data["files"]), 12)
-                self.assertTrue(all(v["visit"]["section_code"] == "70" for v in data["visits"]))
-                self.assertEqual([v["name"] for v in data["orders"] if v["selection"] == "unselected"],
-                                 ["OCT", "OCT"])
-                for other in DEMO_MRNS:
-                    if other != summary["mrn"]:
-                        self.assertNotIn(other.encode(), raw)
-                for row in data["orders"]:
-                    for item in row["attachments"]:
-                        self.assertEqual(manifest["files"][item["path"]]["sha256"], item["sha256"])
-        wrong = self.folder / "wrong-summary.zip"
-        with ZipFile(moved) as src, ZipFile(wrong, "w") as dest:
-            manifest["patients"][0]["mrn"] = "OTHER"
-            dest.writestr("manifest.json", json.dumps(manifest))
-            for name in manifest["files"]:
-                dest.writestr(name, src.read(name))
-        with self.assertRaises(BadZipFile):
-            verify_zip(wrong)
-        with ZipFile(moved, "a") as z:
-            z.writestr("unrelated", b"unexpected")
-        with self.assertRaises(BadZipFile):
-            verify_zip(moved)
-        # The old cohort cache must not cause previously selected attachments to leak.
-        empty = self.run_job(selected=[])
-        self.assertTrue(all(not p["files"] for p in empty.result[1]))
-        self.assertGreater(empty.state["cached"], 0)
+    def collect(self, *, account="tester", inject=lambda sdk: None):
+        job = Job(self.folder, [MRN])
+        with demo.connect(None, job) as sdk, checkpoints(self.folder, account) as cache:
+            inject(sdk)
+            patient = ClinicPatient(job, sdk, cache, 1, MRN)
+            patient.collect_clinic("full", None, None)
+            return cache.root, patient.result()
 
     def test_cache_reuses_successes_only_and_detects_tampering(self):
         attempts = Mock(wraps=demo._image)
@@ -105,33 +44,31 @@ class DownloadTests(unittest.TestCase):
         def inject(sdk):
             sdk.orders.download_pacs_image = attempts
 
-        first = self.run_job(inject=inject)
-        self.assertEqual(attempts.call_count, 48)
-        root, records, _ = first.result
-        damaged = root / records[2]["files"][0]["path"]
+        root, row = self.collect(inject=inject)
+        self.assertEqual(attempts.call_count, 12)
+        damaged = root / row["files"][0]["path"]
         damaged.write_bytes(b"x" * damaged.stat().st_size)
-        first.action("export", {})
-        first.thread.join(10)
-        self.assertEqual(first.state["phase"], "ready")
-        self.assertFalse(list(self.folder.rglob("*.zip")))
-        second = self.run_job(inject=inject)
-        self.assertEqual(second.state["issues"], 0)
-        self.assertEqual(attempts.call_count, 49)
-        self.run_job(account="another", inject=inject)
-        self.assertEqual(attempts.call_count, 97)
+        _, repaired = self.collect(inject=inject)
+        self.assertEqual(repaired["issues"], [])
+        self.assertEqual(attempts.call_count, 13)
+        self.collect(account="another", inject=inject)
+        self.assertEqual(attempts.call_count, 25)
 
-    def test_unverified_patient_and_foreign_soap_never_exported(self):
-        def inject(sdk):
-            sdk.records.get_visit_cases = lambda mrn: demo._visits("OTHER" if mrn == DEMO_MRNS[0] else mrn)
+    def test_unverified_visits_and_foreign_soap_are_rejected(self):
+        def foreign_visits(sdk):
+            sdk.records.get_visit_cases = lambda mrn: demo._visits("OTHER")
+
+        with self.assertRaises(ParseError):
+            self.collect(inject=foreign_visits)
+
+        def foreign_soap(sdk):
             sdk.records.get_soap = lambda case: demo._soap(replace(case, mrn="OTHER"))
-        job = self.run_job(inject=inject)
-        results = job.result[1]
-        self.assertEqual(results[0]["status"], "skipped")
-        self.assertNotIn("OTHER", json.dumps(results))
-        for result in results[1:]:
-            self.assertTrue(all(v["soap"] is None for v in result["visits"]))
-            self.assertEqual(result["status"], "partial")
-        self.assertEqual(self.run_job().state["issues"], 0)
+
+        _, row = self.collect(inject=foreign_soap)
+        self.assertNotIn("OTHER", json.dumps(row))
+        self.assertTrue(all(v["soap"] is None for v in row["visits"]))
+        self.assertEqual(row["status"], "partial")
+        self.assertEqual(self.collect()[1]["issues"], [])
 
     def test_resume_across_login_and_day_refreshes_empty_and_changed_sources(self):
         orders = Mock(wraps=demo._orders)
@@ -147,89 +84,85 @@ class DownloadTests(unittest.TestCase):
 
             with patch("vghks_bot.retina_download.archive.today", return_value=day), \
                     patch("vghks_bot.retina_download.collect.today", return_value=day):
-                return self.run_job(inject=inject, selected=[])
+                return self.collect(inject=inject)[1]
 
         attempt(date(2026, 1, 1), "session-A", "A")
-        self.assertEqual((orders.call_count, soap.call_count), (8, 8))
+        self.assertEqual((orders.call_count, soap.call_count), (2, 2))
         soap.side_effect = demo._soap
         updated = attempt(date(2026, 1, 2), "session-B", "A")
-        self.assertEqual((orders.call_count, soap.call_count), (8, 12))
-        self.assertTrue(all(row["counts"]["soap"] == 2 for row in updated.result[1]))
+        self.assertEqual((orders.call_count, soap.call_count), (2, 3))
+        self.assertEqual(updated["counts"]["soap"], 2)
         attempt(date(2026, 1, 2), "session-C", "B")
-        self.assertEqual((orders.call_count, soap.call_count), (16, 20))
+        self.assertEqual((orders.call_count, soap.call_count), (4, 5))
         attempt(date(2026, 1, 11), "session-D", "B")
-        self.assertEqual((orders.call_count, soap.call_count), (24, 28))
+        self.assertEqual((orders.call_count, soap.call_count), (6, 7))
 
     def test_scanned_only_soap_reuses_pdf_and_excludes_foreign_reference(self):
         fetch = Mock(return_value=BinaryAsset(b"%PDF-1.4\nsynthetic\n%%EOF", "application/pdf"))
 
-        def scan(case):
-            mrn = "OTHER" if case.mrn == DEMO_MRNS[0] else case.mrn
-            ref = PdfAttachmentRef(mrn, f"//HFS01_1A0/OPG/{mrn}/REQ/scan.pdf")
-            return SoapRecord(case, (), scanned_pdf_refs=(ref,))
-
         def inject(sdk):
             sdk.orders.download_pdf = fetch
-            sdk.records.get_soap = scan
+            sdk.records.get_soap = lambda case: SoapRecord(case, (), scanned_pdf_refs=tuple(
+                PdfAttachmentRef(owner, f"//HFS01_1A0/OPG/{owner}/REQ/scan.pdf") for owner in (MRN, "OTHER")))
 
-        job = self.run_job(inject=inject, selected=[])
-        self.assertEqual(fetch.call_count, 3)
-        self.assertEqual(job.result[1][0]["status"], "partial")
-        self.assertEqual(job.result[1][0]["files"], [])
-        for row in job.result[1][1:]:
-            self.assertEqual(row["counts"]["soap"], 2)
-            self.assertEqual(row["counts"]["pdfs"], 1)
-            self.assertEqual(len(row["files"]), 1)
-            for visit in row["visits"]:
-                self.assertEqual(visit["soap"]["attachments"], row["files"])
+        _, row = self.collect(inject=inject)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(fetch.call_args.args[0].mrn, MRN)
+        self.assertEqual(row["status"], "partial")
+        self.assertEqual(len(row["visits"]), 2)
+        self.assertEqual(row["counts"]["pdfs"], 1)
+        scans = [asset for asset in row["files"] if asset["media_type"] == "application/pdf"]
+        for visit in row["visits"]:
+            self.assertEqual(visit["soap"]["status"], "available")
+            self.assertEqual(visit["soap"]["issues"], ["SOAP_PDF_REF_INVALID"])
+            self.assertEqual(visit["soap"]["attachments"], scans)
 
     def test_selected_exam_with_text_only_is_flagged_for_review(self):
         def inject(sdk):
             sdk.orders.get_order_report = lambda ref: replace(demo._report(ref), pacs_refs=())
 
-        job = self.run_job(inject=inject)
-        for row in job.result[1]:
-            self.assertEqual(row["status"], "partial")
-            self.assertEqual(len(row["issues"]), 6)
-            self.assertTrue(all(i["code"] == "NO_DOWNLOADABLE_ATTACHMENT" for i in row["issues"]))
-
-    def test_simultaneous_exports_keep_existing_zip_and_each_other(self):
-        def export(batch):
-            patients = [{"mrn": str(batch * 10 + n), "status": "skipped", "issues": [],
-                         "counts": {}, "files": [], "date_range": []} for n in range(1, 5)]
-            return export_zip(self.folder, self.folder, patients, [], demo=False)
-
-        with patch("vghks_bot.retina_download.archive.timestamp", return_value="2026-01-02T03:04:05.000000+08:00"):
-            original = self.folder / "Retina-2026-01-02T030405-000000.zip"
-            original.write_bytes(b"existing")
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                paths = list(pool.map(export, range(3)))
-            self.assertEqual(original.read_bytes(), b"existing")
-            self.assertEqual(len(set(paths)), 3)
-            for batch, path in enumerate(paths):
-                rows = verify_zip(path)["patients"]
-                self.assertEqual([r["mrn"] for r in rows], [str(batch * 10 + n) for n in range(1, 5)])
-
-    def test_fixed_cohort_rejects_interactive_roster_changes(self):
-        job = Job(self.folder, DEMO_MRNS, connector=demo.connect)
-        with self.assertRaises(ValueError):
-            job.action("roster", {"mrns": "11 22 33 44"})
-        self.assertEqual(job.mrns, DEMO_MRNS)
-        self.assertEqual(job.state["phase"], "idle")
-        with Server(job) as server:
-            self.assertNotIn(b'id="roster"', server.panel)
-            self.assertIn(b'data-count="reviews"', server.panel)
+        _, row = self.collect(inject=inject)
+        self.assertEqual(row["status"], "partial")
+        self.assertEqual(len(row["issues"]), 6)
+        self.assertTrue(all(i["code"] == "NO_DOWNLOADABLE_ATTACHMENT" for i in row["issues"]))
 
     def test_nonclinical_fields(self):
         data = {"subjective": "s/p IVI-E2", "nested": [{"HID": "one", "password": "two",
                 "file_path": "local", "cookie": "three", "url": "url", "img_url": "img"}]}
         self.assertEqual(filtered(data, export=True), {"subjective": "s/p IVI-E2", "nested": [{}]})
+
+    def test_only_an_integrated_session_can_connect(self):
+        job = Job(self.folder, [MRN])
         with self.assertRaises(ValueError):
-            patient_list("10 11 12 10")
+            connect(PortalCredentials("demo", "demo"), job)
+        for action in ("start", "download", "export"):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                job.action(action, {})
+
+    def test_cancel_pending_access_and_reject_expired_answers(self):
+        job = Job(self.folder, [MRN])
+        job.current = MRN
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(job.access, MRN, [{"code": "A", "label": "測試"}])
+            try:
+                with job.cv:
+                    self.assertTrue(job.cv.wait_for(lambda: "access" in job.state, 2))
+                    prompt = job.action("state", {})["access"]
+                    with self.assertRaises(ValueError):
+                        job.action("access", {"id": "expired", "code": "A"})
+            finally:
+                job.action("exit", {})
+            with self.assertRaises(Stopped):
+                task.result(timeout=2)
+            self.assertNotIn("access", job.action("state", {}))
+            with self.assertRaises(ValueError):
+                job.action("access", {"id": prompt["id"], "code": "A"})
 
     def test_access_requires_explicit_choice_and_can_be_skipped(self):
-        job = Job(self.folder, DEMO_MRNS)
-        job.current = DEMO_MRNS[0]
+        gateway = AccountGateway(None, NetworkGate(1))
+        gateway.online, gateway.settings = True, Settings(min_delay_seconds=2, max_delay_seconds=4)
+        job = Job(self.folder, [MRN], gateway=gateway)
+        job.current = MRN
         with connect(PortalCredentials("demo", "demo"), job) as sdk:
             form = SimpleNamespace(inputs=(("value(smr_hhisnum)", job.current, "hidden"),),
                                    offered_reasons={"1A", "B"})
@@ -257,22 +190,3 @@ class DownloadTests(unittest.TestCase):
                             adapter._submit_access_review_raw(form)
                         self.assertEqual(submit.call_count, 1)
                     thread.join(2)
-
-    def test_local_api_rejects_wrong_origins_and_tokens(self):
-        job = Job(self.folder, DEMO_MRNS, connector=demo.connect)
-        with Server(job) as server:
-            thread = threading.Thread(target=server.run)
-            thread.start()
-            try:
-                for origin, token, status in [("https://other.invalid", server.token, 403),
-                                              (server.origin, "invalid", 403),
-                                              (server.origin, server.token, 200)]:
-                    with closing(HTTPConnection(*server.server_address, timeout=3)) as conn:
-                        conn.request("POST", "/api/state", "{}", headers={
-                            "Content-Type": "application/json", "Origin": origin, "X-Token": token})
-                        response = conn.getresponse()
-                        self.assertEqual(response.status, status)
-                        self.assertEqual(b"DEMO1" in response.read(), status == 200)
-            finally:
-                job.action("exit", {})
-                thread.join(3)
