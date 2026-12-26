@@ -68,17 +68,18 @@ window.RetinaExport = (() => {
       const title = (deck.dataset.exam==="Color" && !image.eye ? "" : eye(image.eye)+" ")+
         deck.dataset.exam+(image.page ? " · 第 "+image.page+" 頁" : "");
       caption.append(el("strong",title));
-      for (const m of image.metrics) {
-        const value = Number(m.value);
-        if (m.name !== "CST" || !Number.isInteger(value) || value < 1 || value > 9999) continue;
-        if (m.eye && image.eye && image.eye!=="OU" && m.eye!==image.eye) continue;
-        const side = m.eye && m.eye!==image.eye ? eye(m.eye)+" " : "";
-        const metric = el("span",side+"CST "+value+" µm"+(m.verified ? " ✓" : " ⚠"));
+      const readings=deck.dataset.exam==="OCT" ? RetinaTrend.readings({images:[image]}) : [];
+      const regions=div("paper-regions");
+      for (const {metric:m} of readings) {
+        const side=m.eye!==image.eye ? eye(m.eye)+" " : "";
+        const metric = el("span",side+RetinaTrend.zones[m.name]+" "+m.value+" µm"+(m.verified ? " ✓" : " ⚠"));
         metric.className = m.verified ? "verified" : "candidate";
-        metric.dataset.cst=value;
-        metric.dataset.eye=sideOf(m.eye || image.eye);
+        metric.dataset.zone=m.name;
+        metric.dataset.value=m.value;
+        if (m.name==="CST") metric.dataset.cst=m.value;
+        metric.dataset.eye=m.eye;
         metric.title = m.verified ? "已核對" : "辨識候選，需核對";
-        caption.append(metric);
+        (m.name==="CST" ? caption : regions).append(metric);
       }
       if (total>1) {
         const radio = el("input");
@@ -96,6 +97,7 @@ window.RetinaExport = (() => {
         caption.append(div("pager",prev,el("span",(index+1)+" / "+total),next));
         deck.append(radio);
       }
+      if (regions.childElementCount) caption.append(regions);
       const link = el("label"), toggle = el("input"), photo = el("img");
       link.className = "photo";
       toggle.type = "checkbox";
@@ -179,7 +181,7 @@ window.RetinaExport = (() => {
 
   // This function is embedded in the report. Its only data source is the selected,
   // sanitized timeline markup. It never needs the original case, URLs or identifiers.
-  function portableTrend(drugs,labels) {
+  function portableTrend(drugs,labels,zones) {
     const one=(node,selector)=>node.querySelector(selector);
     const all=(node,selector)=>Array.from(node.querySelectorAll(selector));
     const side=node=>node.closest(".cell").dataset.eye;
@@ -193,20 +195,15 @@ window.RetinaExport = (() => {
       }));
       const reports=all(block,".deck").map(deck=>{
         const name=deck.dataset.exam;
-        const images=all(deck,"figure").map(figure=>({figure,eye:figure.dataset.eye}));
-        const values=new Map();
-        if (name==="OCT") for (const item of images) for (const tag of all(item.figure,"[data-cst]")) {
-          const eye=tag.dataset.eye,value=Number(tag.dataset.cst);
-          if (!["OD","OS"].includes(eye) || (item.eye!==eye && item.eye!=="OU")) continue;
-          const verified=tag.classList.contains("verified"),key=eye+value;
-          if (verified || !values.has(key)) values.set(key,{item,metric:{value,eye,verified}});
-        }
-        return {id:deck.dataset.report,name,side:name==="Color"?"Color":side(deck),images,cst:[...values.values()]};
+        const images=all(deck,"figure").map(figure=>({figure,eye:figure.dataset.eye,
+          metrics:all(figure,"[data-zone]").map(tag=>({name:tag.dataset.zone,eye:tag.dataset.eye,
+            value:Number(tag.dataset.value),verified:tag.classList.contains("verified")}))}));
+        return {id:deck.dataset.report,name,side:name==="Color"?"Color":side(deck),images};
       });
       return {date:date.textContent,t:Number(block.dataset.day),acuity,events,reports};
     });
     const supportsVa=days.some(row=>row.acuity.length);
-    const supportsCst=days.some(row=>row.reports.some(r=>r.cst.length));
+    const supportsCst=days.some(row=>row.reports.some(r=>r.images.some(i=>i.metrics.length)));
     function cstIndicator(verified) {
       const mark=document.createElement("span");
       mark.textContent=verified?"✓":"⚠";
@@ -257,14 +254,14 @@ window.RetinaExport = (() => {
           rows:()=>days,eye:()=>focus,initialDay:"first",supportsCst,supportsVa,drugs,
           dayLabel,day:jump && (date=>jump(days.findIndex(d=>d.date===date))),
           examLabels:new Map(labels.map(s=>[s,s])),
-          cstIndicator,editImage,getReportCst:report=>report.cst
+          zones,cstIndicator,editImage:(row,report,side,item)=>editImage(row,report,side,item)
         });
         one(panel,".tr-toolbar").prepend(eyes);
       } else trend.refresh();
     });
   }
 
-  function build(rows,data,dates,assets) {
+  function build(rows,data,dates,assets,zones) {
     const {doc,nonce,main,head,timeline,chart,headings,board,zero}=
       paperFor("IVI 病程",rows,assets.css,dates?"就診日期":"追蹤時間",assets.views);
     chart.className="rt";
@@ -308,19 +305,20 @@ window.RetinaExport = (() => {
     const notes = [];
     if (events.length && rows.some(row=>row.events.length)) notes.push("針次與間隔按各眼完整紀錄計算，含未選取的注射。");
     if (pixels.length) notes.push("點圖放大，左右滑動或按方向鍵翻頁。雙指縮放，放大後單指拖曳。按 Esc 或 × 返回。");
-    if (main.querySelector(".candidate,.verified")) notes.push("CST　✓ 已核對　⚠ 辨識候選");
+    if (main.querySelector(".candidate,.verified")) notes.push("視網膜厚度　✓ 已核對　⚠ 辨識候選");
     if (notes.length) timeline.append(el("footer",notes.join("　")));
     // Only bundled code and fixed vocabulary enter the executable script.
     const drugs=Object.fromEntries(Object.entries(names).filter(([code])=>
       rows.some(row=>row.events.some(e=>e.drug===code))));
-    const script=scriptFor(nonce,assets.trend,portableTrend,drugs,[...exams.values()]);
+    const script=scriptFor(nonce,assets.trend,portableTrend,drugs,[...exams.values()],zones);
     doc.body.append(main,script);
     return serialize(doc,pixels);
   }
 
   async function prepare(data,pick,{summary,summaryLines}={}) {
+    const zones=Object.keys(RetinaTrend.zones).filter(name=>(pick.zones ?? ["CST"]).includes(name));
     return ClinicalExport.prepare({rows:selected(data,pick),filename:"IVI-course.html",tool:"retina",
-      summary,summaryLines,captionEye:eye,build:(pages,dates,assets)=>build(pages,data,dates,assets)});
+      summary,summaryLines,captionEye:eye,build:(pages,dates,assets)=>build(pages,data,dates,assets,zones)});
   }
   return {prepare};
 })();

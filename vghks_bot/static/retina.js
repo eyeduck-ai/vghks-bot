@@ -963,7 +963,7 @@ window.RetinaTimeline = (() => {
         rangeButtons, edges,
         rows:()=>dates.filter(row=>inRange(row.date) && !filter.hiddenDates.has(row.date)),
         eye:()=>filter.eye, supportsCst:data.supports_cst!==false,
-        getReportCst, cstIndicator, examLabels, drugs, editEvent, editImage, day:jumpToDay,
+        cstIndicator, examLabels, drugs, editEvent, editImage, day:jumpToDay,
         readText(row,report) {
           const note = popup(row.date+"　"+report.name);
           note.body.append(el("pre","",report.text || "未保存影像或報告文字。"));
@@ -1244,6 +1244,7 @@ window.RetinaTimeline = (() => {
     function previewExport() {
       const chosen = {};
       for (const kind of Object.keys(labels)) chosen[kind] = [...selection[kind]];
+      if (trend && data.supports_cst!==false) chosen.zones=trend.visibleZones();
       const summaryLines = [];
       for (const row of dates) {
         const parts = [];
@@ -1280,39 +1281,16 @@ window.RetinaTimeline = (() => {
     function isCst(metric) {
       return String(metric.name).trim().toUpperCase() === "CST";
     }
-    // Indexes refer to the displayed eye's sequence. Never assign an unspecified
-    // OU measurement to either eye or use an OCR result that conflicts with it.
-    function getReportCst(report,side) {
-      if (data.supports_cst === false) return [];
-      const values = new Map();
-      for (const [index,item] of report.images.entries()) {
-        for (const reading of item.metrics || []) {
-          if (!isCst(reading)) continue;
-          const eye = reading.eye || item.eye;
-          const value = Number(reading.value);
-          if (!sides.includes(eye) || !forEye(item,eye) || (sides.includes(side) && eye !== side) ||
-              !Number.isInteger(value) || value < 1 || value > 9999) continue;
-          const key = eye+"-"+value;
-          if (!values.has(key)) values.set(key,new Map());
-          const sources = values.get(key);
-          const metric = {...reading,eye,value};
-          if (!sources.has(item.id) || metric.verified) sources.set(item.id,{item,metric,index});
-        }
-      }
-      return [...values.values()].map(group=>{
-        const sources = [...group.values()];
-        const best = sources.find(source=>source.metric.verified) || sources[0];
-        return {...best,sources};
-      });
-    }
     function cstIndicator(verified) {
       const mark = verified ? el("span","rt-cst-confirmed","✓") : el("span","rt-cst-warning","⚠︎");
       mark.setAttribute("aria-hidden","true");
       return mark;
     }
-    function reportCst(row,report,side,values) {
-      const strip = box("rt-row rt-report-cst",el("strong","","CST"));
-      for (const {item,metric,index,sources} of values) {
+    function reportThickness(row,report,side,values) {
+      const strip = box("rt-row rt-report-cst");
+      const central = values.filter(s=>isCst(s.metric));
+      if (central.length) strip.append(el("strong","","CST"));
+      for (const {item,metric,index,sources} of central) {
         const value = metric.eye+" "+metric.value+" µm";
         const status = metric.verified ? "已核對" : "OCR 候選，需核對";
         const source = "第 "+(index+1)+" 張";
@@ -1327,67 +1305,126 @@ window.RetinaTimeline = (() => {
           "第 "+(s.index+1)+" 張（"+(s.metric.verified ? "已核對" : "候選")+"）").join("、");
         strip.append(button);
       }
+      const sectors = new Map();
+      for (const {metric,sources} of values) {
+        if (isCst(metric)) continue;
+        for (const source of sources) {
+          const key = source.item.id+"-"+metric.eye;
+          if (!sectors.has(key)) sectors.set(key,{...source,names:new Set()});
+          sectors.get(key).names.add(metric.name);
+        }
+      }
+      for (const {item,index,metric,names} of sectors.values()) {
+        const label = metric.eye+" 分區 "+names.size+"/8";
+        const button = action(label,()=>editImage(row,report,side,item,metric.name),"rt-sector-link",
+          "開啟第 "+(index+1)+" 張 "+label+" 的視網膜厚度");
+        button.dataset.item = item.id;
+        strip.append(button);
+      }
       return strip;
     }
-    function metrics(item) {
+    function metrics(item,history=false) {
       const info = box("rt-row rt-values");
       for (const metric of item.metrics || []) {
-        if (isCst(metric)) continue;
-        const title = [metric.eye,metric.name,metric.value,metric.unit].filter(v=>v != null && v !== "").join(" ");
+        if (isCst(metric) || (!history && Object.hasOwn(RetinaTrend.zones,metric.name))) continue;
+        const title = [metric.eye,RetinaTrend.zones[metric.name] || metric.name,metric.value,metric.unit]
+          .filter(v=>v != null && v !== "").join(" ");
         const status = metric.verified ? " · 已核對" : "";
         info.append(el("span",metric.verified ? "rt-verified" : "",title + status));
         if (metric.evidence) info.append(el("span","rt-sub",metric.evidence));
       }
       return info;
     }
-    function cstEditor(item,eye) {
-      const value = input("number","","CST 核對值（µm）");
-      value.min = "1";
-      value.max = "9999";
-      value.step = "1";
-      value.inputMode = "numeric";
-      value.placeholder = "—";
-      const panel = field("CST",value);
-      panel.classList.add("rt-cst");
-      const indicator = el("span","rt-cst-indicator");
-      panel.append(el("span","rt-sub","µm"),indicator);
+    function thicknessEditor(item,eye,viewer,initialName) {
+      const zones = RetinaTrend.zones;
+      const full = item.exam === "Microsonography";
+      const names = full ? Object.keys(zones) : ["CST"];
       const originals = item.ocr_metrics?.length ? item.ocr_metrics : item.metrics || [];
-      // A single, unambiguous value can be offered for review. OCR for the other
-      // eye can still be present in the library after an eye correction.
-      function readings(source,verified) {
-        return [...new Set(source.filter(m=>isCst(m) && !!m.verified===verified &&
-          (m.eye || item.eye)===eye.value).map(m=>Number(m.value))
-          .filter(n=>Number.isInteger(n) && n>=1 && n<=9999))];
+      const panel = box("rt-thickness");
+      const grid = box(full ? "rt-macula" : "");
+      const detail = el("div","rt-zone-detail");
+      detail.setAttribute("aria-live","polite");
+      panel.append(el("strong","",full ? "視網膜厚度（µm）" : "厚度（µm）"),grid,detail);
+      const fields = new Map();
+      let active = names.includes(initialName) ? initialName : "CST";
+
+      function readings(source,name,verified) {
+        return [...new Set(source.map(m=>RetinaTrend.reading(m,item,eye.value))
+          .filter(m=>m?.name===name && m.verified===verified).map(m=>m.value))];
+      }
+      function locate(name) {
+        active = name;
+        const {group,control} = fields.get(name);
+        for (const f of fields.values()) f.group.classList.toggle("is-active",f.group===group);
+        detail.textContent = zones[name]+"　"+group.title;
+        const matches = originals.filter(m=>m.name===name && m.eye===eye.value && m.bbox);
+        viewer.highlight(!control.disabled && matches.length===1 ? matches[0].bbox : null);
+      }
+      for (const name of names) {
+        const control = input("number","",zones[name]+" 核對值（µm）");
+        Object.assign(control,{min:"1",max:"9999",step:"1",inputMode:"numeric",placeholder:"—"});
+        const group = el("label",name==="CST" ? "rt-zone rt-cst" : "rt-zone");
+        group.dataset.zone = name;
+        const label = el("span","",zones[name].replace("圈","").replace(/[方側]$/,""));
+        const indicator = el("span","rt-cst-indicator");
+        group.append(box("rt-zone-label",label,indicator),control);
+        fields.set(name,{group,control,indicator});
+        grid.append(group);
+        control.onfocus = () => locate(name);
+        control.oninput = ()=>{
+          indicator.replaceChildren();
+          group.dataset.state = "editing";
+          group.title = "尚未儲存";
+          control.setAttribute("aria-description",group.title);
+          locate(name);
+        };
       }
       function sync() {
-        value.disabled = !sides.includes(eye.value);
-        value.value = "";
-        indicator.replaceChildren();
-        const eligible = !value.disabled && forEye(item,eye.value);
-        const verified = eligible ? readings(item.metrics || [],true) : [];
-        const candidates = eligible ? readings(originals,false) : [];
-        const source = verified.length ? verified : candidates;
-        let text = value.disabled ? "請先選擇 OD 或 OS" : "手動輸入 CST";
-        if (source.length===1) {
-          value.value = source[0];
-          indicator.append(cstIndicator(!!verified.length));
-          text = verified.length ? "已核對" : "OCR 候選，請核對";
-        } else if (source.length>1) {
-          text = "有多個讀值，請核對原圖後手填";
-          indicator.append(cstIndicator(false));
+        const single = sides.includes(eye.value);
+        grid.dataset.eye = single ? eye.value : "";
+        for (const [name,{control,group,indicator}] of fields) {
+          control.disabled = !single;
+          control.value = "";
+          indicator.replaceChildren();
+          const eligible = single && forEye(item,eye.value);
+          const verified = eligible ? readings(item.metrics || [],name,true) : [];
+          const candidates = eligible ? readings(originals,name,false) : [];
+          const source = verified.length ? verified : candidates;
+          let text = !single ? "請先選擇 OD 或 OS" : "可手動輸入";
+          group.dataset.state = "";
+          if (source.length===1) {
+            control.value = source[0];
+            indicator.append(cstIndicator(!!verified.length));
+            text = verified.length ? "已核對" : "候選，請核對";
+            group.dataset.state = verified.length ? "verified" : "candidate";
+          } else if (source.length>1) {
+            text = "讀值衝突，請核對原圖後手填";
+            indicator.append(cstIndicator(false));
+          }
+          if (candidates.length) text += " · 原 OCR "+candidates.join("、")+" µm";
+          group.title = text;
+          control.setAttribute("aria-description",text);
         }
-        if (candidates.length) text += " · 原 OCR "+candidates.join("、")+" µm";
-        panel.title = text;
-        value.setAttribute("aria-description",text);
+        locate(active);
       }
-      value.oninput = ()=>{
-        indicator.replaceChildren();
-        panel.title = "尚未儲存";
-        value.setAttribute("aria-description",panel.title);
-      };
+      function saveValues(change,error) {
+        for (const [name,{control}] of fields) {
+          if (control.disabled) continue;
+          const value = control.value ? control.valueAsNumber : null;
+          if (!control.validity.valid || (value!==null && (!Number.isInteger(value) || value<1 || value>9999))) {
+            error.textContent = zones[name]+" 請填入 1–9999 的正整數，或留白。";
+            error.hidden = false;
+            control.focus();
+            return false;
+          }
+          if (name==="CST") change.cst = value;
+          else if (value!==null || Object.hasOwn(item.sectors || {},name))
+            (change.sectors ??= {})[name] = value;
+        }
+        return true;
+      }
       eye.onchange = sync;
-      sync();
-      return {panel,value};
+      return {panel,sync,saveValues};
     }
     function featureScores(features) {
       const panel = box("rt-features",el("strong","","研究模型分數"),
@@ -1399,7 +1436,7 @@ window.RetinaTimeline = (() => {
       }
       return panel;
     }
-    function editImage(row,report,side,initial) {
+    function editImage(row,report,side,initial,zone="CST") {
       const source = report.allImages?.length ? report.allImages : report.images;
       const all = source.some(item=>item.id===initial.id) ? source : [initial];
       const groups = new Map(sides.map(eye=>[eye,all.filter(item=>forEye(item,eye))]));
@@ -1447,23 +1484,13 @@ window.RetinaTimeline = (() => {
         modal.dialog.setAttribute("aria-label",title);
         modal.error.hidden = true;
         const eye = select(eyes,known(item.eye),"影像眼別");
-        const editor = data.supports_cst === false ? null : cstEditor(item,eye);
+        const editor = data.supports_cst===false ? null :
+          thicknessEditor(item,eye,viewer,item.id===initial.id ? zone : "CST");
         const saveButton = action("儲存核對",()=>{
           if (!saveButton.isConnected || !modal.dialog.open) return;
           const change = {kind:"image",id:item.id,eye:eye.value};
           if (item.image_revision) change.image_revision=item.image_revision;
-          if (editor) {
-            const {value} = editor;
-            const cst = value.value ? value.valueAsNumber : null;
-            if (!value.validity.valid || (cst !== null && (!Number.isInteger(cst) ||
-                !sides.includes(eye.value) || cst < 1 || cst > 9999))) {
-              modal.error.textContent = "單眼 CST 核對值須為 1–9999 的正整數，或留白。";
-              modal.error.hidden = false;
-              value.focus();
-              return;
-            }
-            change.cst = cst;
-          }
+          if (editor && !editor.saveValues(change,modal.error)) return;
           save(change,saveButton,modal);
         },"rt-primary");
         const edit = box("rt-image-edit",field("眼別",eye));
@@ -1473,13 +1500,7 @@ window.RetinaTimeline = (() => {
         const details = [metrics(item)];
         if (item.features?.length) details.push(featureScores(item.features));
         viewer.preview(imageAsset(item,title),edit,pick("images",item,"勾選 "+title,"納入報告"),...details);
-        if (editor) {
-          const locate = () => viewer.highlight(item.ocr_metrics?.find(metric =>
-            isCst(metric) && metric.eye === eye.value && !editor.value.disabled)?.bbox);
-          editor.value.addEventListener("focus",locate);
-          eye.addEventListener("change",locate);
-          locate();
-        }
+        editor?.sync();
       }
       switchTo(sides.includes(side) && forEye(initial,side) ? side : "all");
     }
@@ -1487,7 +1508,7 @@ window.RetinaTimeline = (() => {
       const title = row.date+" "+report.name+" "+eyeName(item.eye)+" 第 "+(index+1)+" 張";
       const open = ()=>editImage(row,report,side,item);
       const check = pick("images",item,"勾選 "+title,nav ? "勾選" : "第 "+(index+1)+" 張");
-      const verify = data.supports_cst === false ? "核對眼別" : "核對眼別與 CST";
+      const verify = data.supports_cst === false ? "核對眼別" : "核對眼別與視網膜厚度";
       const tools = box("rt-photo-tools",action("核對眼別",open,"rt-link",verify+" "+title));
       if (expand) tools.append(expand);
       const info = box("rt-photo-actions",check);
@@ -1509,8 +1530,8 @@ window.RetinaTimeline = (() => {
       // Each eye keeps its own position, but both follow the report's expansion state.
       const key = JSON.stringify([report.id,side,side === "Color" ? filter.eye : ""]);
       card.dataset.key = key;
-      const values = getReportCst(report,side);
-      if (values.length) card.append(reportCst(row,report,side,values));
+      const values = data.supports_cst===false ? [] : RetinaTrend.readings(report,side);
+      if (values.length) card.append(reportThickness(row,report,side,values));
       const full = expanded.has(report.id);
       if (count === 1) card.append(photo(row,report,side,items[0],0));
       if (count > 1) {
@@ -1562,7 +1583,7 @@ window.RetinaTimeline = (() => {
               link.append(item.mime==="application/pdf" ? "開啟 PDF" : imageAsset(item,title));
               const label=[title,...(item.metrics||[]).filter(isCst).map(metric=>
                 "CST "+metric.value+" µm"+(metric.verified ? " ✓" : " ⚠"))].join("　");
-              version.append(box("rt-history-image",el("strong","",label),link,metrics(item)));
+              version.append(box("rt-history-image",el("strong","",label),link,metrics(item,true)));
             }
           };
           modal.body.append(version);

@@ -10,6 +10,7 @@ from async_helpers import wait_event, wait_until
 from retina_demo import legacy_bundle
 
 from vghks_bot.bot import BotApplication
+from vghks_bot.image_analysis import ImageAnalysis
 from vghks_bot.retina_case import all_images
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings
@@ -113,13 +114,27 @@ class RetinaCaptureTests(TestCase):
                     self.assertEqual(state.get("mrn"), "DEMO2" if step == "switch" else None)
                     self.assertTrue(all(not i["eye"] for i in all_images(self.tool.library.read("DEMO1"))))
 
-    def test_only_legacy_candidate_missing_its_box_recomputes_thickness(self):
+    def test_sector_upgrade_rechecks_located_and_unconfirmed_centres(self):
+        image = {"asset": "sample", "mime": "image/jpeg"}
+        with patch("vghks_bot.retina_vision.CST_VERSION", "fovea-2"):
+            eye, old = ImageAnalysis.retina_keys(image, {})
+        prior = {"versions": {"cst": "fovea-2"}, "processors": {"cst": old, "laterality": eye}}
+        current = ImageAnalysis.retina_keys(image, {})
+        self.assertNotEqual(current, (eye, old))
+        self.assertEqual(ImageAnalysis.retina_keys(image, {**prior, "metrics_status": "not_applicable"}), (eye, old))
+        for state in ({"metrics_status": "unconfirmed"}, {},
+                      {"metrics_status": "ok", "metrics": [{"name": "CST", "value": 271, "bbox": {"x0": .5}}]}):
+            with self.subTest(state=state):
+                self.assertEqual(ImageAnalysis.retina_keys(image, {**prior, **state}), current)
+
+    def test_legacy_upgrade_preserves_verified_centre_and_skips_non_table_images(self):
         first = next(all_images(self.read()))
         candidate = {"name": "CST", "value": 280, "eye": "OD", "unit": "µm"}
         original = self.tool.library.blob("DEMO1", first["asset"])[0]
 
         def legacy(content, mime, **options):
-            return {"status": "ok", "eye": "OD", "metrics": [candidate] if content == original else []}
+            return {"status": "ok", "eye": "OD", "metrics": [candidate] if content == original else [],
+                    "metrics_status": "ok" if content == original else "not_applicable"}
 
         with patch("vghks_bot.retina_vision.CST_VERSION", "fovea-1"), \
                 patch("vghks_bot.retina_vision.analyze", side_effect=legacy):

@@ -19,12 +19,13 @@ def synthetic_capture(data, mime, kind, *, active):
     """Keep the real account, attachment and revision checks. Replace only local inference."""
     active()
     assert data and mime == "image/jpeg" and kind in ("vf", "oct")
-    fields = [("RNFL", 82, "µm")] if kind == "oct" else [
-        ("MD", -3.25, "dB"), ("PSD", 2.44, "dB"), ("VFI", 92, "%"), ("Fovea", "Off", "dB")]
+    fields = [("RNFL", "µm", 82, 79), ("RNFL Superior", "µm", 85, 94),
+              ("RNFL Inferior", "µm", 100, 100)] if kind == "oct" else [
+        ("MD", "dB", -3.25), ("PSD", "dB", 2.44), ("VFI", "%", 92), ("Fovea", "dB", "Off")]
     return {"status": "ok", "page_count": 1, "original": [
-        {"name": name, "eye": "OD", "value": value, "unit": unit, "score": .95,
+        {"name": name, "eye": eye, "value": value, "unit": unit, "score": .95,
          "page": 1, "bbox": {"x0": .1, "x1": .3, "y0": .25, "y1": .38}}
-        for name, value, unit in fields]}
+        for name, unit, *values in fields for eye, value in zip(("OD", "OS"), values, strict=False)]}
 
 
 def check_capture(find, screenshot):
@@ -57,11 +58,33 @@ def check_capture(find, screenshot):
     screenshot("glaucoma-capture")
     find("#g-close").click()
     expect(vf.locator(".rt-cst-reading").filter(has_text="-4.21")).to_have_attribute("data-verified", "true")
+    oct_cell = find(".g-cell[data-column=oct]").first
+    differences = oct_cell.locator(".rt-cst-reading[data-difference]")
+    expect(differences).to_have_count(3)
+    oct_cell.get_by_role("button", name="OD−OS RNFL Superior -9 µm").press("Enter")
+    expect(source.get_by_label("OD RNFL Superior")).to_be_focused()
+    expect(source.locator("output[data-rnfl]")).to_have_text(["+3", "-9", "0"])
+    field = source.get_by_label("OS RNFL Superior")
+    for invalid in ("", "1.5", "0", "1000"):
+        field.fill(invalid)
+        expect(source.locator('output[data-rnfl="RNFL Superior"]')).to_have_text("—")
+    field.fill("９０")
+    expect(source.locator('output[data-rnfl="RNFL Superior"]')).to_have_text("-5")
+    source.get_by_text("儲存本頁").click()
+    expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("已儲存")
+    screenshot("glaucoma-rnfl")
+    find("#g-close").click()
+    expect(oct_cell.get_by_role("button", name="OD−OS RNFL Superior -5 µm")).to_have_attribute("data-verified", "true")
     find("#g-trend-tab").click()
     expect(find("#g-export")).to_be_enabled()
     expect(find('.gt-point[data-exam="Fovea"][data-value="30"]')).to_have_count(1)
     expect(find('.gt-state[data-exam="Fovea"]')).to_have_count(4)
-    expect(find('.gt-point[data-exam="RNFL"]')).to_have_count(4)
+    for eye in ("OD", "OS", "OD−OS"):
+        expect(find(f'.gt-point[data-exam="RNFL"][data-eye="{eye}"]')).to_have_count(4)
+    find('.gt-point[data-difference][data-exam="RNFL Superior"][data-value="-5"]').press("Enter")
+    expect(source.get_by_label("OD RNFL Superior")).to_be_focused()
+    expect(source.get_by_label("OS RNFL Superior")).to_have_value("90")
+    find("#g-close").click()
     expect(find('.gt-point[data-exam="MD"]')).to_have_count(5)
     find('.gt-point[data-exam="MD"][data-value="-4.21"]').press("Enter")
     expect(source.get_by_label("OD MD")).to_have_value("-4.21")
@@ -268,8 +291,61 @@ def check_report(page, find, preview):
     find("[data-fold=vf]").click()
     vf.locator(".g-report-pick input").check()
     check_single_reports(page, find)
+    check_rnfl_report(page, find)
     find("#g-all").click()
     expect(find("#g-count")).to_have_text("已選 44 項")
+
+
+def check_rnfl_report(page, find):
+    """One selected attachment. Rebuild signed differences offline only for paired eyes."""
+    from playwright.sync_api import expect
+
+    find("#g-clear").click()
+    oct_cell = find(".g-cell[data-column=oct]").first
+    oct_cell.locator(".rt-dot").first.click()
+    oct_cell.locator(".g-image-pick input").check()
+    report = page.context.browser.new_page(offline=True, service_workers="block")
+    try:
+        for eye in ("OU", "OS"):
+            find(f'#g-toolbar [data-eye="{eye}"]').click()
+            find("#g-export").click()
+            with page.expect_download() as result:
+                find(".r-proof").get_by_text("下載單檔網頁").click()
+            with TemporaryDirectory() as temp:
+                path = Path(temp) / "rnfl.html"
+                result.value.save_as(path)
+                report.goto(path.as_uri())
+                data = report.locator("#course").evaluate("node=>JSON.parse(node.textContent)")
+                source, = [file for day in data["dates"] for r in day["reports"] for file in r["images"]]
+                metrics = source["capture"]["metrics"]
+                assert len(metrics) == (6 if eye == "OU" else 3)
+                assert all(m["verified"] and m["eye"] in ("OD", "OS") for m in metrics)
+                differences = report.locator(".paper-metrics button[data-difference]")
+                if eye == "OS":
+                    assert all(m["eye"] == "OS" for m in metrics)
+                    expect(differences).to_have_count(0)
+                    report.get_by_text("趨勢圖", exact=True).click()
+                    expect(report.locator(".gt-point")).to_have_count(3)
+                    expect(report.locator(".gt-point[data-difference]")).to_have_count(0)
+                    continue
+                expect(differences).to_have_text([f"OD−OS RNFL{label} µm · 已核對"
+                                                  for label in (" +3", " Superior -5", " Inferior 0")])
+                differences.last.press("Enter")
+                expect(report.locator("dialog img")).to_be_visible()
+                report.keyboard.press("Escape")
+                report.get_by_text("趨勢圖", exact=True).click()
+                expect(report.locator(".gt-point[data-difference]")).to_have_count(3)
+                report.locator('.gt-point[data-difference][data-value="-5"]').press("Enter")
+                expect(report.locator("dialog img")).to_be_visible()
+                report.keyboard.press("Escape")
+                report.emulate_media(media="print")
+                expect(differences.last).to_be_visible()
+                assert report.pdf(format="A4").startswith(b"%PDF-")
+                report.emulate_media(media="screen")
+    finally:
+        report.close()
+        find('#g-toolbar [data-eye="OU"]').click()
+        oct_cell.locator(".rt-dot").last.click()
 
 
 def check_single_reports(page, find):
@@ -594,6 +670,7 @@ def browser_test(preview):
             find("#g-close").click()
             find('#g-toolbar [data-eye="OS"]').click()
             expect(find('.gt-point[data-eye="OD"]')).to_have_count(0)
+            expect(find(".gt-point[data-difference]")).to_have_count(0)
             expect(find('.gt-rx[data-drug="Azarga"]')).to_have_count(0)
             expect(vf_markers).to_have_count(4)
             find('#g-toolbar [data-eye="OD"]').click()
@@ -646,6 +723,11 @@ def browser_test(preview):
                 d.querySelector('.rt-original').getBoundingClientRect().bottom <=
                 d.querySelector('.clinical-capture-fields').getBoundingClientRect().top""")
             screenshot("glaucoma-capture-narrow")
+            find("#g-close").click()
+            find(".g-cell[data-column=oct] .rt-cst-reading").first.click()
+            expect(capture.locator("output[data-rnfl]")).to_have_count(3)
+            assert capture.locator(".g-capture-panel").evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+            screenshot("glaucoma-rnfl-narrow")
             find("#g-close").click()
             check_headers(find, narrow=True)
             assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")

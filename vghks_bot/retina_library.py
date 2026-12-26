@@ -33,7 +33,7 @@ from .retina_reports import (
     report_history,
 )
 from .retina_schema import check_retina_schema
-from .retina_vision import supports_cst
+from .retina_vision import SECTORS, supports_cst
 from .settings import timestamp, today
 
 MAX_FILE = 128 * 1024**2
@@ -624,6 +624,16 @@ class RetinaLibrary:
                     if cst is not None and (eye not in EYES or type(cst) is not int or not 1 <= cst <= 9999):
                         raise ValueError("CST 請選擇單眼並填入正整數。")
                     saved["cst"] = cst
+                if "sectors" in change:
+                    sectors = change["sectors"]
+                    if not data["supports_cst"] or image["exam"] != "Microsonography":
+                        raise ValueError("請在 OCR 版核對 OCT 厚度分區。")
+                    if not isinstance(sectors, dict) or any(name not in SECTORS for name in sectors):
+                        raise ValueError("視網膜厚度分區無效。")
+                    if any(v is not None and (eye not in EYES or type(v) is not int or not 1 <= v <= 9999)
+                           for v in sectors.values()):
+                        raise ValueError("分區厚度請選擇單眼並填入 1–9999 的正整數，或留白。")
+                    saved["sectors"] = sectors
             elif kind == "event":
                 if key and key not in {e["id"] for e in data["events"]}:
                     raise ValueError("找不到注射事件。")

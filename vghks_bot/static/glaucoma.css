@@ -100,12 +100,17 @@ body {
 #g-body .soap-prescription-period {margin-left:8px}
 #g-body .soap-notice,#g-body .soap-issues {color:#8b4d11}
 .rt .g-capture-values {padding:4px 4px 0;margin-bottom:4px}
+.g-capture-values .g-rnfl {width:100%;font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
+.g-rnfl :is(th,td) {padding:0}
+.rt.rt .g-rnfl .rt-cst-reading {width:100%;min-height:26px;gap:3px;padding:2px 3px}
 .rt #g-capture-status {font-variant-numeric:tabular-nums}
 .rt #g-controls[hidden]+#g-choices {margin-inline-start:auto}
 .g-capture-heading,.g-capture-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .g-capture-heading strong {margin-right:auto}
 .g-capture-actions {justify-content:flex-end;margin-top:12px}
 #g-body .g-capture-panel table {table-layout:fixed}
+#g-body .g-capture-panel output {color:#784398;font-weight:700;font-variant-numeric:tabular-nums}
+#g-body .g-capture-panel th {overflow-wrap:anywhere}
 #g-body .g-capture-panel :is(th,td) {text-align:center;white-space:normal;padding:6px 4px}
 #g-body .g-capture-panel tr:first-child th:nth-child(2) {color:var(--eye-od)}
 #g-body .g-capture-panel tr:first-child th:nth-child(3) {color:var(--eye-os)}

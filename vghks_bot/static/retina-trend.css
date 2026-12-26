@@ -15,6 +15,25 @@
   .rt .tr-ranges ~ .ctw-controls::before {padding-inline:2px}
 }
 .rt .tr-chart {--ctw-axis:68px}
+.rt .tr-zones {
+  display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));align-items:center;
+  max-width:500px;gap:3px 8px;margin:0 0 8px;padding:0 4px;font-size:13px
+}
+.rt .tr-zones strong {color:var(--ui-muted);font-weight:600}
+.rt .tr-zones label {
+  display:flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;
+  min-height:29px;border:1px solid var(--ui-border);border-radius:5px
+}
+.rt .tr-zones label:has(:checked) {
+  border-color:var(--selection-border);background:var(--selection-bg);color:var(--ui-accent);font-weight:600
+}
+.rt .tr-zones label:hover {border-color:var(--ui-control-border)}
+.rt .tr-zones input {width:15px;height:15px;accent-color:var(--ui-accent);margin:0;cursor:pointer}
+@container ctw-view (max-width:350px) {
+  .rt .tr-zones {gap:3px;font-size:12px}
+  .rt .tr-zones label {gap:2px}
+  .rt .tr-zones input {width:13px;height:13px}
+}
 .rt .tr-stage {display:grid;position:relative;grid-template-columns:var(--ctw-axis) minmax(0,1fr);align-items:start}
 .rt .tr-scroll {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:var(--ui-control-border) var(--ui-subtle)}
 .rt .tr-stage svg {display:block;max-width:none;overflow:visible}
@@ -59,4 +78,9 @@
 .rt .tr-tip {
   z-index:2;position:absolute;pointer-events:none;max-width:230px;white-space:pre-line;background:#232933f5;
   border-radius:6px;padding:8px 11px;line-height:1.55;font-size:12px;color:white;box-shadow:0 4px 12px #23293329
+}
+@media print {
+  .rt .tr-zones {display:none}
+  /* The print snapshot and its independent scale have matching view boxes. */
+  #chart.rt .tr-stage>svg {max-height:215mm}
 }

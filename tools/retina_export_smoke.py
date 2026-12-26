@@ -105,7 +105,7 @@ def _load_export(page, *scripts):
 
 
 def _mount(page):
-    _load_export(page, "retina-export.js")
+    _load_export(page, "retina-trend.js", "retina-export.js")
     page.evaluate("""async () => {
         // The first masked image must span several base64 chunks.
         const canvas = document.createElement("canvas");
@@ -480,6 +480,13 @@ def _trend(page, preview):
     expect(page.locator(".tr-exam")).to_have_count(3)
     expect(page.locator('.tr-point[data-metric="VA"]')).to_have_count(6)
     expect(page.locator('.tr-point[data-metric="CST"]')).to_have_count(6)
+    expect(page.locator('#timeline [data-zone="ParaSuperior"]')).to_have_count(6)
+    expect(page.locator('#timeline [data-zone="PeriNasal"]')).to_have_count(6)
+    expect(page.locator('.tr-point[data-metric="ParaSuperior"]')).to_have_count(6)
+    expect(page.locator('.tr-point[data-metric="PeriNasal"]')).to_have_count(0)
+    expect(page.locator('.tr-zones input:checked')).to_have_count(1)
+    page.get_by_role("checkbox", name="外圈鼻側").check()
+    expect(page.locator('.tr-point[data-metric="PeriNasal"]')).to_have_count(6)
     expect(page.locator('.tr-point[data-eye="OD"] circle:not(.tr-hit)').first).to_have_css("fill", "rgb(9, 112, 91)")
     expect(page.locator('.tr-point[data-eye="OS"] rect').first).to_have_css("fill", "rgb(47, 96, 174)")
     expect(page.locator(".tr-axis .tr-reference")).to_have_text("300")
@@ -510,6 +517,11 @@ def _trend(page, preview):
     page.locator(".paper-eyes [data-eye=OS]").click()
     expect(page.locator(".tr-ivi")).to_have_count(3)
     expect(page.locator('.tr-point[data-eye="OD"]')).to_have_count(0)
+    expect(page.locator('.tr-point[data-metric="ParaSuperior"]')).to_have_count(3)
+    page.locator('.tr-point[data-metric="PeriNasal"]').first.press("Enter")
+    expect(dialog.locator("strong")).to_contain_text("OS OCT")
+    expect(dialog.locator(".paper-position")).to_have_text("1 / 2")
+    dialog.get_by_role("button", name="關閉").click()
     page.locator('.tr-point[data-metric="CST"]').first.click()
     expect(dialog.locator("strong")).to_contain_text("OS OCT")
     expect(dialog.locator(".paper-position")).to_have_text("1 / 2")
@@ -520,6 +532,9 @@ def _trend(page, preview):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.body.scrollWidth <= innerWidth+1"), width
     page.set_viewport_size({"width": 1200, "height": 855})
+    for checkbox in page.locator(".tr-zones input").all():
+        checkbox.check()
+    expect(page.locator(".tr-zones input:checked")).to_have_count(8)
     _print_and_jump(page)
     expect(page.locator("#timeline img")).to_have_count(8)
 
@@ -611,6 +626,8 @@ def _single_views(page, *, glaucoma=False):
                     expect(saved.locator(".gt-state")).to_have_count(2)
                     saved.locator('.gt-point[data-exam="RNFL"]').press("Enter")
                 else:
+                    expect(saved.locator('.tr-point[data-metric="ParaSuperior"]')).to_have_count(6)
+                    expect(saved.locator('.tr-point[data-metric="PeriNasal"]')).to_have_count(0)
                     saved.locator(".tr-exam").first.press("Enter")
             elif glaucoma:
                 saved.locator("#expand").check()
@@ -620,6 +637,7 @@ def _single_views(page, *, glaucoma=False):
                 expect(readings.filter(has_text="<0")).to_contain_text("已核對")
                 readings.get_by_role("button", name="RNFL").click()
             else:
+                expect(saved.locator('#timeline [data-zone="PeriNasal"]')).to_have_count(6)
                 saved.locator(".photo:visible").first.click()
             expect(saved.locator(".paper-viewer")).to_be_visible()
             if glaucoma:
@@ -635,7 +653,7 @@ def _single_views(page, *, glaucoma=False):
 def _course(page, preview):
     """Exercise the real export workflow with deterministic illustrations, never patient files."""
     page.set_viewport_size({"width": 1200, "height": 855})
-    _load_export(page, "retina-export.js")
+    _load_export(page, "retina-trend.js", "retina-export.js")
     count = page.evaluate("""async () => {
         let seed = 42;
         const noise = ()=> (seed=seed*16807%2147483647)/2147483647;
@@ -674,7 +692,7 @@ def _course(page, preview):
             return URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
         }
         const view={mrn:"PRIVATE_MRN", dates:[],events:[]};
-        const pick={images:[],acuity:[],events:[],origin:"2024-01-29"};
+        const pick={images:[],acuity:[],events:[],origin:"2024-01-29",zones:["CST","ParaSuperior","PRIVATE_ZONE"]};
         for (const [day,date] of ["2024-01-01","2024-01-29","2024-03-11"].entries()) {
             const row={date,acuity:[],reports:[]};
             const report={name:"Microsonography",images:[],text:"PRIVATE_TEXT"};
@@ -687,7 +705,12 @@ def _course(page, preview):
                 const va=String((right?[.3,.5,.7]:[.5,.6,.8])[day]);
                 row.acuity.push({id,eye,va,vacc:String((right?[.4,.6,.8]:[.6,.7,.9])[day])});
                 pick.acuity.push(id);
-                const metrics=[{name:"CST",eye,value,verified:day!==1}];
+                const metrics=Object.keys(RetinaTrend.zones).map(name=>({
+                    name,eye,value,verified:day!==1,raw_text:"PRIVATE_OCR"
+                }));
+                metrics.push({name:"PRIVATE_FIELD",eye,value:333},
+                    {name:"PeriNasal",eye:right?"OS":"OD",value:4321},
+                    {name:"ParaSuperior",eye,value:3456,unit:"mm"});
                 const image={id,eye,url:await scan(eye,day,false),mime:"image/png",metrics};
                 report.images.push(image);
                 pick.images.push(id);
@@ -1012,7 +1035,7 @@ def _touch_report(page, photos):
 def _ivi_columns(page, preview):
     """Keep shared images, exam columns, and multiple reports of one kind distinct."""
     page.set_viewport_size({"width": 1920, "height": 920})
-    _load_export(page, "retina-export.js")
+    _load_export(page, "retina-trend.js", "retina-export.js")
     page.evaluate("""async () => {
         const reports=[], date="2024-01-01", images=[];
         for(const [name,sides] of [
@@ -1031,7 +1054,11 @@ def _ivi_columns(page, preview):
                 ctx.font="22px sans-serif";
                 ctx.fillText("DEMO "+(images.length+1)+"  "+eye,20,72);
                 const url=URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve)));
-                report.images.push({id,eye,mime:"image/png",url});
+                const metrics=eye==="OU" ? [
+                    {name:"PeriInferior",eye:"OS",value:211},
+                    {name:"PeriInferior",value:323}
+                ] : name==="FAG" ? [{name:"PeriInferior",eye,value:212}] : [];
+                report.images.push({id,eye,mime:"image/png",url,metrics});
                 images.push(id);
             }
         }
@@ -1052,6 +1079,13 @@ def _ivi_columns(page, preview):
     expect(page.locator("article:visible")).to_have_count(1)
     page.get_by_role("tab", name="趨勢圖").click()
     expect(only).to_be_hidden()
+    expect(page.locator("#timeline [data-zone]")).to_have_count(1)
+    expect(page.locator(".tr-zones input:checked")).to_have_count(0)
+    page.get_by_role("checkbox", name="外圈下方").check()
+    reading = page.locator('.tr-point[data-metric="PeriInferior"]')
+    expect(reading).to_have_count(1)
+    expect(reading).to_have_attribute("data-eye", "OS")
+    expect(reading).to_have_attribute("data-value", "211")
     page.locator(".tr-ivi").click()
     page.get_by_role("button", name="查看當日時間軸").click()
     expect(only).not_to_be_checked()

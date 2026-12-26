@@ -51,6 +51,7 @@
 .gt-plot {cursor:crosshair;touch-action:pan-x pan-y;color:var(--ui-accent)}
 .gt-plot text {text-anchor:middle}
 .gt-rule {stroke:var(--ui-border)}
+.gt-zero {stroke:var(--ui-muted);stroke-dasharray:5 3}
 .gt-date-rule {stroke:var(--ui-border);stroke-dasharray:3 4}
 .gt-divider {stroke:var(--ui-subtle)}
 .gt-section {stroke:var(--ui-border)}
@@ -61,6 +62,7 @@
 .gt-guide {stroke:var(--selection-border);pointer-events:none}
 .gt-view [data-eye=OD] {color:var(--eye-od)}
 .gt-view [data-eye=OS] {color:var(--eye-os)}
+.gt-view [data-eye="OD−OS"] {color:#784398}
 .gt-series {stroke:currentColor;stroke-width:2.1;stroke-linecap:round}
 .gt-series.gt-secondary {stroke-width:1.7;stroke-dasharray:5 4}
 .gt-point {fill:currentColor;stroke:white;stroke-width:1.4}

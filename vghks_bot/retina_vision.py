@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 from itertools import groupby
@@ -17,11 +18,11 @@ from threading import Lock
 from typing import Protocol
 
 EYE_VERSION = "printed-1"
-CST_VERSION = "fovea-2"
+CST_VERSION = "macula-3"
 
 
 class LocalReader(Protocol):
-    """Read four cropped PIL images, returning text/score pairs in input order."""
+    """Read only the cropped labels and values, in input order."""
 
     def __call__(self, crops: tuple) -> list[tuple[str, float]]: ...
 
@@ -60,6 +61,31 @@ _TABLES = {
     (2704, 1628): ((2115, 132, 2204, 166), (2305, 97, 2440, 129),
                    (2308, 132, 2368, 165), (2268, 1163, 2335, 1205)),
 }
+
+
+@dataclass(frozen=True)
+class _Macula:
+    # Table rows follow the device's printed order, independent of the eye.
+    rows: tuple
+    column: int
+    cell: tuple
+    label: tuple
+    rings: tuple
+    centre: tuple
+    step: tuple
+
+
+_MACULA = {
+    (1596, 990): _Macula((170, 190, 210, 230, 310, 330, 350, 370), 1396, (38, 20), (1271, 1343),
+                         ((1254, 101, 1354, 120), (1254, 241, 1354, 260)), (1375, 720), (50, 50)),
+    (2104, 1628): _Macula((376, 403, 430, 458, 569, 596, 621, 648), 1844, (51, 27), (1675, 1774),
+                          ((1654, 278, 1781, 305), (1654, 472, 1781, 500)), (1816, 1136), (66, 69)),
+    (2704, 1628): _Macula((280, 313, 347, 379, 511, 543, 577, 605), 2338, (60, 33), (2128, 2243),
+                          ((2096, 166, 2274, 198), (2096, 396, 2274, 429)), (2302, 1184), (82, 83)),
+}
+_RINGS = ("Para", "Peri")
+_DIRECTIONS = ("Temporal", "Superior", "Nasal", "Inferior")
+SECTORS = tuple(ring + side for ring in _RINGS for side in _DIRECTIONS)
 
 # Hand-drawn 5x5 stroke-density prototypes for O, D, and S. The first
 # character must look like O and the second must have a clear winner.
@@ -162,42 +188,107 @@ def _local_read(crops):
     return list(zip(result.txts, result.scores, strict=True))
 
 
-def _metric(eye, readings):
-    if len(readings) != 4 or not all(.95 <= float(score) <= 1 for _, score in readings):
-        return None
-    label, unit, value, centre = [
-        re.sub(r"\s+", "", unicodedata.normalize("NFKC", s)).casefold() for s, _ in readings]
-    if label != "fovea" or unit not in ("thick(μm)", "thick(um)"):
-        return None
-    if not re.fullmatch(r"[1-9][0-9]{2}", value) or value != centre:
-        return None
-    return {"name": "CST", "value": int(value), "unit": "µm", "eye": eye,
-            "evidence": "Fovea 列的 Thick (µm) 與中心格相符，待核對",
-            "score": round(min(float(score) for _, score in readings), 4)}
+def _read_boxes(image, boxes, reader):
+    readings = reader(tuple(image.crop(box) for box in boxes))
+    if len(readings) != len(boxes):
+        raise ValueError("辨識欄數不符")
+    return [(re.sub(r"\s+", "", unicodedata.normalize("NFKC", s)).casefold(), float(score))
+            for s, score in readings]
+
+
+def _candidate(image, eye, name, value, score, box):
+    left, top, right, bottom = box
+    return {"name": name, "value": int(value), "unit": "µm", "eye": eye, "score": round(score, 4),
+            "evidence": ("Fovea 列的 Thick (µm) 與中心格相符，待核對" if name == "CST" else
+                         "分區厚度與圓圖相符，待核對"),
+            "bbox": {"x0": left / image.width, "y0": top / image.height,
+                     "x1": right / image.width, "y1": bottom / image.height}}
+
+
+def _box(x, y, w, h):
+    return (round(x - w / 2), round(y - h / 2), round(x + w / 2), round(y + h / 2))
+
+
+def _sector_boxes(layout, eye):
+    x, y = layout.centre
+    dx, dy = layout.step
+    # Nasal is on the right for OD and on the left for OS. The lateral
+    # numbers are staggered slightly above/below the horizontal grid line.
+    nasal = 1 if eye == "OD" else -1
+    for i, row in enumerate(layout.rows):
+        distance = 1 + i // 4
+        horiz, vert = dx * distance, dy * distance
+        offset = round(horiz * .085) * (-1 if distance == 1 else 1)
+        xoff, yoff = ((-nasal * horiz, nasal * offset), (0, -vert),
+                      (nasal * horiz, -nasal * offset), (0, vert))[i % 4]
+        label = (layout.label[0], row - layout.cell[1] // 2, layout.label[1], row + layout.cell[1] // 2)
+        table = _box(layout.column, row, *layout.cell)
+        grid = _box(x + xoff, y + yoff, round(dx * .76), round(dy * .49))
+        yield label, table, grid
+
+
+def _paired(image, boxes, reader, *, label=False):
+    # Two margins must read the same string. At least one high-confidence
+    # reading per location is required, including the independent map cell.
+    dx, dy = (1, 1) if label else (2, 0)
+    alternate = tuple((x0 - dx, y0 + dy, x1 + dx, y1 - dy) for x0, y0, x1, y1 in boxes)
+    values = _read_boxes(image, boxes + alternate, reader)
+    for (a, s), (b, t) in zip(values[:len(boxes)], values[len(boxes):], strict=True):
+        yield (a, max(s, t)) if a == b and 0 <= s <= 1 and 0 <= t <= 1 and max(s, t) >= .95 else ("", 0)
+
+
+def _sectors(image, eye, reader, header_score):
+    layout = _MACULA[image.size]
+    if not any(_has_print(image.crop(box)) for box in layout.rings):
+        return []
+    rings = _read_boxes(image, layout.rings, reader)
+    labels, table, grid = zip(*_sector_boxes(layout, eye), strict=True)
+    directions = list(_paired(image, labels, reader, label=True))
+    values = list(_paired(image, table + grid, reader))
+    metrics = []
+    for i, name in enumerate(SECTORS):
+        ring, score = rings[i // 4]
+        direction, quality = directions[i]
+        if ring != _RINGS[i // 4].lower() + "fovea" or not .95 <= score <= 1:
+            continue
+        if direction != ("tempo", "superior", "nasal", "inferior")[i % 4]:
+            continue
+        (text, a), (other, b) = values[i], values[i + len(SECTORS)]
+        if text == other and re.fullmatch(r"[1-9][0-9]{2}", text):
+            metrics.append(_candidate(image, eye, name, text, min(header_score, score, quality, a, b), table[i]))
+    return metrics
+
+
+def _has_print(crop):
+    from PIL.ImageStat import Stat
+
+    stat = Stat(crop.convert("L"))
+    return stat.mean[0] >= 150 and stat.extrema[0][0] <= 120
 
 
 def _measure(image, eye, reader):
-    from PIL.ImageStat import Stat
-
     if eye not in ("OD", "OS") or image.size not in _TABLES:
         return [], "not_applicable"
-    crops = tuple(image.crop(box) for box in _TABLES[image.size])
+    boxes = _TABLES[image.size]
     # Many pages are scans without the table at this location.
-    header = Stat(crops[0].convert("L"))
-    if header.mean[0] < 150 or header.extrema[0][0] > 120:
+    if not _has_print(image.crop(boxes[0])):
         return [], "not_applicable"
+    metrics = []
     try:
-        metric = _metric(eye, reader(crops))
+        (label, lscore), (unit, uscore), (value, vscore), (centre, cscore) = _read_boxes(image, boxes, reader)
+        if (label != "fovea" or unit not in ("thick(μm)", "thick(um)") or
+                not (.95 <= lscore <= 1 and .95 <= uscore <= 1)):
+            return [], "unconfirmed"
+        header = min(lscore, uscore)
+        if (value == centre and re.fullmatch(r"[1-9][0-9]{2}", value)
+                and .95 <= vscore <= 1 and .95 <= cscore <= 1):
+            metrics.append(_candidate(image, eye, "CST", value, min(header, vscore, cscore), boxes[2]))
+        metrics.extend(_sectors(image, eye, reader, header))
     except Exception:
         # Optional native OCR providers can fail during import, model loading,
         # or inference. Never expose their raw errors or discard the eye.
-        return [], "unavailable"
-    if not metric:
-        return [], "unconfirmed"
-    left, top, right, bottom = _TABLES[image.size][2]
-    metric["bbox"] = {"x0": left / image.width, "y0": top / image.height,
-                      "x1": right / image.width, "y1": bottom / image.height}
-    return [metric], "ok"
+        return metrics, "unavailable"
+    return metrics, "ok" if metrics else "unconfirmed"
 
 
 def _read_image(data, mime, ocr, reader):

@@ -6,12 +6,12 @@ import math
 import uuid
 
 from .analysis_store import digest
-from .glaucoma_vision import OCT_VERSION, VF_VERSION
+from .glaucoma_vision import OCT_VERSION, RNFL_LABELS, VF_VERSION
 from .image_analysis import ImageAnalysis, Processor
 from .retina_vision import supports_cst
 
 _PROCESSORS = {"oct": Processor("glaucoma", OCT_VERSION), "vf": Processor("glaucoma", VF_VERSION)}
-_FIELDS = {"oct": {"RNFL": ("µm", 1, 999)},
+_FIELDS = {"oct": {name: ("µm", 1, 999) for name in RNFL_LABELS},
            "vf": {"MD": ("dB", -99.99, 99.99), "PSD": ("dB", 0, 99.99), "VFI": ("%", 0, 100),
                   "Fovea": ("dB", 0, 99)}}
 _LEGACY_FIELDS = ("RNFL", "MD", "PSD", "VFI")

@@ -202,7 +202,7 @@ def verify_metrics(page):
       }))};
       chart.update(derived);
     }""")
-    expect(page.locator(".gt-heading")).to_have_text(["IOP", "VA", "RNFL", "MD", "PSD", "VFI", "Fovea"])
+    expect(page.locator(".gt-heading")).to_have_text(["IOP", "VA", "RNFL 平均", "MD", "PSD", "VFI", "Fovea"])
     expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="VFI"][data-value="0"]')).to_have_count(2)
@@ -234,6 +234,40 @@ def verify_metrics(page):
     expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(0)
     expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
+    # Same-day values cannot be paired across pages, attachments, regions or ambiguous duplicates.
+    page.evaluate("""() => {
+      const m = (name,eye,value,page=1,verified=false)=>({name,eye,value,page,verified,unit:"µm"});
+      const file = (digest,...metrics)=>({digest,capture:{metrics}});
+      const sup="RNFL Superior", inf="RNFL Inferior";
+      window.paired = {...derived,dates:derived.dates.map(day=>({...day,reports:day.reports.map(
+        report=>report.kind!=="oct" ? report : {...report,images:[
+          file("a",m("RNFL","OD",83),m(sup,"OS",65),m(inf,"OD",90),m(inf,"OS",98,2)),
+          file("b",m("RNFL","OS",80),m(sup,"OD",65)),
+          file("c",m("RNFL","OD",80),m("RNFL","OD",81),m("RNFL","OS",75)),
+          file("d",m(sup,"OD",72,3,true),m(sup,"OS",83,3),m(inf,"OD",91,2,true),m(inf,"OS",91,2,true))
+        ]})}))};
+      chart.update(paired);
+    }""")
+    deltas = page.locator(".gt-point[data-difference]")
+    expect(deltas).to_have_count(4)
+    expect(page.locator(".gt-series[data-difference]")).to_have_count(2)
+    expect(page.locator('.gt-point[data-difference][data-value="0"]:not(.gt-secondary)')).to_have_count(2)
+    negative = page.locator('.gt-point.gt-secondary[data-difference][data-value="-11"]')
+    expect(negative).to_have_count(2)
+    negative.last.press("Enter")
+    assert page.evaluate("opened") == ["oct2026-04-01", "d", 3, "RNFL Superior"]
+    expect(detail).to_contain_text("OD−OS RNFL Superior -11 µm 待核對")
+    page.get_by_role("checkbox", name="RNFL Superior").uncheck()
+    expect(deltas).to_have_count(2)
+    expect(detail).not_to_contain_text("RNFL Superior")
+    difference = page.get_by_role("checkbox", name="雙眼差值 OD−OS")
+    difference.uncheck()
+    expect(deltas).to_have_count(0)
+    expect(detail).not_to_contain_text("OD−OS")
+    difference.check()
+    page.evaluate('chart.update({...paired,eye:"OS"})')
+    expect(deltas).to_have_count(0)
+    expect(difference).to_have_count(0)
     page.evaluate("chart.update(data)")
     expect(page.locator(".ctw-measures label")).to_have_text(["IOP", "VA"])
     page.get_by_label("趨勢圖日期").select_option("2026-01-31")

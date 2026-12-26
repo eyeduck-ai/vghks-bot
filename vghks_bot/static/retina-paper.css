@@ -36,6 +36,8 @@
 .deck+.deck,.deck figure+figure{margin-top:10px}
 figcaption{min-height:30px;gap:3px 12px;font-size:13px;margin-bottom:5px}
 figcaption strong{color:var(--ui-ink);font-size:14px}
+.paper-regions{display:grid;flex:1 0 100%;grid-template-columns:repeat(auto-fit,minmax(min(153px,100%),1fr));gap:3px}
+.paper-regions span{font-variant-numeric:tabular-nums;font-size:12px}
 [data-eye=OD] figcaption strong{color:var(--eye-od)}
 [data-eye=OS] figcaption strong{color:var(--eye-os)}
 .candidate,.verified{padding:2px 7px;border-radius:4px;font-weight:600}

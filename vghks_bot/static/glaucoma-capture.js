@@ -2,9 +2,16 @@
 
 // Work only on authorized, already downloaded attachments for the selected patient.
 window.GlaucomaCapture = (() => {
-  const names = {oct:["RNFL"],vf:["MD","PSD","VFI","Fovea"]};
-  const units = {RNFL:"µm",MD:"dB",PSD:"dB",VFI:"%",Fovea:"dB"};
-  const formats = {RNFL:[1,999,0],MD:[-99.99,99.99,2],PSD:[0,99.99,2],VFI:[0,100,0],Fovea:[0,99,0]};
+  const names = {oct:GlaucomaTrend.rnflNames,vf:["MD","PSD","VFI","Fovea"]};
+  const units = {MD:"dB",PSD:"dB",VFI:"%",Fovea:"dB"};
+  const formats = {...Object.fromEntries(names.oct.map(name=>[name,[1,999,0]])),
+    MD:[-99.99,99.99,2],PSD:[0,99.99,2],VFI:[0,100,0],Fovea:[0,99,0]};
+  const normalize = field => field.value.normalize("NFKC").trim().replace(/^−/,"-");
+  function parseValue(raw,name) {
+    const [min,max,digits] = formats[name], value = Number(raw);
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) && value>=min && value<=max &&
+      value===Number(value.toFixed(digits)) ? value : null;
+  }
   const messages = {unknown:"無法確認眼別或數據",unconfirmed:"辨識結果不確定",
     unsupported:"不支援此報告版型",unavailable:"本機辨識暫時無法使用"};
   const keyFor = (report,file) => JSON.stringify([report.id,file.digest]);
@@ -157,7 +164,8 @@ window.GlaucomaCapture = (() => {
       const edits = draft.edits.get(page) || new Map();
       panel.replaceChildren();
       const heading = el("div",null,"g-capture-heading");
-      heading.append(el("strong",report.kind==="oct" ? "OCT 神經纖維層" : "VF 視野指標"));
+      const oct = report.kind==="oct";
+      heading.append(el("strong",oct ? "OCT 神經纖維層 RNFL（µm）" : "VF 視野指標"));
       if (total>1) {
         const prev = button("上一頁",()=>show(page-1)), next = button("下一頁",()=>show(page+1));
         prev.disabled = page===1; next.disabled = page===total;
@@ -168,11 +176,18 @@ window.GlaucomaCapture = (() => {
       const form = el("form"), table = el("table"), head = el("tr");
       form.autocomplete = "off";
       for (const name of ["項目","右眼 OD","左眼 OS"]) head.append(el("th",name));
+      if (oct) head.append(el("th","OD−OS"));
       table.append(head);
       const fields = [];
       for (const name of names[report.kind]) {
         const row = el("tr");
-        row.append(el("th",name+" ("+units[name]+")"));
+        row.append(el("th",oct ? GlaucomaTrend.rnflLabels[name] : name+" ("+units[name]+")"));
+        const inputs = [], delta = oct && el("output");
+        function showDifference() {
+          if (!delta) return;
+          const [od,os] = inputs.map(field=>parseValue(normalize(field),name));
+          delta.value = od===null || os===null ? "—" : GlaucomaTrend.signed(od-os);
+        }
         for (const eye of ["OD","OS"]) {
           const value = current.find(m=>match(m,name,eye)), source = original.find(m=>match(m,name,eye));
           const field = el("input"), cell = el("td"), message = el("small");
@@ -196,10 +211,20 @@ window.GlaucomaCapture = (() => {
             draft.edits.set(page,edits);
             drafts.set(key,draft);
             status();
+            showDifference();
           };
           status();
+          inputs.push(field);
           fields.push({field,eye,name});
           cell.append(field,message);
+          row.append(cell);
+        }
+        if (oct) {
+          const cell = el("td");
+          delta.dataset.rnfl = name;
+          delta.setAttribute("aria-label",name+" 雙眼差值 OD−OS（µm）");
+          showDifference();
+          cell.append(delta);
           row.append(cell);
         }
         table.append(row);
@@ -219,15 +244,15 @@ window.GlaucomaCapture = (() => {
         if (!editable || processing || !total || saving || !valid()) return;
         const metrics = [];
         for (const {field,name,eye} of fields) {
-          const raw = field.value.normalize("NFKC").trim().replace(/^−/,"-");
+          const raw = normalize(field);
           if (!raw) continue;
           if (name==="Fovea" && /^(off|<\s*0)$/i.test(raw)) {
             metrics.push({name,eye,value:raw.startsWith("<") ? "<0" : "Off",page,verified:true});
             continue;
           }
-          const [min,max,digits] = formats[name], value = Number(raw);
-          if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || value<min || value>max ||
-              value!==Number(value.toFixed(digits))) {
+          const value = parseValue(raw,name);
+          if (value===null) {
+            const [min,max,digits] = formats[name];
             result.textContent = eye+" "+name+" 請輸入 "+min+" 至 "+max+
               (name==="Fovea" ? " 的整數、<0 或 Off。" : digits ? "，最多兩位小數。" : " 的整數。");
             field.focus();

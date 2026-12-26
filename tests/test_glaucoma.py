@@ -463,6 +463,50 @@ class GlaucomaTests(unittest.TestCase):
         self.assertEqual(cleared["metrics"], [])
         self.assertEqual(cleared["original"], [md, candidate])
 
+    def test_rnfl_upgrade_preserves_edited_and_cleared_averages_and_adds_pending_sectors(self):
+        from vghks_bot.image_analysis import Processor
+
+        params = self.report(self.order(OCT), [self.image("rnfl")])
+        rows = [{"name": name, "eye": eye, "unit": "µm", "value": value + index}
+                for name, value in (("RNFL", 80), ("RNFL Superior", 90), ("RNFL Inferior", 70))
+                for index, eye in enumerate(("OD", "OS"))]
+
+        def save(state, metrics):
+            return handle(self.work, "verify", dict(params, version=state["version"], page=1, metrics=metrics))["capture"]
+
+        with patch("vghks_bot.glaucoma_vision.analyze", return_value={"status": "ok", "metrics": rows}) as read:
+            before = handle(self.work, "extract", params)["capture"]
+            step, = self.store.steps(MRN, "glaucoma_capture")
+            edited = {**rows[0], "page": 1, "value": 83}
+            old = {**step["payload"], "original": before["original"][:2],
+                   "processor": Processor("glaucoma", "glaucoma-1").identity(params["id"], "image/jpeg", "oct")}
+            for reviewed, fields in (([], {}), ([edited], {"1": ["RNFL"]})):
+                with self.subTest(covered=fields):
+                    prior = {**old, "reviewed": {"1": reviewed}, "review_fields": fields}
+                    self.store.save_step(MRN, step["key"], step["kind"], prior, self.work.username)
+                    self.assertTrue(self.read()["dates"][0]["reports"][0]["images"][0]["capture"]["stale"])
+                    current = handle(self.work, "extract", params)["capture"]
+                    self.assertFalse(current["stale"])
+                    self.assertEqual(current["original"], before["original"])
+                    self.assertEqual(current["metrics"], before["metrics"][2:] +
+                                     [{**item, "verified": True} for item in reviewed])
+                    self.assertEqual(handle(self.work, "extract", params)["capture"], current)
+                    with self.assertRaises(ValueError):
+                        save(before, [])
+            self.assertEqual(read.call_count, 3)
+
+        for invalid in ({"eye": "OU"}, {"name": "RNFL OD-OS"}, {"value": 0}, {"value": 1000},
+                        {"value": -4}, {"value": 70.5}, {"value": "Off"}, {"page": 2}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                save(current, [{**rows[2], **invalid}])
+        with self.assertRaises(ValueError):
+            save(current, [rows[3], rows[3]])
+        saved = save(current, rows)
+        self.assertEqual(saved["metrics"], [{**row, "page": 1, "verified": True} for row in rows])
+        cleared = save(saved, [])
+        self.assertEqual(cleared["metrics"], [])
+        self.assertEqual(cleared["original"], before["original"])
+
     def test_capture_checks_kind_digest_and_membership_after_inference(self):
         params = self.report(self.order(OCT), [self.image("oct")])
         photo = self.report(self.order(COLOR), [self.image("color")])

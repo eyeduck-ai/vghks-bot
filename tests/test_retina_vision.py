@@ -3,7 +3,7 @@ import unittest
 from io import BytesIO
 from unittest.mock import Mock, patch
 
-from vghks_bot.retina_vision import analyze
+from vghks_bot.retina_vision import _MACULA, _TABLES, SECTORS, _measure, _sector_boxes, analyze
 
 try:
     from PIL import Image, ImageDraw
@@ -44,6 +44,47 @@ def _image(eye="OD", *, table=True):
 
 @unittest.skipIf(Image is None, "Optional image reader not installed")
 class RetinaVisionTests(unittest.TestCase):
+    def test_sector_orientation_and_isolated_low_or_conflicting_cells(self):
+        for size, layout in _MACULA.items():
+            image = Image.new("L", size, 255)
+            ImageDraw.Draw(image).text((layout.rings[0][0]+2, layout.rings[0][1]+2), "Para", fill=0)
+            x, y, *_ = _TABLES[size][0]
+            ImageDraw.Draw(image).text((x+2, y+2), "Fovea", fill=0)
+            for eye in ("OD", "OS"):
+                with self.subTest(size=size, eye=eye):
+                    fields = list(_sector_boxes(layout, eye))
+                    self.assertEqual(fields[0][2][0] < fields[2][2][0], eye == "OD")
+                    self.assertEqual(fields[4][2][0] < fields[6][2][0], eye == "OD")
+                    self.assertLess(fields[5][2][1], fields[1][2][1])
+                    self.assertLess(fields[3][2][1], fields[7][2][1])
+                    # Invalid centre, one conflicting value, an unconfirmed row and
+                    # one low-confidence direction must not discard other regions.
+                    labels = [("Tempo", .99), ("Superior", .99), ("Nasal", .99), ("Inferior", .99)]*4
+                    labels[5] = ("Inferior", .99)
+                    values = [(str(300+i), .99) for i in range(8)]*4
+                    values[8] = ("301", .99)
+                    values[2] = values[18] = ("302", .93)
+                    values[23] = ("999", .99)
+                    reader = Mock(side_effect=[
+                        [("Fovea", .99), ("Thick (µm)", .99), ("222", .99), ("444", .99)],
+                        [("Parafovea", .99), ("Perifovea", .99)], labels, values])
+                    metrics, status = _measure(image, eye, reader)
+                    self.assertEqual(status, "ok")
+                    self.assertEqual([(m["name"], m["eye"], m["value"]) for m in metrics],
+                                     [(SECTORS[i], eye, 300+i) for i in (1, 3, 4, 6)])
+                    self.assertEqual(metrics[0]["bbox"]["y0"], fields[1][1][1]/image.height)
+                    self.assertTrue(all(crop.width < 200 and crop.height < 60
+                                        for call in reader.call_args_list for crop in call.args[0]))
+
+    def test_sector_reader_unavailable_does_not_erase_centre(self):
+        image = Image.new("L", (1596, 990), 255)
+        for y in (82, 102):
+            ImageDraw.Draw(image).text((1267, y), "Test", fill=0)
+        header = [("Fovea", .99), ("Thick (µm)", .99), ("280", .99), ("280", .99)]
+        reader = Mock(side_effect=[header, RuntimeError("private")])
+        readings, status = _measure(image, "OD", reader)
+        self.assertEqual((status, [v["name"] for v in readings]), ("unavailable", ["CST"]))
+
     def test_printed_labels_and_distinct_regions_without_ocr(self):
         reader = Mock()
         for eye in ("OD", "OS", "OU"):

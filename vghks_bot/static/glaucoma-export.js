@@ -1,7 +1,7 @@
 "use strict";
 window.GlaucomaExport = (() => {
   const {el,div,week,acuityText,paperFor,visitFor,timelineOptions,scriptFor,serialize} = ClinicalExport;
-  const {labels,procedures,reportMetrics,metricText} = GlaucomaTrend;
+  const {labels,procedures,reportMetrics,metricText,withDifferences} = GlaucomaTrend;
   const group = (...parts) => JSON.stringify(parts);
 
   // Keys are scoped to this patient's view. Replaced files or changed results
@@ -92,7 +92,7 @@ window.GlaucomaExport = (() => {
         const row = dates.get(date);
         if (report) {
           // Only the chosen image's effective readings travel with its masked pixels.
-          const metrics = reportMetrics(report,file).map(({name,eye,value,unit,verified,page=1})=>({
+          const metrics = reportMetrics(report,file,view.eye).map(({name,eye,value,unit,verified,page=1})=>({
             name,eye,value,unit,verified:!!verified,page
           })).filter(m=>Number.isSafeInteger(m.page) && m.page>0);
           row.images.push({kind:report.kind,report:report.id,name:labels[report.kind],
@@ -269,9 +269,10 @@ window.GlaucomaExport = (() => {
         if (item.page) file.page=item.page;
         const readings=div("paper-metrics");
         if (item.page) readings.append(el("strong","第 "+item.page+" 頁"));
-        for (const m of metrics) {
+        for (const m of withDifferences(metrics)) {
           const state=m.verified ? "已核對" : "待核對";
           const link=el("button",metricText(m)+" · "+state);
+          if (m.source) link.dataset.difference="true";
           link.title="開啟來源影像";
           link.dataset.verified=m.verified;
           link.dataset.frame=i;

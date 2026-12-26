@@ -3,6 +3,43 @@
 // Offline, patient-scoped chart. Dates stay in UTC calendar days even on a non-Taiwan host.
 window.RetinaTrend = (() => {
   const sides = ["OD","OS"];
+  const zones = Object.freeze({
+    CST:"CST",
+    ParaSuperior:"內圈上方", ParaInferior:"內圈下方", ParaNasal:"內圈鼻側", ParaTemporal:"內圈顳側",
+    PeriSuperior:"外圈上方", PeriInferior:"外圈下方", PeriNasal:"外圈鼻側", PeriTemporal:"外圈顳側"
+  });
+  const regions = Object.keys(zones).filter(key=>key!=="CST");
+  // A shared OU image needs an explicit eye on each reading.
+  function reading(raw,item,side) {
+    if (!raw) return null;
+    const name=raw.name, eye=raw.eye || item.eye;
+    if (typeof name!=="string" || !Object.hasOwn(zones,name) || !sides.includes(eye) ||
+        (item.eye!==eye && item.eye!=="OU") || (sides.includes(side) && side!==eye) ||
+        (raw.unit!=null && raw.unit!=="µm")) return null;
+    if (typeof raw.value!=="number" && !(typeof raw.value==="string" && /^\d{1,4}$/.test(raw.value))) return null;
+    const value=Number(raw.value);
+    if (!Number.isInteger(value) || value<1 || value>9999) return null;
+    return {...raw,eye,value,verified:raw.verified===true};
+  }
+  // Deduplicate within a report and zone, keeping each source for drill-down.
+  function readings(report,side) {
+    const groups=new Map();
+    for (const [index,item] of report.images.entries()) {
+      for (const raw of item.metrics || []) {
+        const metric=reading(raw,item,side);
+        if (!metric) continue;
+        const key=metric.name+"-"+metric.eye+"-"+metric.value;
+        if (!groups.has(key)) groups.set(key,new Map());
+        const group=groups.get(key), id=item.id ?? item;
+        if (!group.has(id) || metric.verified) group.set(id,{item,metric,index});
+      }
+    }
+    return [...groups.values()].map(group=>{
+      const sources=[...group.values()];
+      const best=sources.find(source=>source.metric.verified) || sources[0];
+      return {...best,sources};
+    });
+  }
   const time = date=>Date.parse(date)/86400000;
   const absolute = date=>/^\d{4}-\d{2}-\d{2}$/.test(date);
   const sideLabel = side=>side==="Color" ? "" : side || "眼別待核對";
@@ -56,7 +93,8 @@ window.RetinaTrend = (() => {
     for (const row of api.rows()) {
       // Portable reports can expose a relative week label without a calendar date.
       const day = {date:row.date,t:absolute(row.date) ? time(row.date) : row.t,
-        va:[],cst:[],reports:[],events:row.events.filter(e=>matches(e.eye))};
+        va:[],reports:[],events:row.events.filter(e=>matches(e.eye))};
+      for (const name of Object.keys(zones)) day[name]=[];
       for (const entry of row.acuity) {
         if (entry.va!=null && entry.va!=="" && matches(entry.eye)) day.va.push(vaReading(entry));
       }
@@ -69,12 +107,13 @@ window.RetinaTrend = (() => {
         const label = api.examLabels.get(report.name) || report.name;
         if (!reports.has(report.id)) reports.set(report.id,{label,items:[]});
         const first = images[0];
-        const open = item=>item ? api.editImage(row,report,side,item) : api.readText(row,report);
+        const open = (item,name)=>item ? api.editImage(row,report,side,item,name) : api.readText(row,report);
         reports.get(report.id).items.push({side,count:images.length,open:()=>open(first)});
         if (api.supportsCst && label==="OCT") {
-          for (const {item,metric} of api.getReportCst(report,side)) {
-            if (matches(metric.eye)) day.cst.push({eye:metric.eye,value:metric.value,
-              verified:!!metric.verified,open:()=>open(item)});
+          for (const {item,metric} of readings(report,side)) {
+            const name=metric.name;
+            if (matches(metric.eye)) day[name].push({eye:metric.eye,value:metric.value,
+              verified:!!metric.verified,open:()=>open(item,name)});
           }
         }
       }
@@ -113,6 +152,31 @@ window.RetinaTrend = (() => {
     }
     return {ticks:ticks.sort((a,b)=>b-a),label:String,first:hi,last:lo};
   }
+  // Neighbouring sectors share a scale. The CST reference line is specific to
+  // the central plot and should not appear on a peripheral thickness plot.
+  function regionScale(values) {
+    const low=Math.max(0,Math.floor(Math.min(...values)/10)*10-10);
+    const step=Math.ceil((Math.max(...values)-low+5)/20)*10;
+    return {ticks:[low+2*step,low+step,low],label:String};
+  }
+  function regionPicker(metrics,initial,draw) {
+    const picker=box("tr-zones");
+    picker.setAttribute("role","group");
+    picker.setAttribute("aria-label","視網膜厚度分區");
+    for (const ring of ["內圈","外圈"]) {
+      picker.append(el("strong","",ring));
+      for (const name of regions.filter(name=>zones[name].startsWith(ring))) {
+        const input=el("input","");
+        input.type="checkbox";
+        input.value=name;
+        input.setAttribute("aria-label",zones[name]);
+        input.checked=metrics[name]=initial.includes(name);
+        input.onchange=()=>{ metrics[name]=input.checked; draw(); };
+        picker.append(el("label","",input,zones[name].slice(2)));
+      }
+    }
+    return picker;
+  }
   // Icons are drawn locally, with independent rows for coincident exams and injections.
   const icons = {
     OCT:"M-9 -5C-2 -7 -4 -.7 0 -.7S2 -7 9 -5 M-9 -1C-4 -3 -4 2 0 2S4 -3 9 -1 M-9 2.5Q0 5.5 9 2.5 M-9 6H9",
@@ -134,16 +198,18 @@ window.RetinaTrend = (() => {
   function mount(panel,api) {
     let days = [], chosen, coords = [], focusLine, hoverLine, log = false;
     let drawnWidth=0, targetDate;
-    const metrics = {};
+    const metrics = {}, sectors = {};
     if (api.supportsVa!==false) metrics.VA = true;
-    if (api.supportsCst) metrics.CST = true;
+    const initial=api.zones ?? ["CST"];
+    if (api.supportsCst) metrics.CST = initial.includes("CST");
+    const visibleZones=()=>Object.keys(zones).filter(name=>metrics[name] || sectors[name]);
     const axis = svg("svg",{class:"tr-axis",width:68,"aria-hidden":"true"});
     const plot = svg("svg",{class:"tr-plot",role:"group","aria-label":"依實際日期排列的量測、IVI 與檢查"});
     const scroll = box("tr-scroll",plot);
     const hint = box("tr-tip");
     hint.hidden = true;
     const stage = box("tr-stage",axis,scroll,hint);
-    const cstKey=el("span","","CST 空心為 OCR 候選，實心為已核對");
+    const cstKey=el("span","","厚度（µm）空心為 OCR 候選，實心為已核對");
     const empty = box("rt-blank","目前眼別與日期範圍沒有可繪製的資料。");
     // A portable chart may have only relative week labels. Never derive calendar
     // labels from its offsets unless the author explicitly included actual dates.
@@ -156,6 +222,7 @@ window.RetinaTrend = (() => {
     const dayLabel=api.dayLabel || String;
     const ui = ClinicalTimeWindow.layout({
       prefix:"tr",viewport:windowControl,stage,metrics,dayLabel,onMetric:draw,
+      filters:api.supportsCst ? [regionPicker(sectors,initial,draw)] : [],
       onScale:value=>{ log=value; draw(); },onPick:i=>select(days[i],true),
       onDay:api.day && (()=>api.day(chosen.date)),keys:api.supportsCst ? [cstKey] : []
     });
@@ -175,10 +242,11 @@ window.RetinaTrend = (() => {
       if (log) return logLabel(logMar(v.value))+" logMAR · "+v.raw;
       return v.snellen ? v.raw+" · "+v.snellen : v.raw;
     };
-    const describe = day=>[
+    const describe = (day,metric)=>[
       dayLabel(day.date),
       ...(metrics.VA ? day.va.map(v=>sideLabel(v.eye)+" VA "+vaText(v)) : []),
-      ...(metrics.CST ? day.cst.map(v=>v.eye+" CST "+v.value+" µm"+(v.verified?"":"（候選）")) : []),
+      ...visibleZones().filter(name=>!metric || name===metric)
+        .flatMap(name=>day[name].map(v=>v.eye+" "+zones[name]+" "+v.value+" µm"+(v.verified?"":"（候選）"))),
       ...day.events.map(e=>"IVI · "+titleOf(e)),
       [...new Set(day.reports.map(r=>r.label))].join(" / ")
     ].filter(Boolean).join("\n");
@@ -192,11 +260,11 @@ window.RetinaTrend = (() => {
         row.dataset.eye = v.eye;
         return row;
       }));
-      if (metrics.CST) section("CST · µm",day.cst.map(v=>{
+      for (const name of visibleZones()) section(zones[name]+" · µm",day[name].map(v=>{
         const value=v.eye+" "+v.value;
         const title=value+" µm · "+(v.verified?"已核對":"OCR 候選，需核對")+" · 開啟來源影像";
         const control=button(value,v.open,title);
-        control.setAttribute("aria-label",title);
+        control.setAttribute("aria-label",name==="CST" ? title : zones[name]+" "+title);
         control.append(api.cstIndicator(v.verified));
         return control;
       }));
@@ -238,7 +306,7 @@ window.RetinaTrend = (() => {
     function draw() {
       hint.hidden=true;
       ui.scale(log);
-      cstKey.hidden=!metrics.CST;
+      cstKey.hidden=!visibleZones().length;
       if (!days.length || !scroll.clientWidth) return;
       drawnWidth=scroll.clientWidth;
       const width=windowControl.width();
@@ -270,28 +338,35 @@ window.RetinaTrend = (() => {
       }
 
       let top=14;
+      const selectedRegions=regions.filter(name=>sectors[name]);
+      const sectorValues=selectedRegions.flatMap(name=>days.flatMap(day=>day[name].map(row=>row.value)));
+      const sectorDomain=sectorValues.length ? regionScale(sectorValues) : null;
       function scalePanel(kind,key) {
         const va=kind==="VA";
+        const sector=!va && kind!=="CST";
+        const caption=va ? "VA" : zones[kind];
         const actual=v=>va && log ? logMar(v) : v;
         const readings=days.flatMap(day=>day[key]);
         const values=readings.filter(p=>p.value!==null).map(p=>actual(p.value));
-        const height=va ? Math.max(152,panelHeight,log ? 0 : Math.min(180,Math.max(1,...values)*90)) : panelHeight;
+        text(axis,4,top+3,caption,"tr-scale");
+        if (sector) top+=16;
+        const height=va ? Math.max(152,panelHeight,log ? 0 : Math.min(180,Math.max(1,...values)*90)) :
+          sector ? (selectedRegions.length>3 ? 66 : 102) : panelHeight;
         const bottom=top+height;
-        text(axis,4,top+3,kind,"tr-scale");
-        if (!va) text(axis,4,top+17,"µm");
+        if (kind==="CST") text(axis,4,top+17,"µm");
         let base=bottom;
         if (va || values.length) {
-          const domain=va ? vaScale(values,log) : cstScale(values);
+          const domain=va ? vaScale(values,log) : sector ? sectorDomain : cstScale(values);
           const first=domain.first ?? domain.ticks[0], last=domain.last ?? domain.ticks.at(-1);
           const y=v=>top+(v-first)/(last-first)*height;
           let previous=-Infinity;
           for (const tick of domain.ticks) {
             const pos=y(tick), labelY=Math.max(pos,previous+17);
-            const ref=!va && tick===reference ? " tr-reference" : "";
+            const ref=kind==="CST" && tick===reference ? " tr-reference" : "";
             rule(0,pos,width,pos,"tr-rule"+ref);
             // Keep the decimal axis linear even when 0.05 and 0.1 are close.
             if (labelY-pos>1) axis.append(svg("path",{class:"tr-leader",d:"M59 "+labelY+"L68 "+pos}));
-            text(axis,58,labelY+4,domain.label(tick),"tr-tick tr-"+key+"-tick"+ref);
+            text(axis,58,labelY+4,domain.label(tick),"tr-tick tr-"+key.toLowerCase()+"-tick"+ref);
             previous=labelY;
             base=Math.max(base,labelY);
           }
@@ -325,7 +400,7 @@ window.RetinaTrend = (() => {
               const single=all.length===1 && valid.length===1;
               for (const reading of valid) {
                 const cx=x(day.t),cy=y(actual(reading.value));
-                const pending=kind==="CST" && !reading.verified;
+                const pending=!va && !reading.verified;
                 if (prev && single) {
                   layer.append(svg("line",{class:"tr-series"+(prev.pending || pending?" tr-pending":""),
                     "data-eye":side,x1:prev.cx,y1:prev.cy,x2:cx,y2:cy}));
@@ -337,14 +412,14 @@ window.RetinaTrend = (() => {
           }
           for (const {day,cx,cy,side,reading,pending} of points) {
             hit(day,"tr-point"+(pending?" tr-pending":""),cx,cy,
-              side+" "+kind+" "+(va ? vaText(reading) : reading.value+" µm")+(pending?" OCR 候選":""),
+              side+" "+caption+" "+(va ? vaText(reading) : reading.value+" µm")+(pending?" OCR 候選":""),
               reading.open,{"data-eye":side,"data-metric":kind,
                 "data-value":va && log ? logLabel(actual(reading.value)) : reading.value,
                 "data-verified":String(!!reading.verified)},...marker(side));
           }
         }
         if (!values.length && !readings.some(r=>r.level))
-          text(layer,width/2,top+height/2,"無可繪製的 "+kind+" 數值","tr-center");
+          text(layer,width/2,top+height/2,"無可繪製的 "+caption+" 數值","tr-center");
         top=base+26;
       }
       function marker(side) {
@@ -374,7 +449,7 @@ window.RetinaTrend = (() => {
             svg("rect",{x:-20,y:-10,width:40,height:20,rx:5}),svg("text",{y:4},tag));
         });
       }
-      if (metrics.CST) scalePanel("CST","cst");
+      for (const name of visibleZones()) scalePanel(name,name);
       const graphBottom=top-12;
       const injections=days.flatMap(day=>day.events.map(event=>({day,event})));
       if (graphBottom>5) {
@@ -414,6 +489,8 @@ window.RetinaTrend = (() => {
       background.prepend(focusLine,hoverLine);
       plot.setAttribute("height",top+28);
       axis.setAttribute("height",top+28);
+      axis.setAttribute("viewBox","0 0 68 "+(top+28));
+      axis.setAttribute("preserveAspectRatio","none");
       windowControl.align();
       select(chosen);
     }
@@ -436,7 +513,7 @@ window.RetinaTrend = (() => {
       hoverLine.setAttribute("visibility","visible");
       const rect=stage.getBoundingClientRect();
       const point=e.target.closest("[data-date]");
-      hint.textContent=describe(day)+(point?.classList.contains("tr-exam")?"\n點擊開啟報告":"");
+      hint.textContent=describe(day,point?.dataset.metric)+(point?.classList.contains("tr-exam")?"\n點擊開啟報告":"");
       hint.hidden=false;
       const mx=e.clientX-rect.left;
       const px=mx+hint.offsetWidth+16<rect.width ? mx+12 : mx-hint.offsetWidth-12;
@@ -460,12 +537,12 @@ window.RetinaTrend = (() => {
       windowState.windowMode="all";
       targetDate=date;
     }
-    return {refresh,setPeriod,destroy() {
+    return {refresh,setPeriod,visibleZones,destroy() {
       observer.disconnect();
       windowControl.destroy();
       panel.removeEventListener("keydown",ui.navigate);
       panel.replaceChildren();
     }};
   }
-  return {mount,syringeIcon};
+  return {mount,syringeIcon,zones,reading,readings};
 })();

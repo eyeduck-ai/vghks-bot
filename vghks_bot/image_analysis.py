@@ -85,11 +85,12 @@ class ImageAnalysis:
         sha = image["asset"]
         eye_key = Processor("laterality", vision.EYE_VERSION).identity(sha, image["mime"])
         version = vision.CST_VERSION
-        # v2 adds location evidence only. Old results without a CST candidate
-        # need no new inference, but must still match the actual v1 asset and eye.
-        if (version == "fovea-2" and prior.get("versions", {}).get("cst") == "fovea-1"
-                and not any(m.get("name") == "CST" and not m.get("bbox") for m in prior.get("metrics", []))):
-            legacy = Processor("cst", "fovea-1").identity(sha, eye_key)
+        # The nine-zone reader uses the same template gate. A confirmed non-table
+        # page need not be read again. An unconfirmed centre can still have sectors.
+        previous = prior.get("versions", {}).get("cst")
+        if (version == "macula-3" and previous in ("fovea-1", "fovea-2") and not prior.get("metrics")
+                and prior.get("metrics_status") == "not_applicable"):
+            legacy = Processor("cst", previous).identity(sha, eye_key)
             if prior.get("processors", {}).get("cst") == legacy:
                 return eye_key, legacy
         return eye_key, Processor("cst", version).identity(sha, eye_key)
@@ -125,9 +126,10 @@ class ImageAnalysis:
         if read:
             updated["cst"] = cst_key
         elif prior.get("eye") == result.get("eye"):
-            for field in ("metrics", "metrics_status"):
-                if field in prior:
-                    result[field] = prior[field]
+            if prior.get("metrics") or not result.get("metrics"):
+                for field in ("metrics", "metrics_status"):
+                    if field in prior:
+                        result[field] = prior[field]
             if "cst" in keys:
                 updated["cst"] = keys["cst"]
         if need_features and result.get("features_status") != "unavailable":

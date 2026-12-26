@@ -5,16 +5,41 @@ window.GlaucomaTrend = (() => {
   const dayNumber = iso => Date.parse(iso) / 86400000;
   const eyes = ["OD", "OS"];
   const label = {oct:"OCT", vf:"VF", color:"Color", pachometry:"Pachometry"};
-  const reportUnits = {RNFL:"µm", MD:"dB", PSD:"dB", VFI:"%", Fovea:"dB"};
+  const rnflLabels = {RNFL:"平均","RNFL Superior":"上方","RNFL Inferior":"下方"};
+  const rnflNames = Object.keys(rnflLabels);
+  const differenceSide = "OD−OS", differenceToggle = "雙眼差值 OD−OS";
+  const reportUnits = {...Object.fromEntries(rnflNames.map(name=>[name,"µm"])), MD:"dB", PSD:"dB", VFI:"%", Fovea:"dB"};
   const reportNames = Object.keys(reportUnits);
+  const reportToggles = [...reportNames,differenceToggle];
   const metricUnit = m => m.value==="Off" ? "" : reportUnits[m.name];
-  const metricText = m => [m.eye,m.name,m.value,metricUnit(m)].filter(v=>v!=="").join(" ");
+  const signed = n => (n>0 ? "+" : "")+n;
+  const metricValue = m => m.eye===differenceSide ? signed(m.value) : String(m.value);
+  const metricText = m => [m.eye,m.name,metricValue(m),metricUnit(m)].filter(v=>v!=="").join(" ");
   function reportMetrics(report, file, eye = "OU") {
     const kind = report.kind;
     return (file.capture?.metrics || []).filter(m => eyes.includes(m.eye) && (eye === "OU" || eye === m.eye) &&
-      reportNames.includes(m.name) && kind === (m.name === "RNFL" ? "oct" : "vf") &&
+      reportNames.includes(m.name) && kind === (rnflNames.includes(m.name) ? "oct" : "vf") &&
       m.unit === reportUnits[m.name] && (Number.isFinite(m.value) ||
         (m.name === "Fovea" && (m.value === "Off" || m.value === "<0"))));
+  }
+  // Pair one filtered attachment at a time, before collapsing observations by date.
+  // A difference is a view of two readings, never an editable or persisted observation.
+  function withDifferences(metrics) {
+    const groups = new Map();
+    for (const m of metrics) {
+      if (!rnflNames.includes(m.name) || !Number.isSafeInteger(m.page) || m.page<1) continue;
+      const key = m.page+":"+m.name;
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(m);
+    }
+    const result = [...metrics];
+    for (const pair of groups.values()) {
+      if (pair.length!==2 || !pair.every(m=>Number.isInteger(m.value) && m.value>=1 && m.value<=999)) continue;
+      const od = pair.find(m=>m.eye==="OD"), os = pair.find(m=>m.eye==="OS");
+      if (od && os) result.push({eye:differenceSide,name:od.name,unit:od.unit,page:od.page,
+        value:od.value-os.value,verified:!!(od.verified && os.verified),source:od});
+    }
+    return result;
   }
   const procedures = {iridotomy:"Iridotomy", trabeculectomy:"Trabeculectomy", other:"其他手術"};
   function eventLabel(item) {
@@ -166,11 +191,11 @@ window.GlaucomaTrend = (() => {
       // every source report, but plot an identical observation only once.
       const observations = new Map();
       for (const report of row.reports) for (const file of report.images || []) {
-        for (const metric of reportMetrics(report,file,data.eye)) {
+        for (const metric of withDifferences(reportMetrics(report,file,data.eye))) {
           const key = [metric.eye,metric.name,metric.value].join(":");
           if (observations.has(key) && !metric.verified) continue;
           observations.set(key,{side:metric.eye, exam:metric.name, unit:metricUnit(metric),
-            raw:String(metric.value), numeric:Number.isFinite(metric.value) ? metric.value : null,
+            raw:metricValue(metric), numeric:Number.isFinite(metric.value) ? metric.value : null,
             origin:{report,file,metric}});
         }
       }
@@ -194,13 +219,14 @@ window.GlaucomaTrend = (() => {
     const start = data.start || rows[0]?.date, end = data.end || (last > rows.at(-1)?.date ? last : rows.at(-1)?.date);
     return {days, rows, drugs, start, end};
   }
-  function scale(values, metric, log) {
+  function scale(values, metric, log, difference) {
+    if (difference) values.push(0);
     const acuity = metric === "VA";
     const floor = acuity ? Math.min(0,...values) : Math.min(...values);
     const ceiling = acuity ? Math.max(1,...values) : Math.max(...values);
     const span = Math.max(acuity ? 1 : 6, ceiling - floor);
     const centered = (floor + ceiling - span) / 2;
-    const low = acuity ? floor : metric === "MD" ? centered :
+    const low = acuity ? floor : metric === "MD" || difference ? centered :
       Math.max(0, metric === "VFI" ? Math.min(100-span,centered) : centered);
     const high = low + span;
     const unit = 10 ** Math.floor(Math.log10(span / 5));
@@ -218,9 +244,9 @@ window.GlaucomaTrend = (() => {
     const openRx = m => m.manual ? callbacks.event?.(m) :
       callbacks.soap?.(m.visit_id, rxLabel(m) + " · " + period(m,dateLabel));
     const metrics = state.metrics ||= {IOP:true, VA:true};
-    const visibleReading = m => metrics[groupOf(m)];
+    const visibleReading = m => metrics[groupOf(m)] && (m.side!==differenceSide || metrics[differenceToggle]);
     const openMetric = ({report,file,metric}) => callbacks.metric ?
-      callbacks.metric(report,file,metric) : callbacks.report(report);
+      callbacks.metric(report,file,metric.source || metric) : callbacks.report(report);
     const unplotted = m => !m.origin && visibleReading(m) && m.numeric === null;
     const classFilter = box("gt-classes");
     classFilter.setAttribute("role","group");
@@ -251,7 +277,7 @@ window.GlaucomaTrend = (() => {
       format:t=>dateLabel(ClinicalTimeWindow.iso(t))
     });
     const secondaryKey = el("span",""), reportKey = el("span","","OCT／VF 空心待核對，實心已核對");
-    for (const name of reportNames) metrics[name] ??= true;
+    for (const name of reportToggles) metrics[name] ??= true;
     const ui = ClinicalTimeWindow.layout({
       prefix:"gt",viewport:windowControl,stage,metrics,dateLabel,dayLabel,
       filters:[classFilter],keys:[secondaryKey,reportKey],
@@ -381,12 +407,12 @@ window.GlaucomaTrend = (() => {
       }
 
       let top = 14;
-      function series(metric) {
+      function series(metric, difference = false) {
         const pressure = metric === "IOP", logScale = metric === "VA" && log;
         const values = new Map();
         const transform = m => logScale ? -Math.log10(m.numeric) : m.numeric;
         for (const day of rows) for (const m of day.readings) {
-          if (groupOf(m) !== metric || !eyes.includes(m.side)) continue;
+          if (groupOf(m) !== metric || (difference ? m.side!==differenceSide : !eyes.includes(m.side))) continue;
           const key = m.side + ":" + m.exam;
           if (!values.has(key)) values.set(key, new Map());
           const byDay = values.get(key);
@@ -395,13 +421,15 @@ window.GlaucomaTrend = (() => {
         }
         const readings = [...values.values()].flatMap(group => [...group.values()].flat()).filter(m => m.numeric !== null);
         if (!readings.length) return;
-        const ticks = scale(readings.map(transform), metric, logScale);
+        const ticks = scale(readings.map(transform), metric, logScale, difference);
         const height = Math.max(pressure ? 130 : 108, (ticks.length - 1)*19);
         const y = v => top + (v - ticks[0]) / (ticks.at(-1) - ticks[0]) * height;
-        text(axis, 3, top + 4, metric, "gt-heading");
-        text(axis, 3, top + 21, reportUnits[metric] || (pressure ? "mmHg" : logScale ? "logMAR" : "小數"));
+        const title = rnflLabels[metric] ? "RNFL "+rnflLabels[metric] : metric;
+        text(axis, 3, top + 4, title, "gt-heading");
+        if (difference) text(axis, 3, top + 21, "◆ OD−OS");
+        text(axis, 3, top + (difference ? 38 : 21), reportUnits[metric] || (pressure ? "mmHg" : logScale ? "logMAR" : "小數"));
         for (const tick of ticks) {
-          rule(y(tick));
+          rule(y(tick),difference && tick===0 ? "gt-zero" : "gt-rule");
           text(axis, 105, y(tick)+4, tick, "gt-tick");
         }
         // The smaller OS square must remain visible when both eyes have the same reading.
@@ -416,10 +444,12 @@ window.GlaucomaTrend = (() => {
               const tentative = m.origin && !m.origin.metric.verified;
               const variant = secondary(m.exam) || tentative ? " gt-secondary" : "";
               const attrs = {"data-eye":m.side, "data-exam":m.exam};
+              if (difference) attrs["data-difference"]="true";
               if (previous) lines.append(svg("line", {class:"gt-series" + (previous.tentative ? " gt-secondary" : variant), ...attrs,
                 x1:previous.cx, y1:previous.cy, x2:cx, y2:cy}));
               if (batch.length === 1) previous = {cx, cy, tentative};
-              const shape = m.side === "OD" ? svg("circle", {r:6}) : svg("rect", {x:-3.5,y:-3.5,width:7,height:7,rx:1});
+              const shape = difference ? svg("path",{d:"M0 -6 L6 0 L0 6 L-6 0Z"}) :
+                m.side === "OD" ? svg("circle", {r:6}) : svg("rect", {x:-3.5,y:-3.5,width:7,height:7,rx:1});
               mark(day, cx, cy, "gt-point" + variant, dayLabel(day.date) + " " + rawText(m), {...attrs, "data-value":m.numeric},
                 m.origin && (()=>openMetric(m.origin)), svg("circle", {class:"gt-hit", r:9}), shape);
             }
@@ -427,7 +457,10 @@ window.GlaucomaTrend = (() => {
         }
         top += height + 27;
       }
-      for (const metric of Object.keys(metrics)) if (metrics[metric]) series(metric);
+      for (const metric of Object.keys(metrics)) if (metrics[metric] && metric!==differenceToggle) {
+        series(metric);
+        if (metrics[differenceToggle] && rnflNames.includes(metric)) series(metric,true);
+      }
 
       // Keep each event at its true date; use additional rows for colliding targets.
       function lane(name, entries, paint) {
@@ -559,6 +592,9 @@ window.GlaucomaTrend = (() => {
       axis.setAttribute("height", top + 26);
       plot.setAttribute("height", top + 26);
       plot.setAttribute("width", w);
+      // Both SVGs are indivisible when printed. Keep the time axis and all
+      // active tracks on the same portrait page even with six RNFL tracks.
+      stage.style.setProperty("--gt-print-scale",Math.min(1,880/(top+26)));
       cursor.setAttribute("x", x(selected.date) - 7);
       windowControl.align();
     }
@@ -603,7 +639,8 @@ window.GlaucomaTrend = (() => {
       data = nextData;
       model = project(data);
       const available = new Set(model.rows.flatMap(day=>day.readings.map(groupOf)));
-      for (const name of reportNames) {
+      if (model.rows.some(day=>day.readings.some(m=>m.side===differenceSide))) available.add(differenceToggle);
+      for (const name of reportToggles) {
         const toggle = toggles.get(name);
         if (available.has(name)) measures.append(toggle);
         else toggle.remove();
@@ -638,5 +675,6 @@ window.GlaucomaTrend = (() => {
     update(data);
     return {update, destroy() {observer.disconnect(); windowControl.destroy(); view.remove();}};
   }
-  return {mount, reportMetrics, metricText, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
+  return {mount, reportMetrics, metricText, metricValue, withDifferences, rnflNames, rnflLabels, signed, badges, issued,
+    rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
 })();

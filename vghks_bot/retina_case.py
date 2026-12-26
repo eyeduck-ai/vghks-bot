@@ -254,6 +254,11 @@ def apply_image_edits(images, edits, predictions):
             if pred.get("eye") != image["eye"]:
                 image["features"] = []
                 image["metrics"] = []
-            if image.get("cst") and image["eye"] in EYES:
-                image["metrics"] = [{"eye": image["eye"], "value": image["cst"], "name": "CST",
-                                     "unit": "µm", "verified": True, "evidence": "人工核對"}]
+            if image["eye"] in EYES:
+                checked = {"CST": image.get("cst"), **image.get("sectors", {})}
+                values = [{"eye": image["eye"], "value": value, "name": name, "unit": "µm",
+                           "verified": True, "evidence": "人工核對"}
+                          for name, value in checked.items() if value is not None]
+                # A reviewed centre does not replace untouched sector readings.
+                image["metrics"] = values + [m for m in image["metrics"]
+                                             if checked.get(m["name"]) is None]

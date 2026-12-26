@@ -449,6 +449,51 @@ class RetinaWorkspaceTests(TestCase):
         reverted = self.library.annotate("DEMO1", changed["version"], {**edit, "cst": None})
         self.assertEqual(next(all_images(reverted))["metrics"], [candidate])
 
+    def test_sector_review_survives_cst_edits_lite_and_reload(self):
+        self.library.import_zip(self.bundle)
+        candidates = [{"eye": "OD", "value": v, "name": name, "unit": "µm"}
+                      for name, v in (("CST", 275), ("ParaNasal", 318), ("PeriTemporal", 290))]
+        with patch("vghks_bot.retina_vision.analyze", return_value={
+                "status": "ok", "eye": "OD", "metrics": candidates}):
+            self.library.analyze("DEMO1", ocr=True, progress=Mock(), cancel=threading.Event())
+        original = self.library.read("DEMO1")
+
+        def oct_image(view):
+            return next(i for i in all_images(view) if i["exam"] == "Microsonography")
+
+        initial = oct_image(original)
+        change = {"kind": "image", "id": initial["id"], "eye": "OD"}
+
+        def edit(view, **fields):
+            return self.library.annotate("DEMO1", view["version"], {**change, **fields})
+
+        for bad in (None, [], {"CST": 288}, {"PeriTemporal": True}, {"ParaSuperior": 0},
+                    {"PeriNasal": 10000}, {"ParaNasal": 1.5}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                edit(original, sectors=bad)
+        with self.assertRaises(ValueError):
+            edit(original, eye="OU", sectors={"ParaNasal": 333})
+        current = edit(original, sectors={"ParaNasal": 333})
+        with self.assertRaises(ValueError):
+            edit(current, image_revision=initial["image_revision"], sectors={"ParaNasal": 222})
+        current = edit(current, cst=281)
+        with patch("vghks_bot.biometry.biometry_variant", return_value="lite"):
+            current = edit(current)
+            self.assertNotIn("sectors", oct_image(current))
+            self.assertEqual(oct_image(current)["metrics"], [])
+            with self.assertRaises(ValueError):
+                edit(current, sectors={"ParaNasal": 340})
+        current = RetinaLibrary(self.library.folder).read("DEMO1")
+        result = oct_image(current)
+        self.assertEqual(result["ocr_metrics"], candidates)
+        self.assertEqual([(r["name"], r["value"], r.get("verified", False)) for r in result["metrics"]],
+                         [("CST", 281, True), ("ParaNasal", 333, True), ("PeriTemporal", 290, False)])
+        other = edit(current, eye="OS")
+        self.assertEqual(oct_image(other)["metrics"], [])
+        reset = oct_image(edit(other, sectors={"ParaNasal": None}))
+        self.assertEqual(reset["cst"], 281)
+        self.assertEqual(reset["metrics"][1:], candidates[1:])
+
     def test_lite_views_and_eye_edits_preserve_full_build_cst(self):
         self.library.import_zip(self.bundle)
         work = RetinaWorkbench(self.library.folder)

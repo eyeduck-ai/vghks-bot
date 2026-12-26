@@ -272,19 +272,22 @@
     item.url=LocalSession.resourceURL(base + "/analysis/asset?" + new URLSearchParams({retina:"1",id:item.asset,mrn}));
   }
   function decorate(view) {
-    let images = 0, eyes = 0, values = 0;
+    let images = 0, eyes = 0, values = 0, sectors = 0;
     for (const record of [...view.records||[],view.soap])
       for (const item of record?.attachments||[]) decorateAsset(item,view.mrn);
     for (const day of view.dates) for (const report of day.reports) for (const item of report.images) {
       decorateAsset(item,view.mrn);
       images++;
       if (item.eye) eyes++;
-      values += item.metrics.filter(metric=>metric.name==="CST").length;
+      for (const metric of item.metrics) {
+        if (metric.name==="CST") values++;
+        else if (Object.hasOwn(RetinaTrend.zones,metric.name)) sectors++;
+      }
     }
     $("#r-partial").hidden = !view.partial;
     $("#r-summary").textContent = view.visits || images ? [
       view.visits+" 次門診", "已分眼 "+eyes+"/"+images+" 張",
-      ...(view.supports_cst===false ? [] : ["厚度資料 "+values+" 筆"])
+      ...(view.supports_cst===false ? [] : [sectors ? "CST "+values+" 筆 · 分區 "+sectors+" 筆" : "厚度資料 "+values+" 筆"])
     ].join("　") : view.partial ? "" : "尚無本機資料";
     data = view;
     controls();

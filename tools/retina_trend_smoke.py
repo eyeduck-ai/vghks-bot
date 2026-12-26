@@ -62,7 +62,8 @@ def _mount(page, fixture):
             report.images[0].url = canvas.toDataURL();
         }
         window.caseView = data;
-        window.timeline = RetinaTimeline.mount(document.querySelector("#r-content"), data);
+        window.timeline = RetinaTimeline.mount(document.querySelector("#r-content"), data,
+            {exportReport:async pick=>{window.picked=pick;}});
     }""", fixture)
 
 
@@ -327,6 +328,7 @@ def _verify(page):
     panel = _open(page, False)
     expect(panel.locator('.tr-point[data-metric="VA"]')).to_have_count(5)
     expect(panel.locator('[data-metric="CST"]')).to_have_count(0)
+    expect(panel.locator(".tr-zones")).to_have_count(0)
     expect(panel).not_to_contain_text("CST")
     panel.get_by_role("checkbox", name="VA", exact=True).uncheck()
     expect(panel.locator(".tr-point")).to_have_count(0)
@@ -382,6 +384,61 @@ def _scales(page):
     expect(panel.locator(".tr-detail")).to_contain_text("20/400")
     panel.get_by_role("checkbox", name="CST", exact=True).uncheck()
     expect(panel.locator(".tr-reference")).to_have_count(0)
+
+
+def _thickness(page):
+    zones = [ring+direction for ring in ("Para", "Peri")
+             for direction in ("Superior", "Inferior", "Nasal", "Temporal")]
+    view = _fixture(True)
+    for row in (view["dates"][1], view["dates"][-1]):
+        item = row["reports"][0]["images"][0]
+        item["exam"] = OCT
+        # Equal values in different zones must remain distinct, with no
+        # mixing of eyes, units or unrecognised data from the same file.
+        item["metrics"] += [{"name": zone, "eye": "OD", "value": 287, "unit": "µm"} for zone in zones]
+        item["metrics"] += [
+            {"name": "ParaSuperior", "eye": "OD", "value": 287, "verified": True},
+            {"name": "ParaSuperior", "eye": "OS", "value": 345},
+            {"name": "ParaSuperior", "eye": "OD", "value": 456, "unit": "mm"},
+            {"name": "PeriTemporal", "eye": "OD", "value": True},
+            {"name": "unrecognised", "eye": "OD", "value": 122},
+        ]
+    # A visit without central thickness can still supply all eight sectors.
+    view["dates"][-1]["reports"][0]["images"][0]["metrics"].pop(0)
+    panel = _open(page, True, view)
+    plot = panel.locator(".tr-plot")
+    expect(panel.locator(".tr-zones input")).to_have_count(8)
+    expect(panel.locator(".tr-zones input:checked")).to_have_count(0)
+    expect(plot.locator('[data-metric="CST"]')).to_have_count(1)
+    expect(plot.locator('[data-metric^="Para"],[data-metric^="Peri"]')).to_have_count(0)
+    panel.get_by_role("checkbox", name="CST", exact=True).uncheck()
+    for zone in zones:
+        panel.locator(f'.tr-zones input[value="{zone}"]').check()
+        expect(plot.locator(f'[data-metric="{zone}"]')).to_have_count(2)
+    expect(plot.locator('[data-metric="ParaSuperior"][data-verified=true]')).to_have_count(2)
+    expect(plot.locator('[data-metric="PeriTemporal"].tr-pending')).to_have_count(2)
+    expect(plot.locator(".tr-reference")).to_have_count(0)
+    expect(plot.locator(".tr-ivi")).to_have_count(2)
+    expect(panel.locator(".tr-detail")).to_contain_text("外圈顳側")
+    point = panel.locator('[data-metric="PeriTemporal"]').last
+    point.hover()
+    expect(panel.locator(".tr-tip")).to_contain_text("外圈顳側 287 µm")
+    expect(panel.locator(".tr-tip")).not_to_contain_text("內圈上方")
+    point.press("Enter")
+    viewer = page.locator("dialog.rt-image-modal[open]")
+    expect(viewer.locator("input[data-kind=images]")).to_have_attribute("data-item", "2024-01-29-scan")
+    expect(viewer.locator(".rt-zone.is-active")).to_have_attribute("data-zone", "PeriTemporal")
+    expect(viewer.locator(".rt-zone.is-active input")).to_have_value("287")
+    viewer.get_by_role("button", name="關閉", exact=True).click()
+    page.locator(".rt-eyes").get_by_text("OS", exact=True).click()
+    expect(plot.locator('[data-metric^="Para"],[data-metric^="Peri"]')).to_have_count(0)
+    page.locator(".rt-eyes").get_by_text("OU", exact=True).click()
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert panel.evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+    page.get_by_role("tab", name="影像時間軸").click()
+    page.get_by_role("button", name="輸出研討報告", exact=True).click()
+    assert page.evaluate("window.picked.zones") == zones
+    page.set_viewport_size({"width": 1400, "height": 960})
 
 
 def _long_course(page):
@@ -450,6 +507,7 @@ def main():
             page.set_default_timeout(5000)
             page.on("pageerror", lambda error: failures.append(str(error)))
             _verify(page)
+            _thickness(page)
             _scales(page)
             _ranges(page)
             _long_course(page)
@@ -457,7 +515,7 @@ def main():
         finally:
             browser.close()
     print("PASS: date filters, chart zoom and pan, touch and keyboard IVI navigation, "
-          "Snellen and logMAR, CST, eye filters and reports")
+          "Snellen and logMAR, CST, inner and outer zones, eye filters and reports")
 
 
 if __name__ == "__main__":

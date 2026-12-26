@@ -34,13 +34,18 @@ def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
             ctx.fillStyle = "white";
             ctx.font = "40px sans-serif";
             ctx.fillText(id + " " + eye, 24, 120);
-            return {id, eye, url:canvas.toDataURL(), mime:"image/png", metrics:[]};
+            return {id, eye, exam:name, url:canvas.toDataURL(), mime:"image/png", metrics:[]};
         });
         if (name === "Microsonography") {
             const cst = (eye,value,verified=false)=>({name:"CST", eye, value, verified, unit:"µm"});
             images[0].evidence = "影像標記 OD";
             images[0].metrics = [{...cst("OD","301"), evidence:"表格交點與中心格相符"}];
             images[0].ocr_metrics = [{...images[0].metrics[0],bbox:{x0:.1,y0:.2,x1:.25,y1:.3}}];
+            if (supports_cst) {
+                const sector = {...cst("OD", 282),name:"ParaNasal",bbox:{x0:.61,y0:.2,x1:.65,y1:.3}};
+                images[0].metrics.push(sector);
+                images[0].ocr_metrics.push(sector);
+            }
             images[1].metrics = [cst("OS",281,true)];
             images[1].ocr_metrics = [cst("OS",298)];
             images[1].evidence = "CST 281";
@@ -216,6 +221,36 @@ def _report_cst(page):
     expect(cst).to_be_disabled()
     expect(cst).to_have_value("")
     _close(dialog)
+
+
+def _sectors(page):
+    page.locator(".rt-sector-link").first.click()
+    dialog = page.locator("dialog.rt-image-modal[open]")
+    nasal = dialog.get_by_label("內圈鼻側 核對值（µm）")
+    temporal = dialog.get_by_label("內圈顳側 核對值（µm）")
+    expect(dialog.locator(".rt-macula input")).to_have_count(9)
+    expect(nasal).to_have_value("282")
+    assert nasal.bounding_box()["x"] > temporal.bounding_box()["x"]
+    marker = dialog.locator(".clinical-capture-mark")
+    expect(marker).to_be_visible()
+    assert marker.evaluate("el=>parseFloat(el.style.left)>50")
+    dialog.locator("select").select_option("OS")
+    expect(nasal).to_have_value("")
+    assert nasal.bounding_box()["x"] < temporal.bounding_box()["x"]
+    expect(marker).to_be_hidden()
+    dialog.locator("select").select_option("OD")
+    page.set_viewport_size({"width":390,"height":844})
+    assert dialog.locator(".rt-macula").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    nasal.fill("10000")
+    save = dialog.get_by_role("button", name="儲存核對", exact=True)
+    save.click()
+    expect(dialog.get_by_role("alert")).to_be_visible()
+    nasal.fill("289")
+    save.click()
+    assert page.evaluate("window.saved[0].sectors") == {"ParaNasal": 289}
+    page.evaluate("window.finishSave()")
+    expect(dialog).to_have_count(0)
+    page.set_viewport_size({"width":1366,"height":900})
 
 
 def _without_cst(page):
@@ -395,6 +430,8 @@ def main():
             _mount(page)
             _report_cst(page)
             _verify(page)
+            _mount(page)
+            _sectors(page)
             _without_cst(page)
             _color(page)
             assert not failures, failures

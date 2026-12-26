@@ -8,18 +8,36 @@ from io import BytesIO
 
 from .retina_vision import _local_read, _read_label
 
-OCT_VERSION = "glaucoma-1"
+OCT_VERSION = "glaucoma-2"
 VF_VERSION = "glaucoma-2"
 
-# ONH/GCC reports: section, average row (with unit), column headers, cells.
-# Adjacent rows give superior/inferior sectors, not the overall mean.
+RNFL_LABELS = {"RNFL": "AVERAGERNFL(UM)", "RNFL Superior": "SUPERIORRNFL(UM)",
+               "RNFL Inferior": "INFERIORRNFL(UM)"}
+
+
+@dataclass(frozen=True)
+class _RNFLLayout:
+    section: tuple
+    eyes: tuple
+    average: tuple
+    row_step: int
+
+    def row(self, index):
+        """Printed row name, OD / OS and a tighter crop of each cell."""
+        dy = self.row_step * index
+        boxes = tuple((x0, y0 + dy, x1, y1 + dy) for x0, y0, x1, y1 in self.average)
+        inner = tuple((x0 + 2, y0 + 2, x1 - 2, y1 - 2) for x0, y0, x1, y1 in boxes[1:])
+        return boxes + inner
+
+
+# ONH/GCC reports. The pitch locates the next row but does not identify it.
 _RNFL = {
-    (2104, 1628): ((1612, 280, 1740, 309), (1630, 310, 1790, 338),
-                   (1799, 281, 1841, 308), (1849, 281, 1889, 308),
-                   (1798, 310, 1844, 337), (1846, 310, 1891, 337)),
-    (1596, 990): ((1221, 102, 1310, 123), (1235, 123, 1355, 144),
-                  (1365, 102, 1393, 123), (1401, 102, 1431, 123),
-                  (1362, 123, 1397, 144), (1398, 123, 1433, 144)),
+    (2104, 1628): _RNFLLayout(
+        (1612, 280, 1740, 309), ((1799, 281, 1841, 308), (1849, 281, 1889, 308)),
+        ((1630, 310, 1790, 338), (1798, 310, 1844, 337), (1846, 310, 1891, 337)), 28),
+    (1596, 990): _RNFLLayout(
+        (1221, 102, 1310, 123), ((1365, 102, 1393, 123), (1401, 102, 1431, 123)),
+        ((1235, 123, 1355, 144), (1362, 123, 1397, 144), (1398, 123, 1433, 144)), 20),
 }
 
 
@@ -76,31 +94,41 @@ def _metric(image, box, name, eye, value, unit, score):
                      "x1": right / image.width, "y1": bottom / image.height}}
 
 
-def _rnfl(image, boxes, reader):
+def _rnfl(image, layout, reader):
     from PIL.ImageStat import Stat
 
     # Other OCT pages often have black scan data or blank space here.
-    header = Stat(image.crop(boxes[1]).convert("L"))
+    average, superior, inferior = (layout.row(i) for i in range(3))
+    header = Stat(image.crop(average[0]).convert("L"))
     if header.mean[0] < 150 or header.extrema[0][0] > 120:
         return "unsupported", []
-    inner = tuple((left + 2, top + 2, right - 2, bottom - 2) for left, top, right, bottom in boxes[4:])
-    readings = _read(image, boxes + inner, reader)
+    # Keep the original batch unchanged. The recognizer scales crops by batch.
+    readings = _read(image, (layout.section, average[0]) + layout.eyes + average[1:], reader)
     if readings is None:
         return "unavailable", []
     section, label, first, second = readings[:4]
-    if section[0] != "RNFLANALYSIS" or label[0] != "AVERAGERNFL(UM)":
+    if section[0] != "RNFLANALYSIS" or label[0] != RNFL_LABELS["RNFL"]:
         return "unsupported", []
     if (first[0], second[0]) != ("OD", "OS") or not all(.95 <= s <= 1 for _, s in readings[:4]):
         return "unknown", []
+    sectors = _read(image, superior + inferior, reader)
+    if sectors is None:
+        return "unavailable", []
     metrics = []
-    for i, (eye, label_score) in enumerate((first, second)):
-        text, score = readings[4+i]
-        check, other = readings[6+i]
-        if (not re.fullmatch(r"[1-9][0-9]{1,2}", text) or text != check
-                or not (.95 <= score <= 1 and .95 <= other <= 1)):
+    for name, boxes, row in (("RNFL", average, [label, *readings[4:]]),
+                             ("RNFL Superior", superior, sectors[:5]),
+                             ("RNFL Inferior", inferior, sectors[5:])):
+        title, confidence = row[0]
+        if title != RNFL_LABELS[name] or not .95 <= confidence <= 1:
             continue
-        metrics.append(_metric(image, boxes[4+i], "RNFL", eye, int(text), "µm",
-                               min(score, other, label_score, section[1], label[1])))
+        for i, (eye, eye_score) in enumerate((first, second), 1):
+            text, score = row[i]
+            check, other = row[i+2]
+            if (not re.fullmatch(r"[1-9][0-9]{1,2}", text) or text != check
+                    or not (.95 <= score <= 1 and .95 <= other <= 1)):
+                continue
+            metrics.append(_metric(image, boxes[i], name, eye, int(text), "µm",
+                                   min(score, other, eye_score, section[1], confidence)))
     return ("ok" if metrics else "unconfirmed"), metrics
 
 

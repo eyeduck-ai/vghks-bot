@@ -688,6 +688,28 @@
     return section;
   }
 
+  function rnflTable(values,reading) {
+    const table = el("table",null,"g-rnfl"), head = el("tr");
+    const columns = ["OD","OS","OD−OS"].filter(eye=>values.some(m=>m.eye===eye));
+    head.append(el("th","RNFL (µm)"));
+    for (const eye of columns) head.append(el("th",eye));
+    table.append(head);
+    for (const name of GlaucomaTrend.rnflNames) {
+      const items = values.filter(m=>m.name===name);
+      if (!items.length) continue;
+      const row = el("tr");
+      row.append(el("th",GlaucomaTrend.rnflLabels[name]));
+      for (const eye of columns) {
+        const cell = el("td");
+        for (const m of items) if (m.eye===eye) cell.append(reading(m,GlaucomaTrend.metricValue(m)));
+        if (!cell.childElementCount) cell.textContent="—";
+        row.append(cell);
+      }
+      table.append(row);
+    }
+    return table;
+  }
+
   function tile(report) {
     const root = el("div",null,"rt-report g-tile");
     const files = report.images, title = [report.time,kinds[report.kind]].filter(Boolean).join(" ");
@@ -741,18 +763,25 @@
       const status = [report.time,file?.mime==="application/pdf" && "PDF 首頁",!report.complete && "未齊"].filter(Boolean);
       if (status.length) pager.append(el("span",status.join(" · "),"rt-sub"));
       if (file && capture.eligible(report,file)) {
-        const values = GlaucomaTrend.reportMetrics(report,file,view.eye);
+        const values = GlaucomaTrend.withDifferences(GlaucomaTrend.reportMetrics(report,file,view.eye));
         const tools = el("div",null,"rt-row rt-report-cst g-capture-values");
-        for (const m of values) {
+        function reading(m,short) {
           const text = GlaucomaTrend.metricText(m)+
             (file.capture.page_count>1 ? " · 第 "+m.page+" 頁" : "");
-          const link = button(text,()=>openCapture(report,file,m),"rt-cst-reading");
+          const link = button(short || text,()=>openCapture(report,file,m.source || m),"rt-cst-reading");
+          if (m.source) link.dataset.difference = "true";
           link.dataset.verified = String(!!m.verified);
           link.prepend(el("span",m.verified ? "✓" : "⚠"));
-          link.title = (m.verified ? "已核對" : "待核對")+" · 開啟來源";
-          link.setAttribute("aria-label",text+" · "+link.title);
-          tools.append(link);
+          link.title = text+" · "+(m.verified ? "已核對" : "待核對")+" · 開啟來源";
+          link.setAttribute("aria-label",link.title);
+          return link;
         }
+        if (report.kind==="oct") {
+          for (const page of new Set(values.map(m=>m.page))) {
+            if (file.capture.page_count>1) tools.append(el("strong","第 "+page+" 頁"));
+            tools.append(rnflTable(values.filter(m=>m.page===page),reading));
+          }
+        } else for (const m of values) tools.append(reading(m));
         if (!values.length && file.capture) {
           const review = button("核對數據",()=>openCapture(report,file),"rt-link");
           review.setAttribute("aria-label","核對 "+prefix+number+" 數據");

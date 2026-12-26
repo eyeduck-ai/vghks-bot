@@ -96,8 +96,45 @@
 .rt .rt-image-edit {gap:6px 10px}
 .rt .rt-image-edit .rt-field {white-space:nowrap}
 .rt.rt .rt-image-edit select {max-width:116px;padding-inline:7px}
-.rt.rt .rt-cst input {width:76px;padding-inline:6px;font-weight:650}
-.rt .rt-cst-indicator {width:17px;display:inline-flex;justify-content:center}
+.rt.rt .rt-sector-link {padding:3px 7px;min-height:29px;color:var(--ui-accent);font-size:12px}
+.rt .rt-thickness {min-width:0;display:grid;gap:8px;font-size:13px}
+.rt .rt-zone-detail {min-height:2.8em;line-height:1.4;color:var(--ui-muted)}
+.rt .rt-macula {
+  display:grid;grid-template:repeat(5,1fr) / repeat(5,minmax(0,1fr));aspect-ratio:1;
+  width:min(100%,330px);justify-self:center;align-items:center;isolation:isolate;position:relative;
+}
+.rt .rt-macula::before {
+  content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;border:1px solid var(--ui-control-border);
+  background:
+    radial-gradient(circle closest-side,var(--ui-accent-soft) 21%,var(--ui-control-border) 21% 22%,transparent 22% 58%,var(--ui-control-border) 58% 59%,transparent 59%),
+    linear-gradient(45deg,transparent 49.8%,var(--ui-border) 49.8% 50.2%,transparent 50.2%),
+    linear-gradient(-45deg,transparent 49.8%,var(--ui-border) 49.8% 50.2%,transparent 50.2%),
+    radial-gradient(circle closest-side,var(--ui-surface) 58%,var(--ui-subtle) 59%);
+}
+.rt .rt-macula {--nasal:4;--temporal:2;--outer-nasal:5;--outer-temporal:1}
+.rt .rt-macula[data-eye="OS"] {--nasal:2;--temporal:4;--outer-nasal:1;--outer-temporal:5}
+.rt .rt-macula [data-zone="ParaSuperior"] {grid-area:2/3}
+.rt .rt-macula [data-zone="ParaInferior"] {grid-area:4/3}
+.rt .rt-macula [data-zone="ParaNasal"] {grid-area:3/var(--nasal)}
+.rt .rt-macula [data-zone="ParaTemporal"] {grid-area:3/var(--temporal)}
+.rt .rt-macula [data-zone="PeriSuperior"] {grid-area:1/3}
+.rt .rt-macula [data-zone="PeriInferior"] {grid-area:5/3}
+.rt .rt-macula [data-zone="PeriNasal"] {grid-area:3/var(--outer-nasal)}
+.rt .rt-macula [data-zone="PeriTemporal"] {grid-area:3/var(--outer-temporal)}
+.rt .rt-zone {grid-area:3/3;display:grid;min-width:0;gap:1px;padding:0 2px;color:var(--ui-muted)}
+.rt .rt-macula[data-eye=""] .rt-zone:not(.rt-cst) {visibility:hidden}
+.rt .rt-zone-label {display:flex;align-items:center;justify-content:center;font-size:12px;height:17px}
+.rt .rt-cst-indicator:not(:empty) {width:15px;display:inline-flex;justify-content:center}
+.rt .rt-zone.is-active {color:var(--ui-accent);font-weight:700}
+.rt.rt .rt-zone input[type=number] {
+  min-width:0;width:100%;min-height:30px;padding:2px 0;text-align:center;font-size:14px;
+  font-weight:650;font-variant-numeric:tabular-nums;appearance:textfield;
+}
+.rt .rt-zone input::-webkit-inner-spin-button {appearance:none}
+.rt .rt-zone.is-active input {border-color:var(--ui-accent);box-shadow:0 0 0 1px var(--ui-accent)}
+.rt .rt-zone[data-state=verified] input {color:var(--rt-confirmed)}
+.rt .rt-zone[data-state=candidate] input {color:var(--rt-amber)}
+.rt .rt-zone[data-state=editing] input {background:var(--ui-accent-soft)}
 .rt .rt-zoom {gap:5px 8px;padding-left:16px;border-left:1px solid var(--ui-border)}
 .rt .rt-zoom-steps,.rt .rt-zoom-modes {gap:3px}
 .rt.rt .rt-zoom button {gap:0;padding-inline:8px;white-space:nowrap}
@@ -133,7 +170,6 @@
 @container rt-viewer (max-width:515px) {
   .rt .rt-image-edit,.rt .rt-image-edit .rt-field {gap:4px}
   .rt.rt .rt-image-edit select {width:84px;padding-inline:2px}
-  .rt.rt .rt-cst input {width:58px;padding-inline:3px}
   .rt.rt .rt-image-edit button {padding-inline:5px}
   .rt.rt .rt-image-filter button {padding-inline:6px}
   .rt .rt-image-modal .rt-num {min-width:auto}

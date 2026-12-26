@@ -71,17 +71,20 @@ def archive_manifest(db, patient, data, *, replace=False, previous=None):
 
 
 def image_edit(edits, reviewed, key, value):
-    """An eye-only edit may follow a CST review on an OCR-enabled workstation."""
+    """Replay field updates per image and eye, including older CST-only saves."""
     edit = json.loads(value)
-    if "cst" in edit:
-        reviewed[key] = edit
-    elif key in reviewed and reviewed[key]["eye"] == edit["eye"]:
-        edit["cst"] = reviewed[key]["cst"]
-    edits[key] = edit
+    scope = (key, edit["eye"])
+    previous = reviewed.get(scope, {})
+    if "sectors" in edit:
+        # An explicit blank restores the candidate for just this sector.
+        values = {**previous.get("sectors", {}), **edit["sectors"]}
+        edit["sectors"] = {name: v for name, v in values.items() if v is not None}
+    reviewed[scope] = edits[key] = {**previous, **edit}
 
 
 def hide_thickness(image):
     image.pop("cst", None)
+    image.pop("sectors", None)
     image.pop("metrics_status", None)
     image.update(metrics=[], ocr_metrics=[])
 

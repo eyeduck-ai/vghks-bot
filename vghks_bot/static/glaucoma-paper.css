@@ -89,6 +89,7 @@ figcaption strong {font-weight:500}
 }
 @media print {
   .gt-classes {display:none!important}
+  .gt-stage {zoom:var(--gt-print-scale,1)}
   .values {break-inside:avoid}
   .readings {display:flex;flex-wrap:wrap}
   .exam {border:0;padding:0}
