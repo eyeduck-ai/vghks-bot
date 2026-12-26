@@ -14,7 +14,7 @@ from tools.versioning import DEFAULT_SUMMARIES, NUMBER, ROOT, git, parts
 
 # Existing changelogs are flat. An explicit ### heading always takes precedence.
 TOPICS = (
-    ("研究報告輸出", r"研討報告|研究報告|單檔網頁|匯出網頁|遮蔽影像|兩種報告"),
+    ("研討報告輸出", r"研討報告|研究報告|單檔網頁|匯出網頁|遮蔽影像|兩種報告"),
     ("IVI 分析與共用檢閱", r"IVI|視網膜|兩種趨勢圖"),
     ("青光眼分析", r"青光眼|Pachometry|眼壓|慢箋"),
     ("白內障分析", r"白內障|人工水晶體"),
@@ -166,9 +166,11 @@ def render_notes(root: Path, version: str, *, repository: str | None = None) -> 
     lite, ocr = VARIANTS
     blocks.extend([
         "## 下載與更新（Windows x64）",
-        "| 版本 | 適用情境 |\n| --- | --- |\n"
-        f"| {download('一般版 ZIP', lite.archive(version))} | PDF 預覽、比較與文字型 PDF 結構化擷取 |\n"
-        f"| {download('OCR 版 ZIP', ocr.archive(version))} | 含一般版功能，另可離線辨識影像型掃描 PDF |",
+        "| 版本 | 下載 | 適用情境 |\n| --- | --- | --- |\n"
+        f"| 標準版 | {download('EXE', lite.executable)} · {download('ZIP', lite.archive(version))} "
+        "| PDF 預覽、比較與文字型 PDF 數據擷取 |\n"
+        f"| OCR 版 | {download('EXE', ocr.executable)} · {download('ZIP', ocr.archive(version))} "
+        "| 含標準版功能，可離線擷取掃描 PDF、IVI 九區厚度、青光眼 RNFL 與 VF 指標 |",
         "兩版 ZIP 均附操作文件、第三方授權與合成測試結果。更新時請先關閉舊程式，再更換 EXE，"
         "**保留完整的 `VGHKS-bot-data` 資料夾**。院內查詢需連線院內網路。日曆監控由獨立的 `vghks-sheet2cal` 提供。",
     ])

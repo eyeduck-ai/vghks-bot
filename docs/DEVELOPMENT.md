@@ -184,20 +184,20 @@ py -3.11 -m venv .venv
 
 ### GitHub Release 說明
 
-發布頁會整理從上一個正式版到本版的主要更新。以 `v6.25.0` 到 `v6.38.1` 為例，最後一次修正是 ZIP 重名，但摘要也要涵蓋新增的青光眼分析、IVI 趨勢圖縮放和研究報告輸出。
+發布頁會整理從上一個正式版到本版的主要更新。以 `v6.25.0` 到 `v6.38.1` 為例，最後一次修正是 ZIP 重名，但摘要也要涵蓋新增的青光眼分析、IVI 趨勢圖縮放和研討報告輸出。
 
 **撰寫 CHANGELOG。** 在每個 `## X.Y.Z` 章節下，用繁中條列使用者可見的變更。一項只寫一件事，指明功能、操作和結果。可用 `###` 指定主題，讓不同內測版的同名主題合併。影響較大的更新可在條目開頭用粗體標示。下例為合成版本。
 
 ```markdown
 ## 7.2.1
 
-### 研究報告輸出
+### 研討報告輸出
 
 - 修正連續匯出時的檔名重複問題。
 
 ## 7.2.0
 
-### 研究報告輸出
+### 研討報告輸出
 
 - **相對週數** 以最早勾選的日期為第 0 週，可同時顯示實際日期。
 
@@ -210,7 +210,7 @@ py -3.11 -m venv .venv
 
 1. 推送標籤後，`release.yml` 用 GitHub CLI 分頁讀取已發布的 Release。只採計在本次提交歷史內、版號較低的 `vX.Y.Z` 正式版，依發布時間取最近一筆。忽略草稿、預發版、只有標籤的內測版和其他分支。首次發布涵蓋現有版本紀錄。
 2. `tools/release_notes.py` 比對前後兩份完整的 `CHANGELOG.md`。合併分支時，舊版號章節新增的條目也會入選。排除高於目標版號的章節、相同內容及自動升版的預設文字。正式發布讀取標籤所指的版本紀錄，本機預覽也會包含尚未提交的版本紀錄修改。摘要不採用 Git 提交訊息或個案檔案。
-3. 未指定主題的條目依功能關鍵字分組。每個主題最多顯示五項，優先保留以粗體、`新增「功能名稱」`、不相容或重大變更開頭的條目，再選不同操作的更新。摘要沿用公開條目原文，請在預覽時核對術語、舊行為和適用版本。發布頁另附兩版 ZIP、校驗碼、更新注意事項、完整版本紀錄與跨版本比較連結。
+3. 未指定主題的條目依功能關鍵字分組。每個主題最多顯示五項，優先保留以粗體、`新增「功能名稱」`、不相容或重大變更開頭的條目，再選不同操作的更新。摘要沿用公開條目原文，請在預覽時核對術語、舊行為和適用版本。發布頁另附兩版 EXE、ZIP、校驗碼、更新注意事項、完整版本紀錄與跨版本比較連結。
 
 **發布前預覽**
 
@@ -243,13 +243,15 @@ python -m unittest discover -s tests -p test_release_notes.py -v
 
 `BUILD_INFO.json` 綁定 repository、workflow、commit／tree、run／attempt、GAS 與核心版本、測試清單和產物 hash。先在暫存目錄核對 EXE、ZIP 內 EXE、自測報告與 `SHA256SUMS.txt`，再備份並更新 `dist/`。可用 `Get-FileHash .\dist\VGHKS-bot.exe -Algorithm SHA256` 複核。
 
+正式版以同一標籤下的 `SHA256SUMS.txt` 為準。本機另行打包的同版 EXE 及 ZIP 可能有不同雜湊。更新 `dist/` 時請將兩版 EXE、ZIP 與校驗檔一起替換。
+
 ### Windows 安全性判定
 
 目前兩版皆為未簽章的 PyInstaller 單檔，停用 UPX，執行時會解包至暫存目錄。若遭隔離，從 Windows 安全性保護歷程查偵測名稱、路徑和時間，核對官方發布雜湊。需複查時僅提交核對過的公開發行檔至 [Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission)。導入正式簽章時，先做 [Authenticode 簽章與時間戳記](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)，驗證後再自測、封裝和計算雜湊。
 
 ## 清理與依賴更新
 
-先停止合成服務及建置，保留診斷、helper、原始 checkout、截圖及備份。以下指令只預覽。
+先停止合成服務及建置。清理前確認 `.build/` 中的原始 checkout、工具快取、必要驗證報告和回復備份已保留。舊測試截圖、重複的測試輸出及 PyInstaller 暫存可按需清除。以下指令只預覽。
 
 ```powershell
 ./tools/clean.ps1 -KeepValidationReports -OldReleases -BrowserArtifacts -WhatIf

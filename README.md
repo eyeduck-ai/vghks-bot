@@ -6,9 +6,9 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.47.0**，提供門診
 
 ## 下載與更新
 
-每個 GitHub Release 均附標準版與 OCR 版 ZIP、SHA-256 校驗碼及更新摘要。逐版細節見[版本紀錄](CHANGELOG.md)，發布前可依[開發指南](docs/DEVELOPMENT.md#github-release-說明)預覽說明。
+從 [最新正式版](https://github.com/eyeduck-ai/vghks-bot/releases/latest) 下載 Windows x64 的 EXE，或選含操作文件、授權與驗證結果的 ZIP。用同一版的 `SHA256SUMS.txt` 核對檔案。更新內容見[版本紀錄](CHANGELOG.md)。
 
-1. 從 [Releases](https://github.com/eyeduck-ai/vghks-bot/releases/latest) 下載 Windows x64 版，放在可寫入的資料夾。標準版 `VGHKS-bot.exe` 支援文字型 PDF。要從掃描 PDF、OCT 或視野（VF）報告擷取數據，請選 OCR 版 `VGHKS-bot-ocr.exe`。
+1. 將 EXE 放在可寫入的資料夾。標準版 `VGHKS-bot.exe` 支援文字型 PDF。需要擷取掃描 PDF、[IVI 九區厚度](docs/RETINA_ANALYSIS.md#眼別與-oct-厚度辨識)或[青光眼 RNFL 與視野指標](docs/USER_GUIDE.md#擷取及核對-octvf-數據)時，請選 OCR 版 `VGHKS-bot-ocr.exe`。
 2. 執行 EXE 開啟本機瀏覽器介面。院內功能需要醫院網路及有效帳號。勾選病人後可按「送至進階工具」，背景下載會優先讓出名額給看診操作。
 3. 更新或切換版本前，從登入頁或側欄按「結束程式」，保留同層完整的 `VGHKS-bot-data/`。只關閉瀏覽器時程式仍在執行，重新執行 EXE 可再開介面。
 

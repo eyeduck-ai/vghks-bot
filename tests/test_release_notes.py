@@ -102,7 +102,8 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("可比較不同日期的報告", notes)
         self.assertIn("新增檢查欄", notes)
         self.assertIn("https://github.com/owner/repo/compare/v1.0.0...v2.0.0", notes)
-        for name in ("VGHKS-bot-v2.0.0-windows-x64.zip", "VGHKS-bot-ocr-v2.0.0-windows-x64.zip",
+        for name in ("VGHKS-bot.exe", "VGHKS-bot-ocr.exe",
+                     "VGHKS-bot-v2.0.0-windows-x64.zip", "VGHKS-bot-ocr-v2.0.0-windows-x64.zip",
                      "SHA256SUMS.txt"):
             self.assertIn("https://github.com/owner/repo/releases/download/v2.0.0/" + name, notes)
 
