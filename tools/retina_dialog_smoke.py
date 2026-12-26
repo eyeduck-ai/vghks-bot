@@ -40,6 +40,7 @@ def _mount(page, name="Microsonography", eyes=EYES, supports_cst=True):
             const cst = (eye,value,verified=false)=>({name:"CST", eye, value, verified, unit:"µm"});
             images[0].evidence = "影像標記 OD";
             images[0].metrics = [{...cst("OD","301"), evidence:"表格交點與中心格相符"}];
+            images[0].ocr_metrics = [{...images[0].metrics[0],bbox:{x0:.1,y0:.2,x1:.25,y1:.3}}];
             images[1].metrics = [cst("OS",281,true)];
             images[1].ocr_metrics = [cst("OS",298)];
             images[1].evidence = "CST 281";
@@ -250,9 +251,24 @@ def _verify(page):
     expect(selected).not_to_be_checked()
     expect(cst).to_have_value("301")
     _toolbar(dialog)
+    marker = dialog.locator(".clinical-capture-mark")
+    expect(marker).to_be_visible()
+    assert dialog.evaluate("""d => {
+        const image = d.querySelector(".rt-original").getBoundingClientRect();
+        const fields = d.querySelector(".clinical-capture-fields").getBoundingClientRect();
+        return image.right <= fields.left;
+    }""")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert dialog.evaluate("""d => {
+        const image = d.querySelector(".rt-original").getBoundingClientRect();
+        const fields = d.querySelector(".clinical-capture-fields").getBoundingClientRect();
+        return image.bottom <= fields.top && d.scrollWidth <= d.clientWidth + 1;
+    }""")
+    page.set_viewport_size({"width": 1366, "height": 900})
     _zoom(dialog)
     selected.check()
     dialog.locator("select").select_option("OS")
+    expect(marker).to_be_hidden()
     expect(cst).to_have_value("")
     cst.fill("333")
     page.keyboard.press("ArrowRight")  # Editing a value must not navigate.

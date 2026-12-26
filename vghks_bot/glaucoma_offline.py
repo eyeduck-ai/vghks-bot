@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, glaucoma_manual
+from . import __version__, glaucoma_capture, glaucoma_manual
 from .downloads import filename as download_filename
 from .glaucoma import annotate
 from .glaucoma_archive import GlaucomaArchive
@@ -23,7 +23,7 @@ ASSETS = frozenset({
     "/retina-paper.css", "/retina-trend.css", "/retina-trend.js",
     "/soap-view.js", "/retina-shell.css", "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css",
     "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js", "/clinical-paper.css",
-    "/glaucoma-export.js", "/glaucoma-paper.css",
+    "/glaucoma-export.js", "/glaucoma-paper.css", "/glaucoma-capture.js",
     "/glaucoma-trend.js", "/glaucoma-trend.css", "/glaucoma-workspace.js",
 })
 
@@ -95,6 +95,7 @@ class Offline:
                 self.archive.close()
             self.archive = new
             self.manual = {}
+            self.captures = {}
             self.context = secrets.token_urlsafe(24)
             self.account = secrets.token_hex(16)
             self.cohort = secrets.token_hex(16)
@@ -113,6 +114,7 @@ class Offline:
         with self.lock:
             self.stopped.set()
             self.manual.clear()
+            self.captures.clear()
             self.archive.close()
         if self.retina:
             self.retina.stop(wait=True)
@@ -181,6 +183,11 @@ class ViewerHandler(Handler):
                     return self.reply(200, app.bootstrap())
             finally:
                 app.switching.release()
+        base = app.base + "/analysis/glaucoma/"
+        if path == base + "extract" or (app.retina and path == base + "verify"):
+            result = glaucoma_capture.offline(app, path.rsplit("/", 1)[1], values,
+                                              self.headers.get("X-Database-Context"))
+            return self.reply(200, result)
         with app.lock:
             if self.headers.get("X-Database-Context") != app.context:
                 return self.reply(409, {"error": "資料包已切換，請重新整理。"})
@@ -194,7 +201,6 @@ class ViewerHandler(Handler):
                 if action not in {"list", "status", "read", "records", "save", "analyze", "stop"} or values.get("cohort"):
                     return self.reply(404, {})
                 return self.reply(200, app.retina.handle(action, values))
-            base = app.base + "/analysis/glaucoma/"
             if not path.startswith(base) or values.get("cohort_id") != app.cohort:
                 return self.reply(404, {})
             mrn = values.get("mrn")
@@ -210,6 +216,7 @@ class ViewerHandler(Handler):
                 if path == base + "save":
                     document = glaucoma_manual.changed(scope, document, values)
                     app.manual[mrn] = document
+                glaucoma_capture.project(course, scope, app.retina is not None, cache=app.captures.get(mrn, {}))
                 self.reply(200, annotate(course, scope, document, app.retina is not None))
             elif path == base + "soap":
                 self.reply(200, app.archive.soap(mrn, values.get("visit_id"), values.get("updated_at")))

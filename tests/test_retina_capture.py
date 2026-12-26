@@ -1,0 +1,154 @@
+"""Main-account local IVI extraction with synthetic reports and deterministic worker boundaries."""
+import hashlib
+import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from async_helpers import wait_event, wait_until
+from test_retina_workspace import _bundle
+
+from vghks_bot.bot import BotApplication
+from vghks_bot.retina_case import all_images
+from vghks_bot.selftest_bot import BotSyntheticSDK
+from vghks_bot.settings import Settings
+
+COHORT = "c" * 32
+
+
+class RetinaCaptureTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.app = BotApplication(Settings(), self.root / "app", BotSyntheticSDK)
+        self.addCleanup(self.app.close)
+        key = self.app.login({"username": "TEST", "password": "synthetic"})["account"]["id"]
+        self.work = self.app.workspace(key)
+        self.tool = self.work.retina
+        self.tool.library.import_zip(_bundle(self.root / "demo"))
+        self.members("DEMO1", "DEMO2")
+        self.scope = {"cohort": COHORT, "mrn": "DEMO1"}
+
+    def members(self, *mrns):
+        members = [{"account_id": self.work.account_id, "mrn": mrn} for mrn in mrns]
+        self.work.analysis.store.save_document("analysis_cohorts", {"id": COHORT, "members": members})
+
+    def finish(self):
+        wait_until(lambda: self.tool.capture.worker is None, label="local extraction complete")
+        return self.tool.status(COHORT).get("capture", {})
+
+    def read(self):
+        return self.tool.handle("read", self.scope)
+
+    def test_progress_uses_existing_cache_and_new_images_only(self):
+        initial = self.read()
+        self.assertTrue(initial["capture_key"])
+        image = next(all_images(initial))
+        self.tool.library.annotate("DEMO1", initial["version"],
+                                   {"kind": "image", "id": image["id"], "eye": "OD", "cst": 280})
+        self.tool.state.update(active=True, kind="queue", mrn="DEMO2")
+        before = dict(self.tool.state)
+        candidate = {"name": "CST", "value": 300, "eye": "OD", "unit": "µm"}
+        with patch("vghks_bot.retina_vision.analyze", return_value={
+                "status": "ok", "eye": "OD", "metrics": [candidate]}) as recognize:
+            self.assertTrue(self.tool.handle("capture", self.scope)["active"])
+            done = self.finish()
+            self.assertFalse(done["active"] or done["failed"])
+            self.assertEqual(self.tool.state, before)
+            self.assertEqual(recognize.call_count, 12)
+            self.assertTrue(all(call.kwargs["ocr"] for call in recognize.call_args_list))
+            current = self.read()
+            self.assertNotIn("capture_key", current)
+            reviewed = next(all_images(current))
+            self.assertEqual(reviewed["metrics"][0]["value"], 280)
+            self.assertEqual(reviewed["ocr_metrics"], [candidate])
+            self.tool.handle("capture", {**self.scope, "manual": True})
+            self.finish()
+            self.assertEqual(recognize.call_count, 12)
+            data = b"synthetic-later-image"
+            (self.root / "later.jpg").write_bytes(data)
+            asset = {"path": "later.jpg", "media_type": "image/jpeg", "sha256": hashlib.sha256(data).hexdigest()}
+            report = {"mrn": "DEMO1", "id": "later", "name": "Microsonography", "selection": "selected",
+                      "execution_date": "2025-01-14", "attachments": [{**asset, "id": "new", "status": "ready"}]}
+            self.tool.library.save_live({"mrn": "DEMO1", "status": "collected", "orders": [report],
+                                         "files": [asset]}, self.root, partial=True)
+            self.assertNotEqual(initial["capture_key"], self.read()["capture_key"])
+            self.tool.handle("capture", self.scope)
+            self.finish()
+            self.assertEqual(recognize.call_count, 13)
+            self.assertEqual(recognize.call_args.args[0], data)
+
+    def test_stop_switch_logout_and_membership_revocation_discard_inflight_results(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def held(*args, **kwargs):
+            entered.set()
+            wait_event(release, label="release local OCR")
+            return {"status": "ok", "eye": "OD"}
+
+        with patch("vghks_bot.retina_vision.analyze", side_effect=held):
+            for step in ("switch", "stop", "remove", "logout"):
+                with self.subTest(step=step):
+                    entered.clear()
+                    release.clear()
+                    self.members("DEMO1", "DEMO2")
+                    self.tool.handle("capture", self.scope)
+                    try:
+                        wait_event(entered, label="recognition in progress")
+                        if step == "switch":
+                            self.tool.handle("capture", {**self.scope, "mrn": "DEMO2"})
+                        elif step == "stop":
+                            self.tool.handle("capture_stop", self.scope)
+                        elif step == "remove":
+                            self.members("DEMO2")
+                        else:
+                            self.work.logout()
+                    finally:
+                        release.set()
+                        state = self.finish()
+                    self.assertEqual(state.get("mrn"), "DEMO2" if step == "switch" else None)
+                    self.assertTrue(all(not i["eye"] for i in all_images(self.tool.library.read("DEMO1"))))
+
+    def test_only_legacy_candidate_missing_its_box_recomputes_thickness(self):
+        first = next(all_images(self.read()))
+        candidate = {"name": "CST", "value": 280, "eye": "OD", "unit": "µm"}
+        original = self.tool.library.blob("DEMO1", first["asset"])[0]
+
+        def legacy(content, mime, **options):
+            return {"status": "ok", "eye": "OD", "metrics": [candidate] if content == original else []}
+
+        with patch("vghks_bot.retina_vision.CST_VERSION", "fovea-1"), \
+                patch("vghks_bot.retina_vision.analyze", side_effect=legacy):
+            self.tool.handle("capture", self.scope)
+            self.finish()
+            old = self.read()
+            self.assertNotIn("capture_key", old)
+            self.tool.library.annotate("DEMO1", old["version"],
+                                       {"kind": "image", "id": first["id"], "eye": "OD", "cst": 278})
+        self.assertIn("capture_key", self.read())
+        located = {**candidate, "bbox": {"x0": .1, "y0": .3, "x1": .2, "y1": .4}}
+        with patch("vghks_bot.retina_vision.analyze", return_value={
+                "status": "ok", "eye": "OD", "metrics": [located]}) as recognize:
+            self.tool.handle("capture", self.scope)
+            self.finish()
+            recognize.assert_called_once()
+            self.assertEqual(recognize.call_args.args[0], original)
+            self.assertEqual(recognize.call_args.kwargs["prior"]["eye"], "OD")
+            self.assertTrue(recognize.call_args.kwargs["ocr"])
+        current = self.read()
+        self.assertNotIn("capture_key", current)
+        image = next(all_images(current))
+        self.assertEqual(image["metrics"][0]["value"], 278)
+        self.assertEqual(image["ocr_metrics"], [located])
+
+    def test_rejects_unowned_or_disabled_capture(self):
+        with patch("vghks_bot.biometry.biometry_variant", return_value="lite"):
+            self.assertNotIn("capture_key", self.read())
+            with self.assertRaises(ValueError):
+                self.tool.handle("capture", self.scope)
+        with patch.object(self.app, "read_only", True), self.assertRaises(ValueError):
+            self.tool.handle("capture", self.scope)
+        self.members("DEMO2")
+        with self.assertRaises(ValueError):
+            self.tool.handle("capture", self.scope)
+        self.assertFalse(self.tool.busy())

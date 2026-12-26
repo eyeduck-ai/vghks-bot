@@ -475,6 +475,8 @@ class RetinaLibrary:
         return True
 
     def _read(self, db, mrn, *, review_preview=None, lazy_evidence=False):
+        from .image_analysis import ImageAnalysis
+
         cst_enabled = supports_cst()
         row = db.execute("SELECT data,version,saved FROM subjects WHERE mrn=?", (mrn,)).fetchone() if db else None
         reviews = self._state(db, mrn, "reviews")
@@ -527,12 +529,22 @@ class RetinaLibrary:
                         if report["id"] in retired:
                             report["has_history"] = True
         data = edited_data(data, changes, predictions)
+        assets, pending = set(), False
         for image in all_images(data):
             image["image_revision"] = digest([mrn, image["id"], image["asset"],
                                               image_revisions.get(image["id"]), predictions.get(image["asset"])])
             if not cst_enabled:
                 # Filter this view only. The same database can be opened by either build.
                 hide_thickness(image)
+            elif image["mime"].startswith("image/"):
+                assets.add(image["asset"])
+                prior = predictions.get(image["asset"], {})
+                keys = prior.get("processors", {})
+                if not pending and (keys.get("laterality"), keys.get("cst")) != ImageAnalysis.retina_keys(image, prior):
+                    pending = True
+        if pending:
+            # Stable during partial recognition. A newly published image changes the input.
+            data["capture_key"] = digest(sorted(assets))
         data.update(supports_cst=cst_enabled, version=digest([row[1], rev, IVI_REVISION]), saved=row[2])
         return data
 
@@ -639,8 +651,8 @@ class RetinaLibrary:
                        (mrn, kind, key, encoded(saved), timestamp()))
             return self._read(db, mrn)
 
-    def analyze(self, mrn, *, ocr, progress, cancel, feature_model=None):
+    def analyze(self, mrn, *, ocr, progress, cancel, feature_model=None, validate=None):
         from .image_analysis import ImageAnalysis
 
         return ImageAnalysis(self.performance).analyze_chart(
-            self, mrn, ocr=ocr, progress=progress, cancel=cancel, feature_model=feature_model)
+            self, mrn, ocr=ocr, progress=progress, cancel=cancel, feature_model=feature_model, validate=validate)

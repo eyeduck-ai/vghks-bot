@@ -32,8 +32,8 @@ async function run() {
       review: {eyes: {OD: {al: {pages: [4], bbox: {x0: 0.1, x1: 0.2, y0: 0.3, y1: 0.4},
         confidence: 0.6, confidence_scale: "0..1 (uncalibrated)"}}}}},
     {id: "file-2", label: "合成無資料報告", error: "無法擷取。"},
-    {id: "file-3", label: "合成第二報告", data: parsed},
-    {id: "file-4", label: "合成無量測報告", data: {eyes: {OD: {}, OS: {}}, iol_calculations: []}}
+    {id: "file-3", label: "合成第二報告", data: {...parsed, issues: [{code: "report_template_unconfirmed"}]}},
+    {id: "file-4", label: "合成無量測報告", pages: [1], data: {eyes: {OD: {}, OS: {}}, iol_calculations: []}}
   ]};
   const original = JSON.stringify(result), draft = new Map();
   const options = {result, draft, onPageChange: (page, bbox) => pages.push({page, bbox})};
@@ -69,7 +69,7 @@ async function run() {
   await change(corrected, "２３．０５");
   assert.equal(corrected.getAttribute("aria-invalid"), null);
   assert.equal(corrected.classList.contains("review-attention"), false);
-  await byText("button", "水晶體度數結果").emit("click");
+  await byText("button", "IOL data").emit("click");
   const power = byLabel("input", "第 1 列 水晶體度數 (D)");
   assert.equal(power.classList.contains("review-attention"), true);
   await change(power, "+18.50");
@@ -80,7 +80,7 @@ async function run() {
   setDocument(1);
   assert.match(element.querySelector(".cataract-biometry-review-fields").children[0].textContent, /無法擷取/);
   setDocument(2);
-  await byText("button", "眼科生物測量").emit("click");
+  await byText("button", "biometry").emit("click");
   assert.equal(byLabel("input", "OD AL 眼軸長 (mm)").value, "23.62");
   assert.equal(copy.disabled, false);
   range.value = "biometry";
@@ -126,6 +126,10 @@ async function run() {
   setDocument(0);
   refresh();
   assert.equal(byLabel("input", "OD AL 眼軸長 (mm)").value, "23.00");
+  setDocument(2);
+  assert.ok(element.querySelectorAll("p").some(p => p.textContent.includes("無法確認報告版型")));
+  setDocument(3);
+  assert.ok(element.querySelectorAll("p").some(p => p.textContent.includes("改選其他頁面")));
   console.log("Cataract review page evidence, batch validation, immutable source and selective corrected JSON passed.");
 }
 

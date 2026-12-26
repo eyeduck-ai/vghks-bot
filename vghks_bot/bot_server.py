@@ -256,7 +256,8 @@ class BotHandler(Handler):
                 if root.read_only and local not in readonly_routes:
                     raise ValueError("目前是唯讀檢閱；請建立可編輯副本後操作。")
                 if local in {"/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap",
-                             "/api/analysis/glaucoma/source", "/api/analysis/glaucoma/save"}:
+                             "/api/analysis/glaucoma/source", "/api/analysis/glaucoma/save",
+                             "/api/analysis/glaucoma/extract", "/api/analysis/glaucoma/verify"}:
                     from .glaucoma import handle
 
                     self.reply(200, handle(workspace, local.rsplit("/", 1)[1], self.read_json()))

@@ -17,7 +17,7 @@ from threading import Lock
 from typing import Protocol
 
 EYE_VERSION = "printed-1"
-CST_VERSION = "fovea-1"
+CST_VERSION = "fovea-2"
 
 
 class LocalReader(Protocol):
@@ -192,7 +192,12 @@ def _measure(image, eye, reader):
         # Optional native OCR providers can fail during import, model loading,
         # or inference. Never expose their raw errors or discard the eye.
         return [], "unavailable"
-    return ([metric], "ok") if metric else ([], "unconfirmed")
+    if not metric:
+        return [], "unconfirmed"
+    left, top, right, bottom = _TABLES[image.size][2]
+    metric["bbox"] = {"x0": left / image.width, "y0": top / image.height,
+                      "x1": right / image.width, "y1": bottom / image.height}
+    return [metric], "ok"
 
 
 def _read_image(data, mime, ocr, reader):

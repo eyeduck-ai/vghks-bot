@@ -90,11 +90,11 @@ async function orderSelections() {
     start: "2026-01-01", end: "2026-06-30", documents: [{id: docs[1].id, digest: docs[1].digest}]});
   const pageChecks = second.querySelector("fieldset").querySelectorAll("input");
   for (const index of [2, 1]) {pageChecks[index].checked = true; await pageChecks[index].emit("change");}
-  s.workspace.querySelectorAll("select")[1].value = "iol";
+  assert.ok(!s.workspace.querySelectorAll("label").some(label => label.textContent === "擷取內容"));
   await click(s.findButton("開始背景擷取"));
   const selection = calls.at(-1);
   assert.equal(selection.mode, "selected");
-  assert.equal(selection.category, "iol");
+  assert.equal(selection.category, "all");
   assert.equal(selection.view, "batch");
   assert.deepEqual(selection.documents, [{id: docs[0].id, digest: docs[0].digest},
     {id: docs[1].id, digest: docs[1].digest, pages: [2, 3]}]);
@@ -125,7 +125,7 @@ async function orderSelections() {
   await s.switchMode("all");
   await click(s.findButton("開始背景擷取"));
   assert.deepEqual(calls.at(-1), {cohort_id: "test-cohort", mrn: "TEST001", source: "orders", action: "start",
-    mode: "all", category: "iol", view: "batch", start: "2026-01-01", end: "2026-06-30"});
+    mode: "all", category: "all", view: "batch", start: "2026-01-01", end: "2026-06-30"});
   assert.equal(s.control.reviewDraft("job-1"), null);
   assert.equal(s.control.reviewDraft("job-2").size, 0);
 }

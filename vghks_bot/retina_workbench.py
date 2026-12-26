@@ -11,6 +11,7 @@ from time import perf_counter
 from vghks_sdk import PortalCredentials
 
 from .connection_state import require_ready
+from .retina_capture import RetinaCapture
 from .retina_download.archive import checkpoints, filtered
 from .retina_download.clinic import ClinicPatient
 from .retina_download.job import Job, Stopped
@@ -120,6 +121,7 @@ class RetinaWorkbench:
         self.live = None
         self.state = {"active": False, "message": "", "kind": ""}
         self.queue = RetinaQueue(self)
+        self.capture = RetinaCapture(self)
         self.lookups = ReviewLookups(self)
 
     def stop(self, wait=False):
@@ -130,13 +132,15 @@ class RetinaWorkbench:
                 self.live.action("exit", {})
             worker = self.worker
             reviews = self.lookups.stop()
-        for thread in (worker, reviews):
+            capture = self.capture.stop()
+        for thread in (worker, reviews, capture):
             if wait and thread and thread.is_alive():
                 thread.join(timeout=10)
 
     def busy(self):
         with self.lock:
-            return self.state["active"] or bool(self.lookups.worker and self.lookups.worker.is_alive())
+            return (self.state["active"] or self.capture.worker is not None or
+                    bool(self.lookups.worker and self.lookups.worker.is_alive()))
 
     def _members(self, cohort):
         if not self.app or not cohort:
@@ -150,6 +154,8 @@ class RetinaWorkbench:
     def status(self, cohort="", cursor=None):
         with self.lock:
             state = dict(self.state)
+            if self.capture.target and self.capture.target[0] == cohort:
+                state["capture"] = dict(self.capture.state)
             state["repair_scheduled"] = bool(self.queue.timer)
             snapshot = None
             if self.live:
@@ -294,6 +300,15 @@ class RetinaWorkbench:
                     raise ValueError("調閱確認已結束。")
                 self.live.action("access", values)
             return {"ok": True}
+        if action == "capture":
+            return self.capture.request(values.get("cohort"), values.get("mrn"),
+                                        manual=values.get("manual") is True)
+        if action == "capture_stop":
+            cohort = values.get("cohort")
+            if not isinstance(cohort, str) or not cohort:
+                raise ValueError("請選取 IVI 清單。")
+            self.capture.stop(cohort)
+            return {"ok": True}
         members = self._members(values.get("cohort", ""))
         if action == "queue":
             return self.queue.command(values.get("cohort"), members, values.get("command"), values.get("mrn"))
@@ -326,7 +341,9 @@ class RetinaWorkbench:
                 view = self.library.read(mrn, review_preview=preview, lazy_evidence=lazy)
             return _timeline_summary(view) if lazy else view
         if action == "analyze":
-            return self.start(mrn, lambda: self.analyze(mrn), kind="analyze")
+            with self.lock:
+                self.capture.stop()
+                return self.start(mrn, lambda: self.analyze(mrn), kind="analyze")
         if action == "refresh" and self.online() and mrn in cohort and mrn.isdigit():
             start, end = values["start"], values["end"]
             period = None

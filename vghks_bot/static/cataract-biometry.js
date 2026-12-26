@@ -6,7 +6,6 @@ window.CataractBiometry = (() => {
     queued: "擷取排隊中", running: "擷取中", completed: "擷取完成", partial: "部分擷取完成",
     failed: "擷取失敗", cancelled: "擷取已停止", interrupted: "擷取已中斷"
   };
-  const categories = [["biometry", "生物測量（Biometry）"], ["iol", "水晶體度數結果"], ["all", "全部"]];
   const unsaved = new Set();
   let nextWorkspace = 0;
 
@@ -284,22 +283,13 @@ window.CataractBiometry = (() => {
     mode.addEventListener("change", renderSelection);
     const modeLabel = el("label", "擷取範圍");
     modeLabel.append(mode);
-    const category = el("select");
-    for (const [value, label] of categories) {
-      const option = el("option", label);
-      option.value = value;
-      category.append(option);
-    }
-    category.value = "all";
-    const categoryLabel = el("label", "擷取內容");
-    categoryLabel.append(category);
     const catalogTools = el("div", undefined, "cataract-biometry-catalog-tools");
     const search = el("input");
     search.type = "search";
     search.placeholder = "搜尋 PDF 名稱或日期";
     search.setAttribute("aria-label", search.placeholder);
     search.addEventListener("input", renderSelection);
-    catalogTools.append(modeLabel, categoryLabel, search);
+    catalogTools.append(modeLabel, search);
     const catalog = el("div", undefined, "cataract-biometry-catalog");
     const empty = el("p", undefined, "small muted");
     const selectionStatus = el("span", undefined, "small muted");
@@ -522,7 +512,7 @@ window.CataractBiometry = (() => {
 
     function startSelection() {
       if (submit.disabled) return;
-      const values = {mode: mode.value, category: category.value, view: "batch"};
+      const values = {mode: mode.value, category: "all", view: "batch"};
       if (mode.value === "selected") values.documents = [...selected].map(([key, pages]) => ({
         ...reference(documents.get(key), pages ? pageCounts.get(key)?.digest : undefined),
         ...(pages ? {pages: [...pages].sort((a, b) => a - b)} : {})}));
@@ -779,7 +769,6 @@ window.CataractBiometry = (() => {
       checking = starting = statusKnown = false;
       search.value = "";
       mode.value = "selected";
-      category.value = "all";
       selected.clear();
       pageCounts.clear();
       localDocuments.clear();
@@ -794,5 +783,5 @@ window.CataractBiometry = (() => {
       reviewOptions, reviewDraft, dismiss, clear};
   }
 
-  return {create, categories, flushAll, hasUnsaved: () => unsaved.size > 0};
+  return {create, flushAll, hasUnsaved: () => unsaved.size > 0};
 })();

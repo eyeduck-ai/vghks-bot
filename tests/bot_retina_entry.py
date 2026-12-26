@@ -554,7 +554,11 @@ def check_background(page, frame, queue, preview):
 
     # An explicit range takes precedence even while a group is active.
     check_range_dialog(page, frame, queue, all_history=True)
-    second.click()
+    # The main OCR build schedules the selected patient's local images while downloads continue.
+    with page.expect_response(queue.url + "capture") as captured:
+        second.click()
+    assert captured.value.ok and captured.value.request.post_data_json["mrn"] == SECOND
+    assert not captured.value.request.post_data_json["manual"]
     expect(second).to_contain_text("優先等候")
     assert queue.calls[-1] == ("select", SECOND)
     expect(frame.locator(".rt-day")).to_have_count(2)
@@ -583,6 +587,11 @@ def check_background(page, frame, queue, preview):
     # The current patient's newly committed revision must wait for an open editor.
     frame.locator(".rt-photo img").first.click()
     editor = frame.locator(".rt-image-modal")
+    expect(editor.get_by_role("group", name="核對擷取資料")).to_be_visible()
+    assert editor.evaluate("""el => el.querySelector('.rt-original').getBoundingClientRect().right <=
+        el.querySelector('.clinical-capture-fields').getBoundingClientRect().left""")
+    if preview:
+        page.screenshot(path=preview / "ivi-capture.png")
     eye = editor.get_by_label("影像眼別", exact=True)
     eye.select_option("OU")
     before = queue.reads.copy()
@@ -874,7 +883,7 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     expect(fallback).to_have_count(0)
     expect(picker.get_by_role("button", name=f"複製病歷號 {SECOND}")).to_be_visible()
     expect(frame.locator(".rt-day")).to_have_count(2)
-    # Import and selecting a patient leave extraction to an explicit action.
+    # In standalone mode import and patient selection still leave extraction to an explicit action.
     expect(frame.locator('.rt-column-head[data-eye="OD"]')).to_have_count(0)
     with page.expect_response("**/analysis/retina/analyze") as extracted:
         frame.get_by_role("button", name="數據擷取", exact=True).click()
@@ -939,8 +948,11 @@ def browser_test(preview):
             page = context.new_page()
             queue = SyntheticQueue(page)
             extractions = []
+            auto = []
             page.on("request", lambda req: extractions.append(req.post_data_json["mrn"])
                     if req.url.endswith("/analysis/retina/analyze") else None)
+            page.on("request", lambda req: auto.append(req.post_data_json["mrn"])
+                    if req.url.endswith("/analysis/retina/capture") else None)
             page.set_default_timeout(8000)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(origin + "/#" + token)
@@ -1030,7 +1042,10 @@ def browser_test(preview):
             assert "frame-ancestors 'self'" in child.headers["content-security-policy"]
             for path in ("/bot.js", "/tools?module=cataract", "/tools?module=retina&account=" + key):
                 assert page.request.get(origin + path).status == 404
+            assert SECOND in auto and "DEMO3" not in auto
+            main_captures = auto.copy()
             check_offline(page, origin, bundle, preview, sizes)
+            assert auto == main_captures
             assert extractions == [SECOND]
             assert queue.calls == calls
             assert queue.review_calls == lookups

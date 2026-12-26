@@ -109,6 +109,21 @@ class StandaloneTests(LocalFixture, unittest.TestCase):
             frames = b"".join(len(page).to_bytes(4, "big") + page for page in [first, second])
             self.assertEqual(pages, (2).to_bytes(4, "big") + frames)
 
+    def test_extraction_only_updates_the_open_session(self):
+        view = self.request(self.base + "read", self.scope)
+        self.assertEqual(view["ocr"], {"auto": False, "enabled": True, "editable": False})
+        report = next(r for day in view["dates"] for r in day["reports"] if r["kind"] == "oct" and r["images"])
+        params = dict(self.scope, report_id=report["id"], id=report["images"][0]["digest"])
+        with patch("vghks_bot.glaucoma_vision.analyze", return_value={"status": "unsupported", "metrics": []}) as read:
+            one = self.request(self.base + "extract", params)
+            self.assertEqual(self.request(self.base + "extract", params), one)
+            read.assert_called_once()
+            self.request(self.base + "verify", params, status=404)
+            self.request(self.base + "extract", dict(params, mrn="DEMO2"), status=400)
+        self.assertTrue(self.app.captures)
+        self.app.replace(self.data)
+        self.assertEqual(self.app.captures, {})
+
     def test_viewer_only_serves_authorized_local_reads(self):
         self.assertFalse(self.request(self.base + "read", self.scope)["can_edit"])
         self.request(self.base + "save", self.scope, status=404)
@@ -174,6 +189,9 @@ class JointViewerTests(LocalFixture, unittest.TestCase):
         self.assertNotIn(item["id"], str(self.app.archive.read("DEMO1")))
         with closing(Offline(self.data, retina_path=self.retina)) as fresh:
             self.assertEqual(fresh.manual, {})
+            for day in course["dates"]:
+                for report in day["reports"]:
+                    report.pop("capture_version", None)
             self.assertEqual(fresh.archive.read("DEMO1")["dates"], course["dates"])
 
     def test_separate_manifests_and_session_only_ivi_edits(self):

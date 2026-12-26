@@ -299,6 +299,7 @@ class RetinaQueue:
                 raise ValueError("請先繼續下載。")
             if command == "pause":
                 batch.paused, batch.reason = True, "已暫停，可繼續未完成的病人。"
+                work.capture.stop(cohort)
                 # Do not revoke the account token. Let the in-flight resource
                 # reach the shared cache, then stop before sending another.
                 if work.live and work.state.get("cohort") == cohort:

@@ -383,13 +383,86 @@ class GlaucomaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             asset(self.work, valid)
 
+    def test_capture_validated_reused_reviewed_and_cleared(self):
+        params = self.report(self.order(VF), [self.image("field")])
+        self.assertTrue(self.read()["ocr"]["auto"])
+        candidate = {"name": "MD", "value": -2.65, "eye": "OD", "unit": "dB",
+                     "bbox": {"x0": .1, "y0": .2, "x1": .2, "y1": .3}}
+        with patch("vghks_bot.glaucoma_vision.analyze", return_value={"status": "ok", "metrics": [candidate]}) as reader:
+            before = handle(self.work, "extract", params)["capture"]
+            self.assertFalse(before["metrics"][0]["verified"])
+            save = dict(params, version=before["version"], page=1)
+            updated = {**candidate, "value": -2.56, "bbox": {}, "unit": "wrong"}
+            for row in ({"eye": "OU"}, {"name": "RNFL"}, {"value": True}, {"value": float("nan")},
+                        {"value": 5.001}, {"page": 2}, {"name": "PSD", "value": -1}, {"name": "VFI", "value": 101}):
+                with self.subTest(row=row), self.assertRaises(ValueError):
+                    handle(self.work, "verify", dict(save, metrics=[{**updated, **row}]))
+            verified = handle(self.work, "verify", dict(save, metrics=[updated]))["capture"]
+            self.assertEqual(verified["metrics"], [{**candidate, "page": 1, "value": -2.56, "verified": True}])
+            self.assertEqual(verified["original"], [{**candidate, "page": 1}])
+            self.assertEqual(handle(self.work, "extract", params)["capture"], verified)
+            reader.assert_called_once()
+            with self.assertRaises(ValueError):
+                handle(self.work, "verify", dict(save, metrics=[]))
+            with patch("vghks_bot.glaucoma_capture.supports_cst", return_value=False):
+                course = self.read()
+                self.assertFalse(course["ocr"]["auto"])
+                self.assertEqual(course["dates"][0]["reports"][0]["images"][0]["capture"], verified)
+                with self.assertRaises(ValueError):
+                    handle(self.work, "extract", params)
+            cleared = handle(self.work, "verify", dict(save, metrics=[], version=verified["version"]))["capture"]
+            self.assertEqual(cleared["metrics"], [])
+            self.assertEqual(cleared["original"], before["original"])
+            self.work.library_data.delete({"mrns": [MRN], "categories": ["analysis"]}, compatibility=True)
+            self.assertFalse(self.store.steps(MRN, "glaucoma_capture"))
+
+    def test_capture_checks_kind_digest_and_membership_after_inference(self):
+        params = self.report(self.order(OCT), [self.image("oct")])
+        photo = self.report(self.order(COLOR), [self.image("color")])
+        with patch("vghks_bot.glaucoma_vision.analyze") as reader:
+            for invalid in (photo, dict(params, id=photo["id"]), dict(params, mrn=OTHER)):
+                with self.assertRaises(ValueError):
+                    handle(self.work, "extract", invalid)
+            reader.assert_not_called()
+
+            def revoke(*args, **kwargs):
+                self.work.analysis.save_cohort({"id": self.scope["cohort_id"], "name": "合成", "remove_mrns": [MRN]})
+                return {"status": "unsupported", "metrics": []}
+
+            reader.side_effect = revoke
+            with self.assertRaises(ValueError):
+                handle(self.work, "extract", params)
+            reader.assert_called_once()
+            self.assertFalse(self.store.steps(MRN, "glaucoma_capture"))
+
+    def test_pdf_capture_keeps_page_and_rejects_wrong_version(self):
+        pdf = BinaryAsset(synthetic_biometry_pdf("23.50", "24.80"), "application/pdf")
+        params = self.report(self.order(OCT), [self.store.save_asset(MRN, "history-asset:pdf", pdf, self.work.username)])
+
+        def analyze(data, mime, kind, *, page):
+            self.assertTrue(data.startswith(b"\x89PNG"))
+            self.assertEqual((mime, kind), ("image/png", "oct"))
+            return {"status": "ok", "metrics": [{"name": "RNFL", "eye": "OS", "value": 75+page, "unit": "µm"}]}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=analyze):
+            before = handle(self.work, "extract", params)["capture"]
+        self.assertEqual(before["page_count"], 2)
+        save = dict(params, page=2, metrics=[{"name": "RNFL", "value": 80, "eye": "OS"}], version=before["version"])
+        after = handle(self.work, "verify", save)["capture"]
+        self.assertEqual([(m["page"], m["value"], m["verified"]) for m in after["metrics"]],
+                         [(1, 76, False), (2, 80, True)])
+        self.app.read_only = True
+        self.assertFalse(self.read()["ocr"]["editable"])
+        with self.assertRaises(ValueError):
+            handle(self.work, "verify", dict(save, version=after["version"]))
+
     def test_account_assignment_and_removed_members_rechecked_for_all_actions(self):
         soap = self.soap("ONE", "Azopt", "OD")
         params = self.report(self.order(VF), [self.image("vf")])
         other = self.login("OTHER")
 
         def denied(work):
-            for action, values in (("read", self.scope), ("soap", soap)):
+            for action, values in (("read", self.scope), ("soap", soap), ("extract", params), ("verify", params)):
                 with self.assertRaises(ValueError):
                     handle(work, action, values)
             with self.assertRaises(ValueError):

@@ -9,9 +9,56 @@ import threading
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 FIRST, SECOND = "00000001", "00000002"
+
+
+def synthetic_capture(data, mime, kind, *, active):
+    """Keep the real account, attachment and revision checks. Replace only local inference."""
+    active()
+    assert data and mime == "image/jpeg" and kind in ("vf", "oct")
+    fields = [("RNFL", 82, "µm")] if kind == "oct" else [
+        ("MD", -3.25, "dB"), ("PSD", 2.44, "dB"), ("VFI", 92, "%")]
+    return {"status": "ok", "page_count": 1, "original": [
+        {"name": name, "eye": "OD", "value": value, "unit": unit, "score": .95,
+         "page": 1, "bbox": {"x0": .1, "x1": .3, "y0": .25, "y1": .38}}
+        for name, value, unit in fields]}
+
+
+def check_capture(find, screenshot):
+    from playwright.sync_api import expect
+
+    expect(find("#g-capture-status")).to_contain_text("16 / 16")
+    expect(find('.g-cell[data-column=color] .g-capture-values')).to_have_count(0)
+    vf = find(".g-cell[data-column=vf]").first
+    vf.locator(".rt-cst-reading").filter(has_text="MD ").first.click()
+    source = find("#g-source.clinical-capture")
+    expect(source.locator(".clinical-capture-mark")).to_be_visible()
+    assert source.locator(".clinical-capture-mark").evaluate("m=>m.style.left==='10%'")
+    expect(source.get_by_label("OD MD")).to_have_value("-3.25")
+    assert source.evaluate("""d=>d.querySelector('.rt-original').getBoundingClientRect().right <=
+        d.querySelector('.clinical-capture-fields').getBoundingClientRect().left""")
+    expect(source.locator(".g-capture-panel th").first).to_have_text("項目")
+    source.get_by_label("OD MD").fill("-4.21")
+    source.get_by_label("OD VFI").fill("110")
+    source.get_by_text("儲存本頁").click()
+    expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("0 至 100")
+    source.get_by_label("OD VFI").fill("97")
+    source.get_by_text("儲存本頁").click()
+    expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("已儲存")
+    expect(source.locator(".g-capture-panel")).to_contain_text("原值 -3.25")
+    screenshot("glaucoma-capture")
+    find("#g-close").click()
+    expect(vf.locator(".rt-cst-reading").filter(has_text="-4.21")).to_have_attribute("data-verified", "true")
+    find("#g-trend-tab").click()
+    expect(find('.gt-point[data-exam="RNFL"]')).to_have_count(4)
+    expect(find('.gt-point[data-exam="MD"]')).to_have_count(5)
+    find('.gt-point[data-exam="MD"][data-value="-4.21"]').press("Enter")
+    expect(source.get_by_label("OD MD")).to_have_value("-4.21")
+    find("#g-close").click()
+    find("#g-timeline-tab").click()
 
 
 def fixture():
@@ -319,6 +366,10 @@ def browser_test(preview):
                 expect(find(".g-day")).to_have_count(4)
                 for selector in ("#r-handoff", "#r-refresh", "#r-queue", "#g-add"):
                     expect(find(selector)).to_be_hidden()
+                find(".rt-cst-reading").filter(has_text="-4.21").first.click()
+                expect(find(".g-capture-panel input").first).not_to_be_editable()
+                expect(find(".g-capture-panel button[type=submit]")).to_have_count(0)
+                find("#g-close").click()
                 find('.g-cell[data-column=vf] .g-photo').first.click()
                 expect(find("#g-source .rt-dot")).to_have_count(2)
                 expect(find("#g-source .rt-original img")).to_be_visible()
@@ -343,6 +394,7 @@ def browser_test(preview):
             expect(find(".g-strip .g-value")).to_have_count(0)
             expect(find(".g-day").first.locator(".g-values .rt-acuity")).to_have_count(2)
             expect(find(".g-cell[data-column=vf] .g-photo")).to_have_count(4)
+            check_capture(find, screenshot)
             oct_image = find('.g-cell[data-column=oct] .g-photo img').first.element_handle()
             vf = find(".g-cell[data-column=vf]").first
             expect(vf.locator(".g-pager")).to_contain_text("1 / 2")
@@ -508,6 +560,14 @@ def browser_test(preview):
             expect(vf.locator(".g-pager")).to_contain_text("2 / 2")
             check_vf(vf.locator(".g-photo img"))
             screenshot("narrow")
+            vf.locator(".rt-cst-reading").first.click()
+            capture = find("#g-source.clinical-capture")
+            expect(capture).to_be_visible()
+            assert capture.evaluate("""d=>d.scrollWidth<=d.clientWidth+1 &&
+                d.querySelector('.rt-original').getBoundingClientRect().bottom <=
+                d.querySelector('.clinical-capture-fields').getBoundingClientRect().top""")
+            screenshot("glaucoma-capture-narrow")
+            find("#g-close").click()
             check_headers(find, narrow=True)
             assert find("body").evaluate("b=>b.scrollWidth <= b.clientWidth+1")
             vf.locator(".g-expand-report").click()
@@ -589,7 +649,7 @@ def main():
         finally:
             app.close()
 
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, patch("vghks_bot.image_analysis.ImageAnalysis.glaucoma", side_effect=synthetic_capture):
         run(tmp, False)
         run(tmp, True)
 

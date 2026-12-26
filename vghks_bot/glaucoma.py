@@ -420,6 +420,10 @@ def _course(app, mrn):
 
 
 def handle(app, action, values):
+    from . import glaucoma_capture
+
+    if action in ("extract", "verify"):
+        return glaucoma_capture.handle(app, action, values)
     library = app.store.library
     with library.read_snapshot() as db:
         if action == "source":
@@ -430,9 +434,11 @@ def handle(app, action, values):
         if action not in ("read", "save"):
             raise ValueError("不支援的青光眼分析操作。")
         course = _course(app, mrn)
+        scope, document = _manual_state(app, db, values["cohort_id"], mrn)
+        editable = app.entered and not app.root.read_only
+        glaucoma_capture.project(course, scope, editable, store=app.analysis.store)
         if action == "read":
-            scope, document = _manual_state(app, db, values["cohort_id"], mrn)
-            return annotate(course, scope, document, app.entered and not app.root.read_only)
+            return annotate(course, scope, document, editable)
 
     # Keep the writer lock out of report projection. Recheck membership and
     # the edit token in the same transaction as the patient annotation.

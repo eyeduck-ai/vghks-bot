@@ -1,7 +1,7 @@
 "use strict";
 
 window.CataractBiometryReview = (() => {
-  const labels = {biometry: "眼科生物測量", iol: "水晶體度數結果", all: "生物測量＋水晶體度數表"};
+  const labels = {biometry: "biometry", iol: "IOL data", all: "All"};
   const eyes = ["OD", "OS"];
   const measurements = [
     ["AL 眼軸長", "al"], ["ACD 前房深度", "acd"], ["LT 水晶體厚度", "lt"],
@@ -281,7 +281,7 @@ window.CataractBiometryReview = (() => {
     }
 
     function renderBiometry(record, state) {
-      if (!record.bio.length) return el("p", "這份文件沒有眼科生物測量結果。", "small muted");
+      if (!record.bio.length) return el("p", "這份文件沒有 biometry 資料。", "small muted");
       const table = el("table", undefined, "cataract-biometry-review-measurements");
       const head = el("thead"), header = el("tr"), rows = el("tbody");
       table.append(el("caption", "雙眼生物測量", "sr-only"));
@@ -309,7 +309,7 @@ window.CataractBiometryReview = (() => {
 
     function renderIol(record, state) {
       const section = el("div", undefined, "cataract-biometry-review-iol");
-      if (!record.tables.length) section.append(el("p", "這份文件沒有水晶體度數結果。", "small muted"));
+      if (!record.tables.length) section.append(el("p", "這份文件沒有 IOL data。", "small muted"));
       for (const [number, model] of record.tables.entries()) {
         const group = el("section", undefined, "cataract-biometry-review-table");
         const title = el("div", undefined, "cataract-biometry-review-source");
@@ -346,10 +346,18 @@ window.CataractBiometryReview = (() => {
       for (const tab of tabs.children) if (tab.dataset.kind) tab.setAttribute("aria-pressed", String(tab.dataset.kind === view));
       body.scrollTop = 0;
       if (!available(record)) {
-        body.replaceChildren(el("p", record?.doc.error || "這份文件沒有可用的擷取資料。", "small muted"));
+        const message = record?.doc.pages?.length
+          ? "所選頁面沒有可用的擷取資料。請確認報告版型，或改選其他頁面再擷取。"
+          : "這份文件沒有可用的擷取資料。";
+        body.replaceChildren(el("p", record?.doc.error || message, "small muted"));
         return;
       }
-      body.replaceChildren(view === "biometry" ? renderBiometry(record, states[index]) : renderIol(record, states[index]));
+      const fields = view === "biometry" ? renderBiometry(record, states[index]) : renderIol(record, states[index]);
+      const uncertain = record.doc.data?.issues?.some(issue => issue.code === "report_template_unconfirmed");
+      if (uncertain) {
+        const warning = el("p", "無法確認報告版型，請對照原圖核對眼別及數值。", "cataract-biometry-review-warning is-attention");
+        body.replaceChildren(warning, fields);
+      } else body.replaceChildren(fields);
     }
 
     function setDocument(next) {

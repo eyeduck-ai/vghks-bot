@@ -56,14 +56,51 @@ class ImageAnalysis:
         with measure(self.meter, "biometry"):
             return biometry.extract_for_review(path, pages, category), signature
 
+    def glaucoma(self, data, mime, kind, *, active):
+        """Process the same oriented pages the review dialog displays."""
+        from . import glaucoma_vision
+        from .retina_workbench import pdf_asset
+
+        pdf = mime == "application/pdf"
+        count = pdf_asset(data, "0")[0]["pages"] if pdf else 1
+        if not 1 <= count <= 200:
+            raise ValueError("PDF 頁數超出擷取範圍。")
+        statuses, metrics = set(), []
+        with measure(self.meter, "glaucoma_ocr"):
+            for page in range(1, count + 1):
+                active()
+                body, media = pdf_asset(data, str(page)) if pdf else (data, mime)
+                result = glaucoma_vision.analyze(body, media, kind, page=page)
+                statuses.add(result["status"])
+                if "unavailable" in statuses:
+                    raise ValueError("本機 OCR 暫時無法使用，請稍後重試。")
+                metrics.extend({**row, "page": page} for row in result["metrics"])
+        status = "ok" if metrics else next((s for s in ("unconfirmed", "unknown") if s in statuses), "unsupported")
+        return {"status": status, "original": metrics, "page_count": count}
+
+    @staticmethod
+    def retina_keys(image, prior):
+        from . import retina_vision as vision
+
+        sha = image["asset"]
+        eye_key = Processor("laterality", vision.EYE_VERSION).identity(sha, image["mime"])
+        version = vision.CST_VERSION
+        # v2 adds location evidence only. Old results without a CST candidate
+        # need no new inference, but must still match the actual v1 asset and eye.
+        if (version == "fovea-2" and prior.get("versions", {}).get("cst") == "fovea-1"
+                and not any(m.get("name") == "CST" and not m.get("bbox") for m in prior.get("metrics", []))):
+            legacy = Processor("cst", "fovea-1").identity(sha, eye_key)
+            if prior.get("processors", {}).get("cst") == legacy:
+                return eye_key, legacy
+        return eye_key, Processor("cst", version).identity(sha, eye_key)
+
     def retina(self, load, image, prior, *, ocr, model):
         from . import retina_vision as vision
 
         sha = image["asset"]
         oct_page = image["exam"] == "Microsonography"
         model = model if oct_page else None
-        eye_key = Processor("laterality", vision.EYE_VERSION).identity(sha, image["mime"])
-        cst_key = Processor("cst", vision.CST_VERSION).identity(sha, eye_key)
+        eye_key, cst_key = self.retina_keys(image, prior)
         feature_key = Processor(model.model, model.version).identity(sha, eye_key) if model else None
         keys = prior.get("processors", {})
         eye_changed = keys.get("laterality") != eye_key
@@ -105,7 +142,7 @@ class ImageAnalysis:
         result["retry_ocr"] = need_ocr and not read
         return result
 
-    def analyze_chart(self, library, mrn, *, ocr, progress, cancel, feature_model):
+    def analyze_chart(self, library, mrn, *, ocr, progress, cancel, feature_model, validate=None):
         from .retina_case import all_images
         from .retina_download.archive import encoded
 
@@ -134,6 +171,10 @@ class ImageAnalysis:
                 unavailable += 1
             if result["status"] == "unavailable" or cancel.is_set():
                 continue
+            if validate:
+                validate()
             with library.db(write=True) as db:
+                if cancel.is_set():
+                    break
                 db.execute("UPDATE blobs SET prediction=? WHERE mrn=? AND sha=?", (encoded(result), mrn, sha))
         return unavailable

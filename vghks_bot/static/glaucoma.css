@@ -99,6 +99,25 @@ body {
 #g-body th {white-space:nowrap; background:var(--ui-subtle)}
 #g-body .soap-prescription-period {margin-left:8px}
 #g-body .soap-notice,#g-body .soap-issues {color:#8b4d11}
+.rt .g-capture-values {padding:4px 4px 0;margin-bottom:4px}
+.rt #g-capture-status {font-variant-numeric:tabular-nums}
+.g-capture-heading,.g-capture-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.g-capture-heading strong {margin-right:auto}
+.g-capture-actions {justify-content:flex-end;margin-top:12px}
+#g-body .g-capture-panel table {table-layout:fixed}
+#g-body .g-capture-panel :is(th,td) {text-align:center;white-space:normal;padding:6px 4px}
+#g-body .g-capture-panel tr:first-child th:nth-child(2) {color:var(--eye-od)}
+#g-body .g-capture-panel tr:first-child th:nth-child(3) {color:var(--eye-os)}
+#g-body .g-capture-panel input {
+  width:100%;min-width:0;padding:6px 1px;border-radius:5px;border:1px solid var(--ui-control-border);
+  background:var(--ui-surface);color:var(--ui-ink);font:inherit;font-weight:600;text-align:center;
+}
+#g-body .g-capture-panel input:focus {outline:2px solid var(--ui-focus)}
+#g-body .g-capture-panel [data-state=candidate] input {background:#fff7e8;border-color:#dfc095}
+.g-capture-panel small {display:block;margin-top:2px;color:var(--ui-muted);font-size:12px}
+.g-capture-panel [data-state=candidate] small {color:var(--rt-amber)}
+.g-capture-panel [data-state=verified] small {color:var(--rt-confirmed)}
+.g-capture-panel small:empty {display:none}
 @media(max-width:780px) {
  #g-body {padding:6px}
 }

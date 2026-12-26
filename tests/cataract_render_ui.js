@@ -1,7 +1,6 @@
 "use strict";
 // Query only connected nodes: a detached toolbar must disappear from lookups.
 const assert=require("node:assert/strict"),{surface,deferred,tick}=require("./review_ui.js");
-const categories=[["biometry","生物測量（Biometry）"],["iol","水晶體度數結果"],["all","全部"]];
 function setup({atomic=false,assets=[]}={}){
  const s=surface(),c=s.context,body=s.node("body"),prototype=Object.getPrototypeOf(body),messages=new Map(),reads=[],moves=[],sources=[];
  Object.defineProperties(prototype,{
@@ -90,7 +89,7 @@ async function scanTabTests(){
  const file={digest:"d".repeat(64),mime:"application/pdf"};
  c.document.createElement=tag=>s.node(tag);
  c.window.JobProgress={publish(){},ready:async()=>{},wait:async()=>{}};
- c.window.CataractBiometry={categories,create:({mrn,source})=>({
+ c.window.CataractBiometry={create:({mrn,source})=>({
   element:s.node("div"),setDocuments:(items,options)=>documents.push({mrn,source,items:[...items],options}),
   readPages:async doc=>({count:2,digest:doc.digest}),
   subscribeDocument(doc,listener){listener({});return ()=>{};},
@@ -180,7 +179,7 @@ async function orderInlineBiometryTests(){
  const assets=[{digest:"1".repeat(64),mime:"application/pdf"},{digest:"2".repeat(64),mime:"application/pdf"}];
  const {s,c,$,ui,data}=setup({assets}),pending=deferred(),reads=[],starts=[],listeners=new Set(),reviews=[];
  const emit=value=>{for(const listen of listeners)listen(value);};
- c.window.CataractBiometry={categories,create:()=>({
+ c.window.CataractBiometry={create:()=>({
   element:s.node("div"), setDocuments(){}, clear(){}, dismiss(){},
   readPages(doc,stillCurrent){
    reads.push({doc,stillCurrent});
@@ -210,9 +209,9 @@ async function orderInlineBiometryTests(){
  assert.equal(whole.checked,false);
  await choose(assets[1].digest);
  assert.equal($(".cataract-pdf-extraction"),toolbar,"reselecting an unchanged attachment discarded its selections");
- toolbar.querySelector("select").value="iol";
+ assert.equal(toolbar.querySelector("select"),null);
  await start.run();
- assert.deepEqual(starts,[{id:"TEST001-order",digest:assets[1].digest,pages:[2],category:"iol"}]);
+ assert.deepEqual(starts,[{id:"TEST001-order",digest:assets[1].digest,pages:[2],category:"all"}]);
  assert.ok(start.disabled);
  assert.match(toolbar.querySelector("p").textContent,/擷取中/);
  const outcome={documents:[{id:"TEST001-order",digest:assets[1].digest}]};

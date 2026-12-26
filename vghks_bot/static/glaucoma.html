@@ -23,6 +23,7 @@
 <script defer src="/glaucoma-trend.js"></script>
 <script defer src="/glaucoma-export.js"></script>
 <script defer src="/glaucoma-events.js"></script>
+<script defer src="/glaucoma-capture.js"></script>
 <script defer src="/glaucoma.js"></script>
 </head>
 <body>
@@ -74,6 +75,8 @@
         </div>
        </div>
        <div class="rt-row rt-commands">
+        <button id="g-capture" hidden>數據擷取</button>
+        <span id="g-capture-status" class="rt-sub" role="status" hidden></span>
         <button id="g-history" aria-haspopup="dialog" disabled>歷次病歷</button>
         <button id="g-manual" aria-haspopup="dialog" hidden>手動紀錄</button>
         <button id="g-add" aria-haspopup="dialog" hidden>新增事件</button>

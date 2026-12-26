@@ -774,15 +774,6 @@ window.CataractUI = (() => {
   function createPdfExtraction(biometry, doc) {
     const element = el("div", undefined, "cataract-pdf-extraction");
     const extract = button("擷取PDF", run, "quiet attachment-control");
-    const category = el("select");
-    for (const [value, label] of window.CataractBiometry.categories) {
-      const option = el("option", label);
-      option.value = value;
-      category.append(option);
-    }
-    category.value = "all";
-    const categoryLabel = el("label", "擷取內容", "cataract-pdf-category");
-    categoryLabel.append(category);
     const group = el("fieldset", undefined, "cataract-pdf-pages");
     const numbers = el("div", undefined, "cataract-pdf-page-choices");
     const status = el("p", undefined, "caption cataract-pdf-status");
@@ -813,13 +804,12 @@ window.CataractUI = (() => {
     });
     whole.checked = true;
     group.append(el("legend", "擷取頁碼", "sr-only"), wholeLabel, numbers);
-    element.append(extract, categoryLabel, group, review, retry, status);
+    element.append(extract, group, review, retry, status);
 
     function render() {
       group.hidden = !file;
       extract.textContent = pageError ? "重讀頁數" : "擷取PDF";
       extract.disabled = loading || !pageError && (!file || job.busy || !whole.checked && !selected.size);
-      category.disabled = loading || job.busy;
       review.hidden = !job.result?.documents.some(row => row.id === doc.id && row.digest === doc.digest);
       review.disabled = !!job.busy;
       retry.hidden = !job.restoreError || job.restoring || !biometry.reloadDocument;
@@ -861,7 +851,7 @@ window.CataractUI = (() => {
       if (pageError) return loadPages();
       startError = "";
       try {
-        await biometry.startDocument(file, whole.checked ? undefined : [...selected], category.value);
+        await biometry.startDocument(file, whole.checked ? undefined : [...selected], "all");
       } catch (error) {
         if (!disposed) startError = error.message || "無法安排背景擷取。";
       } finally {

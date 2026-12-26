@@ -400,6 +400,7 @@ def self_test(report_path: Path) -> int:
                             "/clinical-image-viewer.js", "/clinical-timeline.js", "/clinical-time-window.js", "/clinical-time-window.css", "/clinical-export.js", "/clinical-paper.css",
                             "/glaucoma-export.js", "/glaucoma-paper.css",
                             "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css", "/glaucoma-trend.js", "/glaucoma-trend.css",
+                            "/glaucoma-capture.js",
                             f"/tools?module=glaucoma&account={first}",
                             "/cataract-biometry.css", "/cataract-biometry.js", "/cataract-scans.css",
                             "/cataract-scans.js", "/tools", "/tool-bridge.js", "/analysis.js", "/analysis.css",

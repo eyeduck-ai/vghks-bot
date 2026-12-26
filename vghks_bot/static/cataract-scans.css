@@ -69,19 +69,6 @@
   min-width: 0;
   margin-block: 4px;
 }
-.cataract-pdf-category {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  font-size: 11px;
-  white-space: nowrap;
-}
-html[data-density=compact] .tool-embedded .cataract-pdf-category select {
-  min-height: 26px;
-  max-width: 148px;
-  padding: 2px 5px;
-  font-size: 11px;
 }
 .cataract-pdf-pages {
   display: flex;

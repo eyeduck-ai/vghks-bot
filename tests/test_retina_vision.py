@@ -87,6 +87,8 @@ class RetinaVisionTests(unittest.TestCase):
         self.assertEqual((metric["name"], metric["value"], metric["unit"], metric["eye"]),
                          ("CST", 263, "µm", "OS"))
         self.assertEqual(metric["score"], .96)
+        self.assertEqual(metric["bbox"], {"x0": 1377 / 1596, "y0": 80 / 990,
+                                          "x1": 1415 / 1596, "y1": 100 / 990})
         self.assertEqual([tile.size for tile in reader.call_args.args[0]],
                          [(50, 20), (82, 21), (38, 20), (40, 26)])
 

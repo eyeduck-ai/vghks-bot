@@ -20,6 +20,8 @@
   let selected = new Set(), stored = new Set(), names = new Map(), eligible = new Set();
   let queue, manualRefresh, yielding = false, pendingStart = false, failedStart = false;
   let pendingReload = false, refreshing = false;
+  let captureReady = false, captureKey = "", captureRevision = 0, capturing = false, capturePaused = false;
+  let startingCapture = false;
   let statusRequest = Promise.resolve(), requestedFocus = query.get("focus");
   const canQueue = () => !standalone && !config.read_only && people.online && !!cohort && selected.size > 0;
   const handoffView = () => !standalone && window.parent !== window && !!cohort && !local && eligible.size > 0;
@@ -297,6 +299,47 @@
     controls();
     return view;
   }
+  // Download and local analysis have independent progress. Never start from a stale patient response.
+  const canCapture = () => !standalone && !config?.read_only && data?.supports_cst &&
+    eligible.has(picker.value) && picker.value === data.mrn;
+  const captureStop = $("#r-capture-stop");
+  function renderCapture(state) {
+    const current = state && canCapture() && state.mrn === picker.value;
+    capturing = !!(current && state.active);
+    captureStop.hidden = !capturing;
+    if (capturing) captureStop.textContent = "停止擷取"+(state.total ? " "+state.count+"/"+state.total : "");
+    if (!current || state.revision === captureRevision) return;
+    captureRevision = state.revision;
+    if (state.failed) notify("部分影像無法擷取，請核對原圖或檢查本機 OCR 模型。",true);
+    reloadCurrent();
+  }
+  function captureSelection(manual = false) {
+    if (!captureReady || !canCapture() || !manual && (capturePaused || queue?.paused || !data.capture_key)) return;
+    const mrn = picker.value, key = mrn + "/" + data.capture_key;
+    if (!manual && key === captureKey) return;
+    captureKey = key;
+    capturePaused = false;
+    return schedule(async () => {
+      if (!canCapture() || key !== captureKey || mrn !== picker.value || capturePaused) return;
+      startingCapture = true;
+      try {
+        const state = await api("capture",{mrn,manual});
+        if (key !== captureKey || mrn !== picker.value || capturePaused) return;
+        captureRevision = state.revision;
+        renderCapture(state);
+      } finally {startingCapture = false;}
+    });
+  }
+  function stopCapture() {
+    captureKey = "";
+    if (!capturing && !startingCapture) return;
+    renderCapture(null);
+    return schedule(() => api("capture_stop"));
+  }
+  captureStop.onclick = () => {
+    capturePaused = true;
+    stopCapture()?.then(reloadCurrent);
+  };
   // Keep an open editor or date entry intact. Coalesce newer revisions during a slow local read.
   function deferReload() {
     if (!$("dialog[open]") && !$('#r-content input[type="date"]:focus')) return false;
@@ -322,6 +365,8 @@
     if (keep && deferReload()) return;
     const ticket = ++version, mrn = picker.value;
     if (!keep) {
+      stopCapture();
+      capturePaused = false;
       pendingReload = false;
       timeline?.destroy();
       timeline = data = null;
@@ -336,6 +381,7 @@
     catch (e) { if (ticket === version) throw e; return; }
     if (ticket !== version || (keep && deferReload())) return;
     decorate(view);
+    captureSelection();
     if (keep && timeline) return timeline.update(view);
     const bind = () => {
       if (mrn !== picker.value || mrn !== data?.mrn) throw new Error("病人已切換，請重新操作。");
@@ -369,6 +415,7 @@
       },
       analyze: config.read_only && !config.retina_count ? undefined : async () => {
         bind();
+        if (canCapture()) return captureSelection(true);
         if (working || uploading) throw new Error("請先等候目前作業完成。");
         await start("analyze",{mrn});
       },
@@ -469,7 +516,11 @@
     repairScheduled = !!state.repair_scheduled;
     busyMrn = working && !batch ? state.mrn : "";
     yielding = state.yielding;
+    const paused = queue?.paused;
     renderQueue(canQueue() && state.queue?.cohort === cohort ? state.queue : null);
+    if (queue?.paused) captureKey = "";
+    if (paused && queue && !queue.paused) captureSelection();
+    renderCapture(state.capture);
     // A manual range update can publish independently while the cohort remains paused.
     const previous = manualRefresh;
     manualRefresh = working && state.kind === "refresh" ? state : null;
@@ -505,8 +556,8 @@
       try { await task(); }
       catch(e) { fail(e); }
       finally {
-        if (!stopped && (working || standalone || pendingStart || repairScheduled))
-          timeout = setTimeout(poll, working ? 750 : repairScheduled ? 10000 : 30000);
+        if (!stopped && (working || capturing || standalone || pendingStart || repairScheduled))
+          timeout = setTimeout(poll, working || capturing ? 750 : repairScheduled ? 10000 : 30000);
       }
     });
     return statusRequest;
@@ -669,5 +720,7 @@
     document.body.classList.remove("tool-starting");
     pendingStart = !!canQueue();
     await poll();
+    captureReady = true;
+    captureSelection();
   } catch(e) { fail(e); }
 })();

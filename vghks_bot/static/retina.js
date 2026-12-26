@@ -1408,7 +1408,7 @@ window.RetinaTimeline = (() => {
       filters.setAttribute("role","group");
       filters.setAttribute("aria-label","本份報告顯示眼別");
       const viewer = ClinicalImageViewer.create(modal.dialog,{
-        filters, describe:item=>eyeName(item.eye), blocked:()=>pending
+        filters, capture:true, describe:item=>eyeName(item.eye), blocked:()=>pending
       });
       let active, displayed;
       modal.dialog.addEventListener("close",viewer.dispose,{once:true});
@@ -1464,8 +1464,16 @@ window.RetinaTimeline = (() => {
         edit.oninput = ()=>{ modal.error.hidden = true; };
         if (editor) edit.append(editor.panel);
         edit.append(saveButton);
-        viewer.preview(imageAsset(item,title),edit,pick("images",item,"勾選 "+title,"納入報告"),metrics(item));
-        if (item.features?.length) modal.body.append(featureScores(item.features));
+        const details = [metrics(item)];
+        if (item.features?.length) details.push(featureScores(item.features));
+        viewer.preview(imageAsset(item,title),edit,pick("images",item,"勾選 "+title,"納入報告"),...details);
+        if (editor) {
+          const locate = () => viewer.highlight(item.ocr_metrics?.find(metric =>
+            isCst(metric) && metric.eye === eye.value && !editor.value.disabled)?.bbox);
+          editor.value.addEventListener("focus",locate);
+          eye.addEventListener("change",locate);
+          locate();
+        }
       }
       switchTo(sides.includes(side) && forEye(initial,side) ? side : "all");
     }

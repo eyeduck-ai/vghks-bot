@@ -5,6 +5,14 @@ window.GlaucomaTrend = (() => {
   const dayNumber = iso => Date.parse(iso) / 86400000;
   const eyes = ["OD", "OS"];
   const label = {oct:"OCT", vf:"VF", color:"Color", pachometry:"Pachometry"};
+  const reportUnits = {RNFL:"µm", MD:"dB", PSD:"dB", VFI:"%"};
+  const reportNames = Object.keys(reportUnits);
+  function reportMetrics(report, file, eye = "OU") {
+    const kind = report.kind;
+    return (file.capture?.metrics || []).filter(m => eyes.includes(m.eye) && (eye === "OU" || eye === m.eye) &&
+      reportNames.includes(m.name) && kind === (m.name === "RNFL" ? "oct" : "vf") &&
+      Number.isFinite(m.value) && m.unit === reportUnits[m.name]);
+  }
   const procedures = {iridotomy:"Iridotomy", trabeculectomy:"Trabeculectomy", other:"其他手術"};
   function eventLabel(item) {
     const source = item.manual ? "手動" : item.source === "order" ? "醫囑" : item.source === "surgery" ? "手術紀錄" : "";
@@ -95,7 +103,9 @@ window.GlaucomaTrend = (() => {
     });
   }
   const examName = m => (m.exam === "Va" ? "VA" : m.exam) + (m.correction === "glasses" ? " · 戴鏡" : "");
-  const rawText = m => [eyeLabel(m.side), examName(m), m.raw, m.unit].filter(Boolean).join(" ");
+  const originState = m => m.origin && (m.origin.metric.verified ? "已核對" : "待核對");
+  const rawText = m => [eyeLabel(m.side), examName(m), m.raw, m.unit, originState(m)].filter(Boolean).join(" ");
+  const groupOf = m => m.origin ? m.exam : m.exam.startsWith("IOP") ? "IOP" : "VA";
   function el(tag, cls, ...children) {
     const node = document.createElement(tag);
     node.className = cls;
@@ -147,6 +157,18 @@ window.GlaucomaTrend = (() => {
       const day = getDay(row.date);
       day.row = true;
       day.readings.push(...row.measurements.map(reading));
+      // A progression report may repeat today's single-field reading. Keep
+      // every source report, but plot an identical observation only once.
+      const observations = new Map();
+      for (const report of row.reports) for (const file of report.images || []) {
+        for (const metric of reportMetrics(report,file,data.eye)) {
+          const key = [metric.eye,metric.name,metric.value].join(":");
+          if (observations.has(key) && !metric.verified) continue;
+          observations.set(key,{side:metric.eye, exam:metric.name, unit:metric.unit,
+            raw:String(metric.value), numeric:metric.value, origin:{report,file,metric}});
+        }
+      }
+      day.readings.push(...observations.values());
       day.links.push(...row.reports.map(report => ({report, title:label[report.kind]})));
       day.events.push(...(row.events || []));
     }
@@ -166,11 +188,14 @@ window.GlaucomaTrend = (() => {
     const start = data.start || rows[0]?.date, end = data.end || (last > rows.at(-1)?.date ? last : rows.at(-1)?.date);
     return {days, rows, drugs, start, end};
   }
-  function scale(values, pressure, log) {
-    const floor = pressure ? Math.min(...values) : Math.min(0, ...values);
-    const ceiling = pressure ? Math.max(...values) : Math.max(1, ...values);
-    const span = Math.max(pressure ? 6 : 1, ceiling - floor);
-    const low = pressure ? Math.max(0, (floor + ceiling - span) / 2) : floor;
+  function scale(values, metric, log) {
+    const acuity = metric === "VA";
+    const floor = acuity ? Math.min(0,...values) : Math.min(...values);
+    const ceiling = acuity ? Math.max(1,...values) : Math.max(...values);
+    const span = Math.max(acuity ? 1 : 6, ceiling - floor);
+    const centered = (floor + ceiling - span) / 2;
+    const low = acuity ? floor : metric === "MD" ? centered :
+      Math.max(0, metric === "VFI" ? Math.min(100-span,centered) : centered);
     const high = low + span;
     const unit = 10 ** Math.floor(Math.log10(span / 5));
     const step = unit * [1, 2, 2.5, 5, 10].find(v => v * unit >= span / 5);
@@ -187,7 +212,9 @@ window.GlaucomaTrend = (() => {
     const openRx = m => m.manual ? callbacks.event?.(m) :
       callbacks.soap?.(m.visit_id, rxLabel(m) + " · " + period(m,dateLabel));
     const metrics = state.metrics ||= {IOP:true, VA:true};
-    const visibleReading = m => m.exam.startsWith("IOP") ? metrics.IOP : metrics.VA;
+    const visibleReading = m => metrics[groupOf(m)];
+    const openMetric = ({report,file,metric}) => callbacks.metric ?
+      callbacks.metric(report,file,metric) : callbacks.report(report);
     const unplotted = m => visibleReading(m) && m.numeric === null;
     const classFilter = box("gt-classes");
     classFilter.setAttribute("role","group");
@@ -208,7 +235,7 @@ window.GlaucomaTrend = (() => {
     }
     classFilter.append(count);
     const axis = svg("svg", {class:"gt-axis", width:116, "aria-hidden":true});
-    const plot = svg("svg", {class:"gt-plot", role:"group", "aria-label":"眼壓、視力、檢查、處置與處方區間"});
+    const plot = svg("svg", {class:"gt-plot", role:"group", "aria-label":"眼壓、視力、檢查數據、處置與處方區間"});
     const scroll = box("gt-scroll", plot), tooltip = box("gt-tip");
     const stage = box("gt-stage", axis, scroll, tooltip);
     const empty = box("gt-empty", "目前範圍沒有可顯示的數值、檢查、處置或藥囑。");
@@ -217,14 +244,17 @@ window.GlaucomaTrend = (() => {
       root:view, scroll, padding:40, draw, state, selected:()=>dayNumber(selected.date),
       format:t=>dateLabel(ClinicalTimeWindow.iso(t))
     });
-    const secondaryKey = el("span","");
+    const secondaryKey = el("span",""), reportKey = el("span","","OCT／VF 空心待核對，實心已核對");
+    for (const name of reportNames) metrics[name] ??= true;
     const ui = ClinicalTimeWindow.layout({
       prefix:"gt",viewport:windowControl,stage,metrics,dateLabel,dayLabel,
-      filters:[classFilter],keys:[secondaryKey],
+      filters:[classFilter],keys:[secondaryKey,reportKey],
       onMetric:()=>{ draw(); select(selected); },onScale:setUnits,
       onPick:i=>select(model.rows[i],true),onDay:callbacks.day && (()=>callbacks.day(selected.date))
     });
     const {detail, content} = ui;
+    const measures = ui.toolbar.querySelector(".ctw-measures");
+    const toggles = new Map([...measures.children].map(node=>[node.textContent,node]));
     view.append(ui.toolbar,content,empty);
     view.onkeydown = ui.navigate;
     root.replaceChildren(view);
@@ -265,6 +295,13 @@ window.GlaucomaTrend = (() => {
       const nodes = [];
       for (const m of day.readings) {
         if (!visibleReading(m)) continue;
+        if (m.origin) {
+          const item = button(rawText(m),rawText(m)+" · 開啟來源",()=>openMetric(m.origin));
+          item.className = "gt-reading gt-metric";
+          item.dataset.eye = m.side;
+          nodes.push(item);
+          continue;
+        }
         const value = el("strong", "", m.raw);
         if (log && !m.exam.startsWith("IOP") && m.numeric !== null)
           value.append(" (" + (+(-Math.log10(m.numeric)).toFixed(2)) + " logMAR)");
@@ -307,6 +344,7 @@ window.GlaucomaTrend = (() => {
       tooltip.hidden = true;
       ui.scale(log);
       secondaryKey.hidden = !(metrics.IOP || metrics.VA);
+      reportKey.hidden = !reportNames.some(name=>metrics[name] && toggles.get(name).isConnected);
       secondaryKey.textContent = "空心標記為 "+[metrics.IOP && "IOP 複測",metrics.VA && "VAcC"].filter(Boolean).join("、");
       width = scroll.clientWidth;
       if (content.hidden || !width) return;
@@ -337,12 +375,12 @@ window.GlaucomaTrend = (() => {
       }
 
       let top = 14;
-      function series(pressure) {
-        const metric = pressure ? "IOP" : "VA";
+      function series(metric) {
+        const pressure = metric === "IOP", logScale = metric === "VA" && log;
         const values = new Map();
-        const transform = m => !pressure && log ? -Math.log10(m.numeric) : m.numeric;
+        const transform = m => logScale ? -Math.log10(m.numeric) : m.numeric;
         for (const day of rows) for (const m of day.readings) {
-          if (m.exam.startsWith("IOP") !== pressure || !eyes.includes(m.side)) continue;
+          if (groupOf(m) !== metric || !eyes.includes(m.side)) continue;
           const key = m.side + ":" + m.exam;
           if (!values.has(key)) values.set(key, new Map());
           const byDay = values.get(key);
@@ -351,11 +389,11 @@ window.GlaucomaTrend = (() => {
         }
         const readings = [...values.values()].flatMap(group => [...group.values()].flat()).filter(m => m.numeric !== null);
         if (!readings.length) return;
-        const ticks = scale(readings.map(transform), pressure, !pressure && log);
+        const ticks = scale(readings.map(transform), metric, logScale);
         const height = Math.max(pressure ? 130 : 108, (ticks.length - 1)*19);
         const y = v => top + (v - ticks[0]) / (ticks.at(-1) - ticks[0]) * height;
         text(axis, 3, top + 4, metric, "gt-heading");
-        text(axis, 3, top + 21, pressure ? "mmHg" : log ? "logMAR" : "小數");
+        text(axis, 3, top + 21, reportUnits[metric] || (pressure ? "mmHg" : logScale ? "logMAR" : "小數"));
         for (const tick of ticks) {
           rule(y(tick));
           text(axis, 105, y(tick)+4, tick, "gt-tick");
@@ -368,21 +406,22 @@ window.GlaucomaTrend = (() => {
             if (batch.length !== 1 || batch[0].numeric === null) previous = null;
             for (const m of batch) {
               if (m.numeric === null) continue;
-              const cx = x(day.date), cy = y(transform(m)), variant = secondary(m.exam) ? " gt-secondary" : "";
+              const cx = x(day.date), cy = y(transform(m));
+              const tentative = m.origin && !m.origin.metric.verified;
+              const variant = secondary(m.exam) || tentative ? " gt-secondary" : "";
               const attrs = {"data-eye":m.side, "data-exam":m.exam};
-              if (previous) lines.append(svg("line", {class:"gt-series" + variant, ...attrs,
+              if (previous) lines.append(svg("line", {class:"gt-series" + (previous.tentative ? " gt-secondary" : variant), ...attrs,
                 x1:previous.cx, y1:previous.cy, x2:cx, y2:cy}));
-              if (batch.length === 1) previous = {cx, cy};
+              if (batch.length === 1) previous = {cx, cy, tentative};
               const shape = m.side === "OD" ? svg("circle", {r:6}) : svg("rect", {x:-3.5,y:-3.5,width:7,height:7,rx:1});
               mark(day, cx, cy, "gt-point" + variant, dayLabel(day.date) + " " + rawText(m), {...attrs, "data-value":m.numeric},
-                null, svg("circle", {class:"gt-hit", r:9}), shape);
+                m.origin && (()=>openMetric(m.origin)), svg("circle", {class:"gt-hit", r:9}), shape);
             }
           }
         }
         top += height + 27;
       }
-      if (metrics.IOP) series(true);
-      if (metrics.VA) series(false);
+      for (const metric of Object.keys(metrics)) if (metrics[metric]) series(metric);
 
       // Keep each event at its true date; use additional rows for colliding targets.
       function lane(name, entries, paint) {
@@ -549,6 +588,12 @@ window.GlaucomaTrend = (() => {
     function update(nextData) {
       data = nextData;
       model = project(data);
+      const available = new Set(model.rows.flatMap(day=>day.readings.map(groupOf)));
+      for (const name of reportNames) {
+        const toggle = toggles.get(name);
+        if (available.has(name)) measures.append(toggle);
+        else toggle.remove();
+      }
       filterDrugs();
       const visible = model.drugs.size || model.rows.some(day => day.links.length || day.readings.length || day.events.length);
       ui.dates(visible ? model.rows : [],model.start,model.end);
@@ -579,5 +624,5 @@ window.GlaucomaTrend = (() => {
     update(data);
     return {update, destroy() {observer.disconnect(); windowControl.destroy(); view.remove();}};
   }
-  return {mount, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
+  return {mount, reportMetrics, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
 })();

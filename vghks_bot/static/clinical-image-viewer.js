@@ -160,14 +160,35 @@ window.ClinicalImageViewer = (() => {
     draw(Math.min(position,count-1));
   }
 
-  function create(dialog,{filters,describe,blocked}={}) {
+  function create(dialog,{filters,describe,blocked,capture=false}={}) {
     const header = dialog.querySelector(".rt-dialog-head"), body = dialog.querySelector(".rt-body");
     const controls = box("rt-viewer-nav");
     if (filters) controls.append(filters);
     dialog.classList.add("rt-image-modal");
+    if (capture) dialog.classList.add("clinical-capture");
     header.insertBefore(controls,header.lastElementChild);
     const view = {fit:"best",scale:1};
-    let zoom;
+    let zoom, marker;
+    function revealMark() {
+      if (!marker || marker.hidden || !marker.isConnected) return;
+      // A field can receive focus before the next PDF page finishes loading.
+      // Pan only the report pane, keeping the editor and underlying chart still.
+      const pane = marker.closest(".rt-original");
+      const area = pane.getBoundingClientRect(), mark = marker.getBoundingClientRect();
+      if (mark.left < area.left+6 || mark.right > area.left+pane.clientWidth-6)
+        pane.scrollLeft += mark.left-area.left+(mark.width-pane.clientWidth)/2;
+      if (mark.top < area.top+6 || mark.bottom > area.top+pane.clientHeight-6)
+        pane.scrollTop += mark.top-area.top+(mark.height-pane.clientHeight)/2;
+    }
+    function highlight(region) {
+      if (!marker) return;
+      marker.hidden = !region;
+      if (!region) return;
+      const {x0,y0,x1,y1} = region;
+      Object.assign(marker.style,{left:x0*100+"%",top:y0*100+"%",
+        width:(x1-x0)*100+"%",height:(y1-y0)*100+"%"});
+      revealMark();
+    }
     function pages(items,position,title,show) {
       pager(items,position,title,(index,nav)=>{
         if (nav.parentElement !== controls) {
@@ -180,22 +201,37 @@ window.ClinicalImageViewer = (() => {
     function preview(asset,edit,pick,...details) {
       zoom?.destroy();
       zoom = null;
-      const toolbar = box("rt-image-tools",edit), viewport = box("rt-original",asset);
+      marker = null;
+      const toolbar = box("rt-image-tools"), viewport = box("rt-original",asset);
+      if (!capture) toolbar.append(edit);
       if (asset.tagName === "IMG") {
+        if (capture) {
+          marker = box("clinical-capture-mark");
+          marker.hidden = true;
+          marker.setAttribute("aria-hidden","true");
+          viewport.replaceChildren(box("clinical-capture-page",asset,marker));
+        }
         zoom = imageZoom(viewport,asset,view);
+        if (capture) asset.addEventListener("load",revealMark);
         toolbar.append(zoom.group);
       }
       if (pick) toolbar.append(pick);
-      body.replaceChildren(toolbar,viewport,...details);
+      if (capture) {
+        const fields = box("clinical-capture-fields",edit,...details);
+        fields.setAttribute("role","group");
+        fields.setAttribute("aria-label","核對擷取資料");
+        body.replaceChildren(toolbar,viewport,fields);
+      } else body.replaceChildren(toolbar,viewport,...details);
       dialog.scrollTop = body.scrollTop = 0;
     }
     function dispose() {
       zoom?.destroy();
+      marker = null;
       controls.remove();
       dialog.onkeydown = null;
-      dialog.classList.remove("rt-image-modal");
+      dialog.classList.remove("rt-image-modal","clinical-capture");
     }
-    return {pages,preview,dispose};
+    return {pages,preview,highlight,dispose};
   }
   return {create,pager,zoomSource};
 })();

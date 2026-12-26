@@ -35,6 +35,9 @@ def _matches_token(value, expected):
 
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
+    # A cold shell requests many local styles and scripts in one burst.
+    # This backlog is for loopback connections only, not hospital requests.
+    request_queue_size = 32
 
     def __init__(self, port: int, application: Application):
         self.application = application
@@ -150,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             "/glaucoma-paper.css": ("glaucoma-paper.css", "text/css; charset=utf-8"),
             "/glaucoma-events.js": ("glaucoma-events.js", "text/javascript; charset=utf-8"),
             "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),
+            "/glaucoma-capture.js": ("glaucoma-capture.js", "text/javascript; charset=utf-8"),
             "/glaucoma.css": ("glaucoma.css", "text/css; charset=utf-8"),
             "/glaucoma-trend.js": ("glaucoma-trend.js", "text/javascript; charset=utf-8"),
             "/glaucoma-trend.css": ("glaucoma-trend.css", "text/css; charset=utf-8"),

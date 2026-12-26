@@ -51,6 +51,12 @@
     return data;
   }
   const api = (name, fields={}) => request("/analysis/glaucoma/" + name, fields);
+  const capture = GlaucomaCapture.create({
+    api,trigger:$("#g-capture"),status:$("#g-capture-status"),render,open:openCapture,
+    reloadOnClose:()=>{pending=true;},temporary:()=>!!config.retina_count,
+    current:snapshot=>course===snapshot && snapshot.mrn===current && people.has(current) &&
+      (!embedded || window.frameElement?.isConnected)
+  });
   function asset(report, file, preview=false) {
     const params = new URLSearchParams({glaucoma:"1", context:config.context, cohort_id:cohort,
       mrn:current, report_id:report.id, id:file.digest});
@@ -185,6 +191,7 @@
       people = new Map(next.members.map(row => [row.mrn,row]));
       online = next.online && !config.read_only;
       queue = next.queue;
+      capture.pause(queue.state==="paused");
       renderPeople();
       if (!people.has(current)) {
         select(people.has(preferred) ? preferred : people.keys().next().value || "");
@@ -238,6 +245,7 @@
       source.close(); range.close(); $(".r-proof")?.close(); error();
       picks = null; $("#g-output").hidden = true;
       trend?.destroy(); trend = course = null;
+      capture.attach(null);
       rowCache.clear(); timeline.replaceChildren(); graph.replaceChildren();
       $("#g-issues").textContent = $("#r-summary").textContent = "";
       $("#g-history").disabled = true; $("#r-name").disabled = !mrn;
@@ -270,6 +278,7 @@
       if (ticket !== generation || current !== result.mrn) return;
       if (!first && source.open) {pending = true; return;}
       revision = token; course = result;
+      capture.attach(course,view);
       $("#g-toolbar").hidden = false;
       if (busy) busy.remove();
       render();
@@ -294,7 +303,7 @@
        (!start || (m.end || m.start) >= start) && (!end || m.start <= end)));
     const issued = new Set(medications.map(m=>m.date));
     return {dates:dates.filter(d=>d.measurements.length || d.reports.length || d.visits.length ||
-      d.events.length || issued.has(d.date)),medications,start,end};
+      d.events.length || issued.has(d.date)),medications,start,end,eye};
   }
   function switchMode(mode, date) {
     if (!course) return;
@@ -509,7 +518,8 @@
     picks = GlaucomaExport.selection(course,{dates,medications:data.medications},view);
     if (chart) {
       if (trend) trend.update(data);
-      else trend = GlaucomaTrend.mount(graph,data,{report:openReport,soap:openSoap,event:openEvent,day:date=>switchMode("timeline",date)},view.trend);
+      else trend = GlaucomaTrend.mount(graph,data,{report:openReport,metric:openCapture,soap:openSoap,event:openEvent,
+        day:date=>switchMode("timeline",date)},view.trend);
       return;
     }
     const reports = dates.filter(day=>!view.folded.has(day.date)).flatMap(day=>day.reports)
@@ -545,7 +555,7 @@
     for (const day of view.ascending ? dates : [...dates].reverse()) {
       const meds = GlaucomaTrend.issued(data.medications.filter(m => m.date === day.date));
       const folded = view.folded.has(day.date);
-      const signature = JSON.stringify([day,meds,folded,key,day.reports.map(r=>view.expanded.has(r.id))]);
+      const signature = JSON.stringify([day,meds,folded,key,view.eye,day.reports.map(r=>view.expanded.has(r.id))]);
       let cached = rowCache.get(day.date);
       if (cached?.signature !== signature) {
         // New measurements and prescriptions can arrive after the attachments.
@@ -553,7 +563,7 @@
         const tiles = new Map();
         function picture(report) {
           const key = report.id;
-          const stamp = JSON.stringify([report,view.expanded.has(report.id)]);
+          const stamp = JSON.stringify([report,view.expanded.has(report.id),view.eye]);
           const old = cached?.tiles.get(key);
           const entry = old?.stamp === stamp ? old : {stamp,node:tile(report)};
           tiles.set(key,entry);
@@ -728,6 +738,26 @@
       }
       const status = [report.time,file?.mime==="application/pdf" && "PDF 首頁",!report.complete && "未齊"].filter(Boolean);
       if (status.length) pager.append(el("span",status.join(" · "),"rt-sub"));
+      if (file && capture.eligible(report,file)) {
+        const values = GlaucomaTrend.reportMetrics(report,file,view.eye);
+        const tools = el("div",null,"rt-row rt-report-cst g-capture-values");
+        for (const m of values) {
+          const text = m.eye+" "+m.name+" "+m.value+" "+m.unit+
+            (file.capture.page_count>1 ? " · 第 "+m.page+" 頁" : "");
+          const link = button(text,()=>openCapture(report,file,m),"rt-cst-reading");
+          link.dataset.verified = String(!!m.verified);
+          link.prepend(el("span",m.verified ? "✓" : "⚠"));
+          link.title = (m.verified ? "已核對" : "待核對")+" · 開啟來源";
+          link.setAttribute("aria-label",text+" · "+link.title);
+          tools.append(link);
+        }
+        if (!values.length && file.capture) {
+          const review = button("核對數據",()=>openCapture(report,file),"rt-link");
+          review.setAttribute("aria-label","核對 "+prefix+number+" 數據");
+          tools.append(review);
+        }
+        if (tools.childElementCount) frame.append(tools);
+      }
       frame.append(main,pager);
       return frame;
     }
@@ -801,6 +831,7 @@
         }
         if (!valid() || result.mrn!==mrn) return;
         course = result;
+        capture.attach(course,view);
         source.close();
         render();
         const status = $("#g-saved");
@@ -893,6 +924,11 @@
       if (!signal.aborted) controls.textContent = "無法取得頁數，請開啟 PDF 原檔";
     }
   }
+  function openCapture(report,file,metric) {
+    openSource("數據核對");
+    gallery = editor = capture.review(source,report,file,metric,asset);
+    if (!gallery) source.close();
+  }
   function openReport(report,initialDigest) {
     const title = report.date+" · "+report.name;
     openSource(title);
@@ -930,6 +966,8 @@
         digest:file.digest,mime:file.mime,name:report.name,source:"醫囑報告",
         date:report.date,fileIndex:index+1,fileCount:report.images.length
       }),ClinicalUI.assetTools({url,asset:file,name,image:img}),link);
+      if (capture.eligible(report,file))
+        edit.append(button("核對數據",()=>openCapture(report,file),"attachment-control"));
       const pick = el("label",null,"rt-check");
       const input = check("勾選 "+name,"file",report.id,file.digest);
       picks.sync(input);

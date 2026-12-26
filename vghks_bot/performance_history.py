@@ -32,7 +32,7 @@ COUNTERS = frozenset({"network", "cache", "shared", "cross_tool", "joined_wait",
                       "http_exception", "queue_timeout", "deferred"})
 TIMINGS = frozenset({"interactive_wait", "background_wait", "snapshot", "transaction", "retina_read",
                      "retina_write", "first_oct", "first_va", "first_ivi", "retina_ocr", "retina_features",
-                     "biometry", "request_elapsed"})
+                     "biometry", "glaucoma_ocr", "request_elapsed"})
 _ERRORS = (sqlite3.Error, OSError, ValueError, TypeError, OverflowError, RecursionError)
 _TABLE = "performance_hours_v1"
 

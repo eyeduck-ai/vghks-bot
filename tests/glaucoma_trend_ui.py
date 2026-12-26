@@ -41,6 +41,7 @@ def verify(page, preview=None):
         {exam:"Va",side:"",raw:"<img onerror=invalid>"});
       window.chart = GlaucomaTrend.mount(document.querySelector("main"), data, {
         report:report=>window.opened=[report.id,report.images.length],
+        metric:(report,file,metric)=>window.opened=[report.id,file.digest,metric.page,metric.name],
         soap:id=>window.opened=id, day:iso=>window.opened=iso, event:item=>window.opened=item.id});
     }""")
     picker = page.get_by_label("趨勢圖日期")
@@ -133,6 +134,7 @@ def verify(page, preview=None):
     page.get_by_role("button", name="logMAR", exact=True).click()
     expect(detail).to_contain_text("logMAR")
     expect(picker).to_have_value("2026-01-31")
+    verify_metrics(page)
     verify_events(page, preview)
     verify_hyperosmotic(page, preview)
     picker.select_option("2026-01-31")
@@ -183,6 +185,134 @@ def verify(page, preview=None):
     page.evaluate("chart.destroy()")
     verify_refills(page)
     expect(page.locator(".gt-view")).to_have_count(0)
+
+
+def verify_metrics(page):
+    """Check independent axes, original attachment and eye-scoped report values."""
+    page.evaluate("""() => {
+      const metric = (name,value,eye,unit,verified=false)=>({name,value,eye,unit,verified,page:2});
+      window.derived = {...data, dates:data.dates.map(day=>({...day,
+        reports:day.reports.map(report=>report.kind==="oct" ? {...report,images:[{digest:"oct",
+          capture:{metrics:[metric("RNFL",73,"OD","µm"),metric("RNFL",50,"","µm")]}}]} :
+          report.kind==="vf" ? {...report,images:[report.images[0],{digest:"vf-b",capture:{metrics:[
+            metric("MD",-16.75,"OS","dB"),metric("PSD",3.07,"OS","dB",true),
+            metric("VFI",0,"OS","%",true),metric("MD",44,"OD","%")]}}]} : report)
+      }))};
+      chart.update(derived);
+    }""")
+    expect(page.locator(".gt-heading")).to_have_text(["IOP", "VA", "RNFL", "MD", "PSD", "VFI"])
+    expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
+    expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(2)
+    expect(page.locator('.gt-point[data-exam="VFI"][data-value="0"]')).to_have_count(2)
+    expect(page.locator('.gt-point.gt-secondary[data-exam="PSD"]')).to_have_count(0)
+    point = page.locator('.gt-point.gt-secondary[data-exam="MD"]').last
+    expect(point).to_have_attribute("data-value", "-16.75")
+    point.press("Enter")
+    assert page.evaluate("opened") == ["vf2026-04-01", "vf-b", 2, "MD"]
+    detail = page.locator(".gt-detail")
+    expect(detail).to_contain_text("OS MD -16.75 dB 待核對")
+    expect(detail).to_contain_text("OS PSD 3.07 dB 已核對")
+    expect(detail).not_to_contain_text("MD -16.75 (")
+    detail.locator(".gt-metric", has_text="RNFL").click()
+    assert page.evaluate("opened") == ["oct2026-04-01", "oct", 2, "RNFL"]
+    page.get_by_role("checkbox", name="VFI").uncheck()
+    expect(page.locator('.gt-point[data-exam="VFI"]')).to_have_count(0)
+    page.evaluate('chart.update({...derived,eye:"OD"})')
+    expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(0)
+    expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
+    expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
+    page.evaluate("chart.update(data)")
+    expect(page.locator(".ctw-measures label")).to_have_text(["IOP", "VA"])
+    page.get_by_label("趨勢圖日期").select_option("2026-01-31")
+
+
+def verify_capture_queue(page):
+    """Drop superseded work and keep single-archive OCR opt-in, local and read-only."""
+    page.add_script_tag(path=STATIC / "glaucoma-capture.js")
+    page.evaluate("""() => {
+      const make = (mrn,auto)=>({mrn,ocr:{enabled:true,auto,editable:false},dates:[{reports:[
+        {kind:'vf',id:'vf',images:['a','b'].map(digest=>({digest,mime:'image/jpeg'}))},
+        {kind:'oct',id:'oct',images:[{digest:'c',mime:'application/pdf',capture:{stale:true}}]},
+        {kind:'oct',id:'prior',images:[{digest:'d',mime:'image/jpeg',capture:{status:'ok',
+          metrics:[{name:'RNFL',eye:'OS',value:80,page:1}]}}]},
+        {kind:'color',id:'color',images:[{digest:'e',mime:'image/jpeg'}]}
+      ]}]});
+      const trigger=document.createElement('button'), status=document.createElement('span');
+      document.body.append(trigger,status);
+      window.calls=[];
+      window.published=[];
+      const session=window.capture=GlaucomaCapture.create({trigger,status,current:()=>true,
+        open:(_report,file,m)=>{window.chosen=[file.digest,m.name];},
+        api:async (op,values)=>{
+          calls.push([op,values.mrn,values.id]);
+          await new Promise(resolve=>{window.release=resolve;});
+          return {capture:{status:'ok'}};
+        },render:()=>published.push(calls.at(-1).slice(1))});
+      session.attach(make('first',true),{});
+      session.attach(null);
+      session.attach(make('second',false),{});
+      window.start=()=>trigger.click();
+      release();
+    }""")
+    assert page.evaluate("calls") == [["extract", "first", "a"]]
+    assert page.evaluate("published") == []
+    page.evaluate("start(); start(); release()")
+    assert page.evaluate("calls.at(-1)") == ["extract", "second", "a"]
+    assert page.evaluate("published") == [["second", "a"]]
+    page.evaluate("start(); release()")
+    assert page.evaluate("calls.at(-1)") == ["extract", "second", "c"]
+    page.evaluate("release()")
+    assert page.evaluate("published") == [["second", "a"], ["second", "b"], ["second", "c"]]
+    assert page.evaluate("start(); chosen") == ["d", "RNFL"]
+
+
+def verify_capture_pages(page):
+    """The same metric on two PDF pages keeps separate provenance and edits."""
+    page.set_content("""<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
+        <div class="rt"><dialog><header class="rt-dialog-head"><h3></h3><button>關閉</button></header>
+        <div class="rt-body"></div></dialog></div></html>""")
+    for name in ("palette.css", "retina.css", "retina-gallery.css", "glaucoma.css"):
+        page.add_style_tag(path=STATIC / name)
+    for name in ("clinical-ui.js", "clinical-image-viewer.js", "glaucoma-trend.js", "glaucoma-capture.js"):
+        page.add_script_tag(path=STATIC / name)
+    page.route("https://synthetic.invalid/*", lambda route: route.fulfill(
+        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="595" height="842"></svg>'))
+    page.evaluate("""() => {
+      const dialog=document.querySelector('dialog');
+      const original=[1,2].map(page=>({page,eye:"OS",name:"MD",unit:"dB",value:-page,
+        bbox:{x0:page/10,y0:.15,x1:.4,y1:.25},verified:false}));
+      const file={digest:"sim",mime:"application/pdf",capture:{version:"v1",page_count:2,original,metrics:original}};
+      const report={date:"2026-01-04",kind:"vf",id:"synthetic",images:[file]};
+      const course={mrn:"sim",dates:[{reports:[report]}],ocr:{enabled:true,auto:false,editable:true}};
+      const subject=GlaucomaCapture.create({trigger:document.createElement('button'),status:document.createElement('span'),
+        current:()=>true,temporary:()=>true,render:()=>{},reloadOnClose:()=>{},
+        api:async (action,values)=>{
+          window.lastSave={action,...values};
+          return {capture:{...file.capture,version:"v2",metrics:[original[0],...values.metrics]}};
+        }});
+      subject.attach(course,{});
+      dialog.showModal();
+      window.viewer=subject.review(dialog,report,file,original[1],()=>"https://synthetic.invalid/asset");
+    }""")
+    image = page.locator(".clinical-capture-page img")
+    field = page.get_by_label("OS MD")
+    expect(image).to_have_attribute("src", "https://synthetic.invalid/asset?page=2")
+    expect(field).to_have_value("-2")
+    assert page.locator(".clinical-capture-mark").evaluate("m=>m.style.left==='20%'")
+    page.get_by_text("上一頁").click()
+    expect(page.locator(".clinical-capture-mark")).to_be_hidden()
+    expect(image).to_have_attribute("src", "https://synthetic.invalid/asset?page=1")
+    field.fill("-8.5")
+    page.get_by_text("下一頁").click()
+    field.fill("-7")
+    page.get_by_text("儲存本頁").click()
+    expect(page.locator(".g-capture-panel [role=status]")).to_contain_text("僅保留於本次檢閱")
+    save = page.evaluate("lastSave")
+    assert save["action"] == "verify" and save["version"] == "v1" and save["page"] == 2
+    assert save["metrics"] == [{"name": "MD", "eye": "OS", "value": -7, "verified": True, "page": 2}]
+    page.get_by_text("上一頁").click()
+    expect(field).to_have_value("-8.5")
+    page.evaluate("viewer.dispose()")
 
 
 def verify_events(page, preview):
@@ -432,6 +562,8 @@ if __name__ == "__main__":
             page.set_default_timeout(4000)
             verify(page, args.preview_dir)
             verify_long_course(page, args.preview_dir)
+            verify_capture_queue(page)
+            verify_capture_pages(page)
             assert not errors, errors
         finally:
             browser.close()

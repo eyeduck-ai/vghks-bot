@@ -86,6 +86,8 @@ def measure(meter, name):
         yield
     finally:
         tool = "retina" if name.startswith("retina_") else "cataract" if name == "biometry" else "system"
+        if name == "glaucoma_ocr":
+            tool = "glaucoma"
         meter.observe(name, perf_counter() - start, tool=tool)
 
 
