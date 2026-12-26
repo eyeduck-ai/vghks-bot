@@ -72,7 +72,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 操作 | 沿用方式 |
 | --- | --- |
 | 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。 |
-| 功能面板 | 主程式與單機檢閱器共用 `workspace-shell.css`。墨藍底限於 `#featureSidebar` 和收合、展開按鈕。以 `.active` 與 `aria-current="page"` 同步標示白底導覽項目。帳號選單、病人欄與內容區維持淺色。 |
+| 功能面板 | 主程式使用 `workspace-shell.css`。墨藍底限於 `#featureSidebar` 和收合、展開按鈕。以 `.active` 與 `aria-current="page"` 同步標示白底導覽項目。帳號選單、病人欄與內容區維持淺色。 |
 | 配色 | 先載入 `palette.css`。畫布、卡片、表頭依序使用 `--ui-canvas`、`--ui-surface`、`--ui-subtle`。主要操作用 `--ui-accent`，選取用 `--selection-bg`、`--selection-border`，鍵盤焦點用 `--ui-focus`。眼別用 `--eye-od`、`--eye-os` 搭配文字或形狀。注射、處置、處方與警示保留各自語意色。 |
 | 換人及勾選 | `.patient-workspace` 配窄版 `.patient-rail` 與主區。列內分開 `.patient-rail-check` 和 `.patient-rail-item`，以 `aria-current` 標示目前病人。搜尋、換人、收合不清掉勾選。收合後整條窄欄可展開。 |
 | 轉送 | 參照 `static/retina-shell.js` 的 `bot:analysis-handoff`。外框核對同源、目前 frame、帳號、工具及清單，再送 `/tools/handoff`。伺服器重建成員、去重、保留來源，拒絕跨帳號、已移除、回送自己及唯讀寫入。提供「加入待處理」與「加入並開啟」。 |
@@ -86,12 +86,12 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 `ClinicalUI.patientFacts` 依既有成員欄位顯示複製病歷號、年齡與性別。換人重建，輪詢未變時保留焦點。時間軸依眼別和展開欄位判斷有報告的日期，分開記錄收合的日期、收合的欄位，以及並排展開附件的報告。勾選覆寫以原始項目識別保存，手動選取即使暫時隱藏仍須列在摘要。
 
 - `clinical-timeline.js` 共用日期列、欄頭捲動、跳日定位與報告展開。兩者使用相同的 `rt-tools`、`rt-filter` 和 `rt-day`。日期列和欄頭可收合，報告直接呈現內容。IVI 依眼別對齊數值和影像，青光眼在日期欄排列兩眼量測，處方與手術列在不分眼的影像欄下方。沒有影像的日期不保留空白影像格。
-- `clinical-image-viewer.js` 共用卡片翻頁、報告放大、鍵盤、縮放及 PDF 預覽。主程式與單機使用相同的載入清單。各工具傳入已授權的附件，IVI 保留眼別與人工核對，青光眼保留跨日期檔案比較。整欄的展開按鈕與勾選標籤分開，避免收合改動手動選取。
+- `clinical-image-viewer.js` 共用卡片翻頁、報告放大、鍵盤、縮放及 PDF 預覽。各工具傳入已授權的附件，IVI 保留眼別與人工核對，青光眼保留跨日期檔案比較。整欄的展開按鈕與勾選標籤分開，避免收合改動手動選取。
 - `clinical-time-window.js` 共用量測與視力刻度控制、日期明細、鍵盤導覽及圖例，以 UTC 日數記錄兩張圖的可見區間。IVI 主畫面依今天回推 18 個曆月篩選資料，手動切換日期範圍後先看該範圍全期。青光眼依末筆回推 18 個曆月，輸出頁首開全期。兩邊都支援 6、12、18 個曆月和全期，遇月底取目標月份最後一日。時間滑軌只平移或縮放本機圖表，與補抓範圍、影像時間軸篩選及輸出勾選分開。
 - `clinical-export.js` 共用核對摘要、選用遮蔽、PDF 逐頁傳輸、影像編碼和單檔 HTML 序列化。兩種輸出頁共用 `clinical-paper.css` 和內嵌的日期與欄位收合、影像翻頁、跳回當日及列印時的圖表尺寸調整。桌面欄頭與內容共用欄寬設定，由內容區的實際溢出量決定橫移提示與兩端按鈕狀態。影像視窗透過 `ClinicalImageViewer.zoomSource` 內嵌主程式的縮放與百分比控制，不載入工作區或附件服務。收合與「只看有報告的日期」只影響螢幕上的時間軸，列印仍保留所有入選頁。各工具先依選取建立病程，只帶允許的數值、標記與影像。預設同時顯示實際日期與相對週數，取消日期時只保留相對時間。圖表的日期標籤與定位鍵分開處理。時間軸和趨勢圖均以入選項目最早日期為第 0 週，不沿用主畫面基準日。姓名、病歷號、SOAP、附件網址和工作區憑證均不寫入。圖內印字由使用者核對，必要時手動遮蔽。
 - 兩種單檔報告的時間軸與大圖共用 `photoPager`。翻頁時先解碼目標圖，確認仍在同一視窗且為最後一次要求才換圖並更新張次。解碼失敗保留原圖。大圖沿用縮放控制與原有影像節點，關閉時才同步時間軸。窄畫面保留頁面垂直捲動，大圖內才接手雙指縮放與放大後的單指平移。用 `tools/retina_export_smoke.py` 的合成 FAG 驗收延遲解碼、連按、關閉與觸控。
 - 未遮蔽的一般 JPEG 移除 APP、COM 與檔尾附加資料後保留原編碼。需套用轉向或色彩設定、格式不符、已遮蔽及 PDF 各頁走像素重繪。確認瀏覽器輸出為 WebP 的 VP8L 無損區塊才採用，否則退回 PNG。依各張的受限 MIME 與分段 Base64 寫入報告，不把已遮蔽影像的原始位元組附在網頁內。
-- `retina_workbench.pdf_asset` 在各工具核對授權與附件歸屬後才共用。青光眼單機版以資料包識別碼和報告參照核對記憶體內的附件。主程式另核對目前資料庫、帳號、清單、病人與內容雜湊。
+- `retina_workbench.pdf_asset` 在各工具核對授權與附件歸屬後才共用。主程式核對目前資料庫、帳號、清單、病人與內容雜湊。
 
 ## IVI 整合經驗
 
@@ -117,19 +117,17 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 **青光眼資料與核對**
 
 - `glaucoma_vision.py` 區分 RNFL 平均列及分區，VF 對照標題、眼別、單位、整列與數值裁切，GPA Summary 僅取當次。正負號及小數點須一致。VF 的 Fovea 只接受有標籤的整數或原文狀態 `Off`、`<0`，後兩者不得轉為數字或參與刻度計算。回傳頁面相對位置，無法確認時留空。
-- `glaucoma_capture.py` 依來源報告、附件雜湊、版本與類別重用結果。處理前重驗病人、執行日、附件歸屬與內容。推論時不占用資料庫交易，寫入前重驗清單、來源、清除與核對版次。帳號資料庫的 `analysis_steps` 分開存放原始讀值和逐頁修訂，清空整頁也保留修訂。OCT、VF 分開標記辨識版本。逐頁保存核對涵蓋的欄位，升版新加入的 Fovea 仍須核對，舊有修訂與已清空欄位保持原狀。檢閱器只在開啟的 ZIP 工作階段暫存。
+- `glaucoma_capture.py` 依來源報告、附件雜湊、版本與類別重用結果。處理前重驗病人、執行日、附件歸屬與內容。推論時不占用資料庫交易，寫入前重驗清單、來源、清除與核對版次。帳號資料庫的 `analysis_steps` 分開存放原始讀值和逐頁修訂，清空整頁也保留修訂。OCT、VF 分開標記辨識版本。逐頁保存核對涵蓋的欄位，升版新加入的 Fovea 仍須核對，舊有修訂與已清空欄位保持原狀。
 
 - `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。OCT、VF、Color、Pachometry 各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。無 Pachometry 時不預留空欄。眼別篩選限量測、處方及處置，不推論影像眼別。
 - 從已核對的眼科門診醫囑提取已執行且有實際日期的 Iridotomy。以共用的 `ClinicalResources.surgery_index` 取得 PRQ 手術清單，用手術日、手術名稱或標題辨識 Trabeculectomy。青光眼分析不需另抓手術 PDF。IVI 專屬連線和一般帳號讀取共用索引，背景作業仍由原佇列調度。
-- `glaucoma_manual.py` 僅編修手動紀錄。主程式以帳號資料庫的 `bot_documents` 保存 `glaucoma_manual`，以病歷號跨清單重用。寫入交易內重驗病人和清單資格，檢查資料庫、帳號、清單本身的修訂、病人、清除與手動版次。背景佇列另存進度不會使表單失效。雙分析單機版只寫入記憶體，單一 ZIP 與唯讀主程式不接受寫入。顯示時才合併來源，手動項目各自勾選，研討報告不帶備註，預設隱藏自填品名和手術名稱。
+- `glaucoma_manual.py` 僅編修手動紀錄。主程式以帳號資料庫的 `bot_documents` 保存 `glaucoma_manual`，以病歷號跨清單重用。寫入交易內重驗病人和清單資格，檢查資料庫、帳號、清單本身的修訂、病人、清除與手動版次。背景佇列另存進度不會使表單失效。唯讀模式不接受寫入。顯示時才合併來源，手動項目各自勾選，研討報告不帶備註，預設隱藏自填品名和手術名稱。
 - `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。每列僅產生一筆處方，`mechanisms` 與 `ingredients` 按位置配對。複方可由任一成分篩出，不展開成兩筆事件。口服 Acetazolamide 同時核對藥名與途徑，不填眼別。高滲透壓藥物按高榮英文藥名一、中文品名及代碼辨識，名稱、代碼與已知途徑衝突時略過。Isobide 內用液只用有劑型的品名或對應代碼，以免混入近同名錠劑。這類藥物不分眼，Mannitol 不依相鄰日期推論連續用藥。就診、量測、報告和處方分別保留各自的日期。操作及品項見[依藥物機轉看處方](USER_GUIDE.md#依藥物機轉看處方)。
 - 慢箋期數保留明印與 SDK 推估的差異，雙倍包裝不能從單次用量猜測。同次同品同眼的明確補開另記期間，原始列全部保留。時間軸只列開立當日，趨勢圖僅在繪圖時連接同品同途徑且眼別明確或口服、重疊或相隔至多七天的已知期間。各次來源的點選範圍、實際處方起迄與當日涵蓋判斷獨立。
-- 主程式及單機版共用 `project_measurements`，保留原始讀數，明確的戴鏡註記另存為 `correction`。只有 SDK 能核實可對齊、且警告限於非 VA／IOP 眼科表格時，檢閱時才略過該來源的數值警告。下載包、原表及共用快取的完整性維持原判定。
+- 主程式與舊版 ZIP 讀取模組共用 `project_measurements`，保留原始讀數，明確的戴鏡註記另存為 `correction`。只有 SDK 能核實可對齊、且警告限於非 VA／IOP 眼科表格時，檢閱時才略過該來源的數值警告。下載包、原表及共用快取的完整性維持原判定。
 
-獨立研究流程沿用 `retina_download` 的授權提示、逐人查詢和附件校驗。青光眼模式在登入前核對本次名單，預設全選報告，不套用 IVI 注射事件篩選。青光眼下載與分析只檢查 PRQ 權限，保留病歷調閱原因確認，不呼叫事審服務。新匯出省略 `reviews` 資料及計數，檢閱舊包時忽略事審缺漏。使用獨立的 `glaucoma-offline-v1` 格式與資料目錄，維持 IVI 的固定清單與匯入契約。
-
-`glaucoma_archive.GlaucomaArchive` 先核對 ZIP 結構、大小、SHA-256、病人與就診關聯，再共用主程式的數值整理、處方辨識與前端。檢閱器只讀取獲准的檔案，切換成功後更換清單與資料來源識別碼，舊網址隨即失效。讀取失敗時保留原包。雙分析模式鎖定兩份已驗證的來源，關閉換檔與匯入端點。共用本機工作階段和 CSRF 核對，各自驗證附件與工作區，兩個頁框獨立保留病人和檢視狀態。`RetinaWorkbench(None)` 以單一記憶體 SQLite 連線和可重入鎖處理 IVI 核對及辨識，結束時先停止工作再關閉連線。一般 IVI 獨立版仍使用原有的磁碟資料庫。詳見[青光眼研究工具建置](DEVELOPMENT.md#青光眼研究工具建置)。
+青光眼分析只查 PRQ，不呼叫事審服務。IVI 仍使用 `retina_download` 的調閱、查詢與附件校驗。舊版青光眼 ZIP 由 [GlaucomaArchive 唯讀驗證](DEVELOPMENT.md#舊版青光眼-zip)並整理病程，與 IVI ZIP 分開處理。
 
 ## 驗收
 
@@ -144,7 +142,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
 | 白內障單份與多份 PDF | 欄位跳頁與框選、縮放、換檔、修正、選擇輸出類別、窄畫面及轉送。 | `bot_biometry_entry.py`、`test_cataract_biometry.py`、`test_cataract_reads.py` |
 | 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
-| 青光眼研究下載與檢閱 | 核對執行時名單、跨批續抓、下載缺漏、ZIP 格式與檔案完整性、舊網址失效、本機預設開啟、示範、唯讀檢閱和研討報告。 | `test_glaucoma_download.py`、`test_glaucoma_archive.py`、`test_glaucoma_offline.py`、`glaucoma_research_ui.py` |
+| 舊版青光眼 ZIP | 核對格式、名單、附件校驗碼及病人與就診歸屬。驗證失敗不得輸出病歷或路徑。 | `test_glaucoma_archive.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 
 設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。

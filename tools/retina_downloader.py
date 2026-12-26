@@ -1,4 +1,4 @@
-"""Shared Windows entry points for the private eye research downloaders."""
+"""Windows entry point for the private IVI research downloader."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ if not getattr(sys, "frozen", False):
 
 from vghks_bot import __version__  # noqa: E402
 from vghks_bot.retina_download import demo  # noqa: E402
-from vghks_bot.retina_download.archive import GLAUCOMA_SCHEMA, SCHEMA, verify_zip  # noqa: E402
+from vghks_bot.retina_download.archive import verify_zip  # noqa: E402
 from vghks_bot.retina_download.job import Job  # noqa: E402
 from vghks_bot.retina_download.server import Server  # noqa: E402
 
@@ -53,10 +53,9 @@ def single_instance(folder):
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def sample(folder, *, glaucoma=False):
+def sample(folder):
     """Create a fresh, synthetic export using the same workflow as the operator."""
-    job = Job(Path(folder), DEMO_MRNS[:2] if glaucoma else DEMO_MRNS,
-              demo=True, connector=demo.connect, glaucoma=glaucoma)
+    job = Job(Path(folder), DEMO_MRNS, demo=True, connector=demo.connect)
     job.sleep = lambda _: None
     with Server(job) as server:
         if b"accessReason" not in server.panel or b"--ui-accent:" not in server.panel:
@@ -67,7 +66,7 @@ def sample(folder, *, glaucoma=False):
         if job.state["phase"] != "choose":
             raise RuntimeError("模擬掃描失敗。")
         selected = [o["name"] for o in job.state["options"] if o["selected"]]
-    if len(selected) != (4 if glaucoma else 3):
+    if len(selected) != 3:
         raise RuntimeError("模擬資料預選檢查數不符。")
     job.action("download", {"selected": selected})
     job.thread.join(20)
@@ -80,37 +79,21 @@ def sample(folder, *, glaucoma=False):
     return Path(job.state["output"])
 
 
-def self_test(*, glaucoma=False):
-    if not glaucoma and getattr(sys, "frozen", False):
+def self_test():
+    if getattr(sys, "frozen", False):
         cohort()  # Validate the embedded configuration without printing or querying it.
     with TemporaryDirectory() as folder:
-        info = verify_zip(sample(folder, glaucoma=glaucoma), schema=GLAUCOMA_SCHEMA if glaucoma else SCHEMA)
-        if glaucoma:
-            from vghks_sdk import PortalCredentials
-
-            from vghks_bot.retina_download.portal import connect
-
-            ok = info["demo"] and len(info["patients"]) == 2 and all(
-                "reviews" not in p["counts"] and p["counts"]["images"] >= 6 and p["counts"]["visits"] >= 2
-                and p["counts"]["soap"] == p["counts"]["numeric"] == p["counts"]["visits"]
-                for p in info["patients"])
-            # Initialize the packaged TLS and transport stack without logging in or sending requests.
-            job = Job(Path(folder), (), glaucoma=True)
-            with connect(PortalCredentials("demo", "demo"), job) as sdk:
-                policy = sdk._runtime.transport.policy
-                ok &= (policy.min_delay_seconds, policy.max_delay_seconds) == (2, 4)
-                ok &= job.state["requests"] == 0
-        else:
-            ok = info["demo"] and len(info["patients"]) == 4 and all(
-                p["counts"]["images"] == 12 and p["counts"]["visits"] == 2
-                and p["counts"]["soap"] == p["counts"]["numeric"] == 2
-                and p["counts"]["reviews"] == p["counts"]["surgeries"] == 1 for p in info["patients"])
+        info = verify_zip(sample(folder))
+        ok = info["demo"] and len(info["patients"]) == 4 and all(
+            p["counts"]["images"] == 12 and p["counts"]["visits"] == 2
+            and p["counts"]["soap"] == p["counts"]["numeric"] == 2
+            and p["counts"]["reviews"] == p["counts"]["surgeries"] == 1 for p in info["patients"])
         print(json.dumps({"ok": ok, "sdk": info["sdk"], "files": len(info["files"]), "version": __version__}))
         return 0 if ok else 1
 
 
-def main(*, glaucoma=False):
-    title = "青光眼病歷下載工具" if glaucoma else "視網膜病歷下載工具"
+def main():
+    title = "視網膜病歷下載工具"
     parser = argparse.ArgumentParser(description=title)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--self-test", action="store_true", help="離線合成資料自測")
@@ -119,10 +102,10 @@ def main(*, glaucoma=False):
     parser.add_argument("--no-browser", action="store_true", help="只顯示本機網址")
     args = parser.parse_args()
     if args.self_test:
-        return self_test(glaucoma=glaucoma)
+        return self_test()
     if args.verify:
         try:
-            result = verify_zip(args.verify, schema=GLAUCOMA_SCHEMA if glaucoma else SCHEMA)
+            result = verify_zip(args.verify)
             print(json.dumps({"ok": True, "files": len(result["files"]), "demo": result["demo"],
                               "issues": sum(len(p["issues"]) for p in result["patients"])}))
             return 0
@@ -130,14 +113,13 @@ def main(*, glaucoma=False):
             print("無法通過 ZIP 校驗。")
             return 1
     base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd() / ".local"
-    folder = base / (("Glaucoma" if glaucoma else "Retina") + ("-demo" if args.demo else "-data"))
+    folder = base / ("Retina-demo" if args.demo else "Retina-data")
     try:
         with single_instance(folder):
             if args.demo:
-                job = Job(folder, DEMO_MRNS[:2] if glaucoma else DEMO_MRNS, demo=True,
-                          connector=demo.connect, glaucoma=glaucoma)
+                job = Job(folder, DEMO_MRNS, demo=True, connector=demo.connect)
             else:
-                job = Job(folder, (), glaucoma=True) if glaucoma else Job(folder, cohort())
+                job = Job(folder, cohort())
             with Server(job) as server:
                 print(f"{title} {__version__}　請保留此視窗，結束時請按網頁的「結束程式」。")
                 print("若瀏覽器未開啟，請在本機開啟下列專用網址，請勿轉傳。")

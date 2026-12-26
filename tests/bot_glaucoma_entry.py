@@ -424,8 +424,8 @@ def browser_test(preview):
         page.on("requestfailed", lambda req: errors.append((urlsplit(req.url).path, req.failure))
                 if req.resource_type in ("script", "fetch") and req.failure != "net::ERR_ABORTED" else None)
         if readonly:
-            page.on("request", lambda req: errors.append("unexpected queue")
-                    if "/glaucoma/queue" in req.url else None)
+            page.on("request", lambda req: errors.append("unexpected write in read-only mode")
+                    if req.url.endswith(("/glaucoma/queue", "/glaucoma/extract", "/glaucoma/verify")) else None)
         page.on("response", lambda res: errors.append((res.status, urlsplit(res.url).path)) if res.status >= 400 else None)
         frame = page.frame_locator("#moduleFrame")
         find = frame.locator

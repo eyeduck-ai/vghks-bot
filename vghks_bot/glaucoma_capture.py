@@ -1,4 +1,4 @@
-"""Local glaucoma capture and reviewed pages, shared with the ZIP viewer."""
+"""Account-scoped glaucoma report capture and page review."""
 from __future__ import annotations
 
 import hashlib
@@ -53,13 +53,12 @@ def _view(scope, report, image, saved):
             "stale": saved.get("processor") != _processor(report, image)}
 
 
-def project(course, scope, editable, *, store=None, cache=None):
+def project(course, scope, editable, *, store):
     """Only expose captures for currently visible and authorized attachments."""
-    enabled = supports_cst() and (editable or store is None)
-    course["ocr"] = {"enabled": enabled, "auto": enabled and store is not None, "editable": editable}
-    if store is not None:
-        keys = (_key(r, i) for r in _reports(course) for i in r["images"])
-        cache = {k: step["payload"] for k, step in store.steps_for(course["mrn"], keys).items()}
+    enabled = editable and supports_cst()
+    course["ocr"] = {"enabled": enabled, "auto": enabled, "editable": editable}
+    keys = (_key(r, i) for r in _reports(course) for i in r["images"])
+    cache = {k: step["payload"] for k, step in store.steps_for(course["mrn"], keys).items()}
     for report in _reports(course):
         report["capture_version"] = _version(scope, report, {})
         for image in report["images"]:
@@ -90,7 +89,7 @@ def _fields(kind, page, rows):
     return list(items.values())
 
 
-def _process(action, values, scope, report, image, saved, load, active, meter=None):
+def _process(action, values, scope, report, image, saved, load, active, meter):
     engine = ImageAnalysis(meter)
     if report["kind"] not in _FIELDS:
         raise ValueError("僅支援 OCT 和 VF 報告。")
@@ -170,34 +169,4 @@ def handle(app, action, values):
             raise ValueError(_CHANGED)
         if result is not saved:
             store.save_step(values["mrn"], _key(report, image), "glaucoma_capture", result, app.username, version=False)
-        return {"capture": _view(scope, report, image, result)}
-
-
-def offline(app, action, values, context):
-    """The viewer retains results only for the open archive."""
-    def active():
-        if app.stopped.is_set() or context != app.context or values.get("cohort_id") != app.cohort:
-            raise ValueError(_CHANGED)
-
-    with app.lock:
-        active()
-        if action == "verify" and app.retina is None:
-            raise ValueError("此資料包僅供檢閱。")
-        mrn = values.get("mrn")
-        report, image = _source(_reports(app.archive.read(mrn)), values)
-        scope = (context, app.account, app.cohort, mrn)
-        key = _key(report, image)
-        cache = app.captures.setdefault(mrn, {})
-        saved = cache.get(key, {})
-        archive = app.archive
-
-    def load():
-        return archive.asset(mrn, report["id"], image["digest"])[0]
-
-    result = _process(action, values, scope, report, image, saved, load, active)
-    with app.lock:
-        active()
-        if saved != cache.get(key, {}):
-            raise ValueError(_CHANGED)
-        cache[key] = result
         return {"capture": _view(scope, report, image, result)}

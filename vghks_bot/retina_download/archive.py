@@ -5,11 +5,10 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -43,7 +42,7 @@ def digest(obj):
 
 
 def valid_glaucoma_roster(mrns, *, demo=False):
-    """Validate the unmodified identifiers at both the job and archive boundaries."""
+    """Validate identifiers in legacy glaucoma archives before opening patient data."""
     if (not isinstance(mrns, (tuple, list)) or not 1 <= len(mrns) <= 20
             or not all(isinstance(n, str) for n in mrns)):
         return False
@@ -90,21 +89,20 @@ def file_ok(path, info):
 
 
 @contextmanager
-def checkpoints(folder, account, *, schema=SCHEMA):
-    root = folder / "cache" / digest([schema, account])[:32]
+def checkpoints(folder, account):
+    root = folder / "cache" / digest([SCHEMA, account])[:32]
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "history.sqlite", timeout=10)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS entries "
                    "(id TEXT PRIMARY KEY, day TEXT, payload BLOB, checksum TEXT)")
-        yield Storage(root, db, schema=schema)
+        yield Storage(root, db)
 
 
 class Storage:
-    def __init__(self, root, db, *, schema=SCHEMA):
+    def __init__(self, root, db):
         self.root, self.db = root, db
-        self.schema = schema
 
-    def get(self, key, *, max_days=0, max_seconds=None):
+    def get(self, key, *, max_days=0):
         row = self.db.execute("SELECT day, payload, checksum FROM entries WHERE id=?", (key,)).fetchone()
         if not row or hashlib.sha256(row[1]).hexdigest() != row[2]:
             return None
@@ -114,13 +112,6 @@ class Storage:
         saved = row[0][:10]
         if not (day - timedelta(days=max_days)).isoformat() <= saved <= day.isoformat():
             return None
-        if max_seconds is not None:
-            try:
-                age = datetime.fromisoformat(timestamp()) - datetime.fromisoformat(row[0])
-            except (TypeError, ValueError):
-                return None  # No usable time of day in this checkpoint.
-            if not 0 <= age.total_seconds() <= max_seconds:
-                return None
         data = json.loads(row[1])
         if saved != day.isoformat() and (data.get("status", "").lower() == "empty"
                                         or data.get("rows") == []):
@@ -129,7 +120,7 @@ class Storage:
 
     def put(self, key, value):
         raw = encoded(value)
-        saved = timestamp() if self.schema == GLAUCOMA_SCHEMA else today().isoformat()
+        saved = today().isoformat()
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO entries VALUES(?,?,?,?)",
                             (key, saved, raw, hashlib.sha256(raw).hexdigest()))
@@ -155,32 +146,6 @@ class Storage:
         except (KeyError, ValueError, TypeError):
             pass
         return False
-
-    def for_slot(self, slot, info):
-        """A verified MRN's checkpoint survives roster edits. ZIP paths stay slot-local."""
-        try:
-            target = asset_path(slot, info["sha256"], info["media_type"])
-            mapped = dict(info, path=target)
-            if self.valid(slot, mapped):
-                return mapped
-            old = int(info["path"].split("/")[1])
-            if old == slot or not 1 <= old <= 20 or not self.valid(old, info):
-                return None
-        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
-            return None
-        destination = self.root / target
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=destination.parent) as work:
-            temporary = Path(work) / "asset.part"
-            try:
-                os.link(self.root / info["path"], temporary)
-            except OSError:
-                # Common portable drives do not support hard links.
-                shutil.copyfile(self.root / info["path"], temporary)
-            if not file_ok(temporary, mapped):
-                return None
-            os.replace(temporary, destination)
-        return mapped
 
 
 def _verify_patients(z, manifest, checkpoint):
@@ -232,14 +197,13 @@ def verify_zip(path, checkpoint=lambda: None, *, schema=SCHEMA):
         return manifest
 
 
-def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None, schema=SCHEMA):
+def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint=lambda: None):
     """Only the current run's approved rows and referenced files cross this boundary."""
     folder.mkdir(parents=True, exist_ok=True)
     stamp = timestamp()[:26].replace(":", "").replace(".", "-")
-    prefix = "Glaucoma" if schema == GLAUCOMA_SCHEMA else "Retina"
-    name = f"{prefix}-{'DEMO-' if demo else ''}{stamp}"
+    name = f"Retina-{'DEMO-' if demo else ''}{stamp}"
     files, summaries = {}, []
-    manifest = {"format": schema, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
+    manifest = {"format": SCHEMA, "demo": demo, "created_at": timestamp(), "sdk": sdk_version,
                 "scope": "ophthalmology-outpatient-all-available", "selected": sorted(selected),
                 "patients": summaries, "files": files}
     with tempfile.TemporaryDirectory(dir=folder) as work:
@@ -261,10 +225,8 @@ def export_zip(folder: Path, root: Path, patients, selected, *, demo, checkpoint
                         raise ValueError("附件所屬個案不符")
                     z.write(root / target, target)
                     files[target] = {"size": asset["size"], "sha256": asset["sha256"]}
-            if schema == GLAUCOMA_SCHEMA:
-                manifest["selected"] = filtered(manifest["selected"], export=True)
             z.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
-        verify_zip(partial, checkpoint, schema=schema)
+        verify_zip(partial, checkpoint)
         # Multiple exports can share a clock tick. Publish only a verified ZIP
         # and never replace another writer's file. POSIX rename would overwrite.
         publish = os.rename if os.name == "nt" else os.link

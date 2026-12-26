@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import sqlite3
-import threading
 import uuid
 from collections import defaultdict
 from contextlib import closing, contextmanager
@@ -182,25 +181,12 @@ def _join(previous, current, *, partial=False):
 
 class RetinaLibrary:
     def __init__(self, folder):
-        self.folder = Path(folder) if folder is not None else None
-        self.path = self.folder / "retina.sqlite3" if self.folder is not None else None
+        self.folder = Path(folder)
+        self.path = self.folder / "retina.sqlite3"
         self.performance = None
-        if self.path is None:
-            # The joint preview never writes a second copy of the archive to disk.
-            self._lock = threading.RLock()
-            self._memory = sqlite3.connect(":memory:", check_same_thread=False)
-
-    def close(self):
-        if self.path is None:
-            with self._lock:
-                self._memory.close()
 
     @contextmanager
     def _connection(self, write):
-        if self.path is None:
-            with self._lock, self._memory:
-                yield self._memory
-            return
         if write:
             self.folder.mkdir(parents=True, exist_ok=True)
         elif not self.path.exists():

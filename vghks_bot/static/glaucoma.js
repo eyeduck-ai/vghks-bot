@@ -53,7 +53,7 @@
   const api = (name, fields={}) => request("/analysis/glaucoma/" + name, fields);
   const capture = GlaucomaCapture.create({
     api,trigger:$("#g-capture"),status:$("#g-capture-status"),render,open:openCapture,
-    reloadOnClose:()=>{pending=true;},temporary:()=>!!config.retina_count,
+    reloadOnClose:()=>{pending=true;},
     current:snapshot=>course===snapshot && snapshot.mrn===current && people.has(current) &&
       (!embedded || window.frameElement?.isConnected)
   });
@@ -820,7 +820,7 @@
     const valid = ()=>source.open && ticket===modalTicket && mrn===current && people.has(mrn) &&
       snapshot===course && (!embedded || window.frameElement?.isConnected);
     editor = GlaucomaEvents.editor(body,{
-      item,course,today:config.today,temporary:!!config.retina_count,drafts:view.eventDrafts,
+      item,course,today:config.today,drafts:view.eventDrafts,
       close:()=>source.close(),
       async submit(change,version) {
         if (!valid()) throw new Error("病人或病程已切換，請重新核對。");
@@ -839,7 +839,7 @@
         const status = $("#g-saved");
         status.hidden = false;
         const message = change.type==="delete" ? "已刪除手動紀錄" : "已儲存 "+change.date+" 的手動紀錄";
-        status.textContent = message+(config.retina_count ? "（僅限本次檢閱）" : "");
+        status.textContent = message;
         if (change.date && view.mode==="timeline" && !rowCache.has(change.date))
           status.textContent += "。目前篩選未顯示該日，可從「手動紀錄」查看。";
       }

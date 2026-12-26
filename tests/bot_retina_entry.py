@@ -679,6 +679,7 @@ def check_startup(page, iframe, queue):
         if update.get("read_only"):
             expect(frame.locator("#r-handoff")).to_be_disabled()
             expect(frame.locator("#r-rows input[data-handoff-mrn]")).to_be_disabled()
+            expect(frame.get_by_role("button", name="數據擷取", exact=True)).to_have_count(0)
         patient(frame, SECOND).click()
         page.unroute(path, override)
         assert queue.calls == calls

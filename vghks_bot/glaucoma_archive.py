@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import re
-from contextlib import ExitStack
+import sys
+from contextlib import ExitStack, closing
 from pathlib import Path
 from threading import RLock
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
@@ -270,3 +271,24 @@ class GlaucomaArchive:
                 return data.content, mime
             except _INVALID as exc:
                 raise ValueError("附件校驗失敗。") from exc
+
+
+def main():
+    """Validate an existing v1 archive locally without exposing its contents."""
+    args = sys.argv[1:]
+    if len(args) != 2 or args[0] != "--verify":
+        # Do not echo unknown arguments, which may contain patient identifiers.
+        print("用法為 python -m vghks_bot.glaucoma_archive --verify <ZIP>", file=sys.stderr)
+        return 2
+    try:
+        with closing(GlaucomaArchive(args[1])) as archive:
+            count = len(archive.members)
+    except Exception:
+        print("青光眼資料包驗證失敗。", file=sys.stderr)
+        return 1
+    print(f"青光眼資料包驗證通過，共 {count} 人。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

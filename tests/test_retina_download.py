@@ -5,6 +5,7 @@ import json
 import shutil
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import date
@@ -20,7 +21,7 @@ from vghks_sdk.models import BinaryAsset, PdfAttachmentRef, SoapRecord
 
 from tools.retina_downloader import DEMO_MRNS, patient_list
 from vghks_bot.retina_download import demo
-from vghks_bot.retina_download.archive import filtered, verify_zip
+from vghks_bot.retina_download.archive import export_zip, filtered, verify_zip
 from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_download.portal import SkipPatient, connect
 from vghks_bot.retina_download.server import Server
@@ -191,6 +192,33 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(row["status"], "partial")
             self.assertEqual(len(row["issues"]), 6)
             self.assertTrue(all(i["code"] == "NO_DOWNLOADABLE_ATTACHMENT" for i in row["issues"]))
+
+    def test_simultaneous_exports_keep_existing_zip_and_each_other(self):
+        def export(batch):
+            patients = [{"mrn": str(batch * 10 + n), "status": "skipped", "issues": [],
+                         "counts": {}, "files": [], "date_range": []} for n in range(1, 5)]
+            return export_zip(self.folder, self.folder, patients, [], demo=False)
+
+        with patch("vghks_bot.retina_download.archive.timestamp", return_value="2026-01-02T03:04:05.000000+08:00"):
+            original = self.folder / "Retina-2026-01-02T030405-000000.zip"
+            original.write_bytes(b"existing")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                paths = list(pool.map(export, range(3)))
+            self.assertEqual(original.read_bytes(), b"existing")
+            self.assertEqual(len(set(paths)), 3)
+            for batch, path in enumerate(paths):
+                rows = verify_zip(path)["patients"]
+                self.assertEqual([r["mrn"] for r in rows], [str(batch * 10 + n) for n in range(1, 5)])
+
+    def test_fixed_cohort_rejects_interactive_roster_changes(self):
+        job = Job(self.folder, DEMO_MRNS, connector=demo.connect)
+        with self.assertRaises(ValueError):
+            job.action("roster", {"mrns": "11 22 33 44"})
+        self.assertEqual(job.mrns, DEMO_MRNS)
+        self.assertEqual(job.state["phase"], "idle")
+        with Server(job) as server:
+            self.assertNotIn(b'id="roster"', server.panel)
+            self.assertIn(b'data-count="reviews"', server.panel)
 
     def test_nonclinical_fields(self):
         data = {"subjective": "s/p IVI-E2", "nested": [{"HID": "one", "password": "two",

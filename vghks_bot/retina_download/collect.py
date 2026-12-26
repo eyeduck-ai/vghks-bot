@@ -21,15 +21,7 @@ from ..ophthalmic_orders import is_eye_visit
 from ..settings import today
 from ..soap_data import snapshot
 from ..tool_policy import CACHE
-from .archive import (
-    GLAUCOMA_SCHEMA,
-    SCHEMA,
-    checkpoints,
-    digest,
-    filtered,
-    valid_glaucoma_roster,
-    visit_key,
-)
+from .archive import checkpoints, digest, filtered, visit_key
 from .orders import (
     automatic,
     collect_orders,
@@ -118,7 +110,6 @@ class Patient:
                  dedicated=None, member=None):
         self.controller, self.sdk, self.store = controller, sdk, store
         self.slot, self.mrn = slot, mrn
-        self.glaucoma = getattr(controller, "glaucoma", False)
         self.period = period
         self.resources, self.dedicated = resources, dedicated
         self.member = member if member and member.get("mrn") == mrn else {}
@@ -129,9 +120,8 @@ class Patient:
         self.cases = []
         self.orders = []
         self.skipped = False
-        self.payload = {"mrn": mrn, "visits": [], "orders": [], "surgery": None, "numeric_history": None}
-        if not self.glaucoma:
-            self.payload["reviews"] = None
+        self.payload = {"mrn": mrn, "visits": [], "orders": [], "surgery": None,
+                        "numeric_history": None, "reviews": None}
 
     def progress(self, **changes):
         self.controller.update(self.slot, **changes)
@@ -154,28 +144,7 @@ class Patient:
         return True
 
     def _checkpoint(self, kind, key, binary):
-        """Bind the movable research roster to the MRN, never its display position."""
-        if self.glaucoma:
-            visit = kind in {"soap", "numeric"}
-            day = today().isoformat()
-            past = bool(visit and key[3] and key[3] < day)
-            # The branch key contains the verified reference, effective date and status.
-            same_day_report = kind in {"study", "report", "detail"} and key[1] == day
-            # A snapshot taken during today's clinic cannot become a permanent
-            # historical result just because the user returns tomorrow.
-            identity = digest([self.mrn, kind, key, past, same_day_report])
-            if binary or past:
-                value = self.store.get(identity, max_days=None)
-                if value is not None and binary:
-                    value = self.store.for_slot(self.slot, value)
-                elif value is not None and value.get("status") != "available":
-                    value = None
-                return identity, value
-            if (visit or same_day_report or kind in {"history", "order_history"}
-                    or (kind == "case_orders" and key[3] == day)):
-                return identity, self.store.get(identity, max_seconds=CACHE.today_seconds)
-        else:
-            identity = digest([self.slot, self.mrn, kind, key])
+        identity = digest([self.slot, self.mrn, kind, key])
         historical = (kind in {"soap", "numeric", "case_orders"}
                       and key[3] and key[3] < (today() - timedelta(days=CACHE.order_history_days)).isoformat())
         ttl = CACHE.order_history_days if historical or kind in {"study", "report", "detail"} else 0
@@ -270,7 +239,7 @@ class Patient:
         # switch between the index and downloading the standard three exams.
         visits = self.scan()
         selected = {row["name"] for row in self.orders
-                    if default_selected(row["name"], glaucoma=self.glaucoma)}
+                    if default_selected(row["name"])}
         self._download(selected, visits)
 
     def download(self, selected):
@@ -289,8 +258,8 @@ class Patient:
         operations = self.payload["surgery"]["records"]
         self.progress(surgeries=len(operations))
         injection_days = {iso_day(r["surgery_date"]) for r in operations
-                          if not self.glaucoma and r["category"] == "ivi_candidate"}
-        candidates = {o["case_no"] for o in self.orders if automatic(o["name"], glaucoma=self.glaucoma)}
+                          if r["category"] == "ivi_candidate"}
+        candidates = {o["case_no"] for o in self.orders if automatic(o["name"])}
         counts = {"soap": 0, "numeric": 0}
         for index, old in enumerate(self.cases, 1):
             case = current[old.identity]
@@ -313,21 +282,19 @@ class Patient:
             self.payload["visits"].append(row)
         scoped = [o for o in self.orders if self.in_range(o["execution_date"] or o["order_date"])]
         self.payload["orders"] = collect_orders(self, scoped, selected)
-        if self.period and not self.glaucoma:
+        if self.period:
             for o in self.orders:
                 if automatic(o["name"]) and not self.in_range(o["execution_date"] or o["order_date"]):
                     self.payload["orders"].append({**{k: v for k, v in o.items() if k != "_links"},
                                                    "selection": "history", "attachments": []})
         for row in self.payload["orders"]:
             if (row["selection"] == "selected" and row["report_status"] in {"ready", "no_data"}
-                    and (not self.glaucoma or default_selected(row["name"], glaucoma=True))
                     and not row["attachments"]):
                 row["issues"].append("NO_DOWNLOADABLE_ATTACHMENT")
                 self.issue("missing_attachment", row["id"], "NO_DOWNLOADABLE_ATTACHMENT")
-        if not self.glaucoma:
-            self.progress(status="讀取審查紀錄")
-            self.payload["reviews"] = collect_reviews(self)
-            self.progress(reviews=len(self.payload["reviews"]["records"]))
+        self.progress(status="讀取審查紀錄")
+        self.payload["reviews"] = collect_reviews(self)
+        self.progress(reviews=len(self.payload["reviews"]["records"]))
         self.progress(status="有缺漏" if self.issues else "已讀取")
 
     def run(self, operation, *args):
@@ -358,15 +325,8 @@ class Patient:
 
 
 def collect(controller, sdk, account):
-    glaucoma = getattr(controller, "glaucoma", False)
-    schema = GLAUCOMA_SCHEMA if glaucoma else SCHEMA
-    if glaucoma:
-        if not valid_glaucoma_roster(controller.mrns, demo=controller.demo):
-            raise ValueError("青光眼病人清單不符")
-        if controller.demo:
-            account = ("demo-v2", account)
     require_ready(sdk.auth.check(only=("prq",)))
-    with checkpoints(controller.folder, account, schema=schema) as store:
+    with checkpoints(controller.folder, account) as store:
         patients = [Patient(controller, sdk, store, i, mrn)
                     for i, mrn in enumerate(controller.mrns, 1)]
         for patient in patients:
@@ -376,8 +336,8 @@ def collect(controller, sdk, account):
         names = {}
         counts = Counter(names.setdefault(selection_key(o["name"]), o["name"])
                          for p in patients if not p.skipped for o in p.orders
-                         if not automatic(o["name"], glaucoma=glaucoma))
-        options = [{"name": n, "count": counts[n], "selected": default_selected(n, glaucoma=glaucoma)}
+                         if not automatic(o["name"]))
+        options = [{"name": n, "count": counts[n], "selected": default_selected(n)}
                    for n in counts]
         options.sort(key=lambda o: (not o["selected"], o["name"]))
         selected = controller.choose(options)

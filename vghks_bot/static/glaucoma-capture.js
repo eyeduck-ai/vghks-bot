@@ -22,7 +22,7 @@ window.GlaucomaCapture = (() => {
     node.type = "button"; node.onclick = run;
     return node;
   }
-  function create({api,trigger,status,current,render,open,reloadOnClose,temporary}) {
+  function create({api,trigger,status,current,render,open,reloadOnClose}) {
     let session, busy, paused = false, reviewing, clock;
     const live = s => s && s === session && current(s.course);
     function update() {
@@ -123,7 +123,6 @@ window.GlaucomaCapture = (() => {
       const first = s.items.findIndex(item=>item.key===keyFor(report,file));
       if (first<0) return;
       const editor = reviewDialog({dialog,items:s.items,first,metric,asset,api,course:s.course,reloadOnClose,
-        temporary:temporary(),
         drafts:s.view.captureDrafts ??= new Map(), valid:()=>live(s) && dialog.open,
         waiting:task=>busy===task || (s.active && !paused && missing(task) && !s.failed.has(task.key)),
         changed:()=>{render(); update();}});
@@ -134,7 +133,7 @@ window.GlaucomaCapture = (() => {
       !!(session?.course.ocr?.enabled || file.capture)};
   }
 
-  function reviewDialog({dialog,items,first,metric,asset,api,course,drafts,valid,waiting,changed,reloadOnClose,temporary}) {
+  function reviewDialog({dialog,items,first,metric,asset,api,course,drafts,valid,waiting,changed,reloadOnClose}) {
     let task, page, total, img, panel, saving = false, request;
     const editable = !!course.ocr?.editable;
     const viewer = ClinicalImageViewer.create(dialog,{capture:true,blocked:()=>saving});
@@ -206,7 +205,7 @@ window.GlaucomaCapture = (() => {
         table.append(row);
       }
       const actions = el("div",null,"g-capture-actions");
-      const result = el("p",temporary ? "僅保留於本次檢閱。" : "","rt-sub");
+      const result = el("p","","rt-sub");
       result.setAttribute("role","status");
       const save = el("button","儲存本頁","rt-primary");
       save.type = "submit";
@@ -249,7 +248,7 @@ window.GlaucomaCapture = (() => {
           if (!draft.edits.size) drafts.delete(key);
           changed();
           draw();
-          panel.querySelector('[role="status"]').textContent = "已儲存本頁數據。"+(temporary ? "僅保留於本次檢閱。" : "");
+          panel.querySelector('[role="status"]').textContent = "已儲存本頁數據。";
         } catch (e) {
           if (!valid()) return;
           reloadOnClose();

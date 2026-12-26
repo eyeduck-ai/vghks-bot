@@ -89,8 +89,5 @@ class Handler(BaseHTTPRequestHandler):
             self.server.last_seen = time.monotonic()
             state = self.server.job.action(self.path.removeprefix("/api/"), data)
         except (ValueError, SDKError, TypeError, RecursionError):
-            message = ("請輸入 1 至 20 個不重複的病歷號，每個限 1 至 12 位數字。"
-                       if self.path == "/api/roster" and self.server.job.glaucoma else
-                       "請確認登入欄位、勾選內容和目前作業階段。")
-            return self.reply(400, {"error": message})
+            return self.reply(400, {"error": "請確認登入欄位、勾選內容和目前作業階段。"})
         self.reply(200, state)

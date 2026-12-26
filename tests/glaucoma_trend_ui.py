@@ -240,11 +240,11 @@ def verify_metrics(page):
 
 
 def verify_capture_queue(page):
-    """Drop superseded work and keep single-archive OCR opt-in, local and read-only."""
+    """Drop superseded work and respect the selected patient's pause and access state."""
     page.add_script_tag(path=STATIC / "clinical-ui.js")
     page.add_script_tag(path=STATIC / "glaucoma-capture.js")
     page.evaluate("""() => {
-      const make = (mrn,auto)=>({mrn,ocr:{enabled:true,auto,editable:false},dates:[{reports:[
+      const make = (mrn,enabled=true)=>({mrn,ocr:{enabled,auto:enabled,editable:enabled},dates:[{reports:[
         {kind:'vf',id:'vf',images:['a','b'].map(digest=>({digest,mime:'image/jpeg'}))},
         {kind:'oct',id:'oct',images:[{digest:'c',mime:'application/pdf',capture:{stale:true}}]},
         {kind:'oct',id:'prior',images:[{digest:'d',mime:'image/jpeg',capture:{status:'ok',
@@ -263,9 +263,10 @@ def verify_capture_queue(page):
           await new Promise(resolve=>{window.release=resolve;});
           return {capture:{status:'ok'}};
         },render:()=>published.push(calls.at(-1).slice(1))});
-      session.attach(make('first',true),{});
+      session.attach(make('first'),{});
       session.attach(null);
-      session.attach(make('second',false),{});
+      session.attach(make('second'),{capturePaused:true});
+      window.readOnly=()=>session.attach(make('readonly',false),{});
       window.start=()=>trigger.click();
       release();
     }""")
@@ -289,6 +290,8 @@ def verify_capture_queue(page):
     expect(clock).to_have_count(0)
     assert page.evaluate("published") == [["second", "a"], ["second", "b"], ["second", "c"]]
     assert page.evaluate("start(); chosen") == ["d", "RNFL"]
+    assert page.evaluate("chosen=null; readOnly(); start(); chosen") == ["d", "RNFL"]
+    assert page.evaluate("calls.length") == 4
 
 
 def verify_capture_pages(page):
@@ -310,9 +313,9 @@ def verify_capture_pages(page):
       const metrics=[original[0],original[2],{...original[1],verified:true}];
       const file={digest:"sim",mime:"application/pdf",capture:{version:"v1",page_count:2,original,metrics}};
       const report={date:"2026-01-04",kind:"vf",id:"synthetic",images:[file]};
-      const course={mrn:"sim",dates:[{reports:[report]}],ocr:{enabled:true,auto:false,editable:true}};
+      const course={mrn:"sim",dates:[{reports:[report]}],ocr:{enabled:true,auto:true,editable:true}};
       const subject=GlaucomaCapture.create({trigger:document.createElement('button'),status:document.createElement('span'),
-        current:()=>true,temporary:()=>true,render:()=>{},reloadOnClose:()=>{},
+        current:()=>true,render:()=>{},reloadOnClose:()=>{},
         api:async (action,values)=>{
           window.lastSave={action,...values};
           return {capture:{...file.capture,version:"v2",metrics:[original[0],...values.metrics]}};
@@ -337,7 +340,7 @@ def verify_capture_pages(page):
     page.get_by_label("OS Fovea").fill("off")
     page.get_by_label("OD Fovea").fill("＜ ０")
     page.get_by_text("儲存本頁").click()
-    expect(page.locator(".g-capture-panel [role=status]")).to_contain_text("僅保留於本次檢閱")
+    expect(page.locator(".g-capture-panel [role=status]")).to_have_text("已儲存本頁數據。")
     save = page.evaluate("lastSave")
     assert save["action"] == "verify" and save["version"] == "v1" and save["page"] == 2
     assert save["metrics"] == [

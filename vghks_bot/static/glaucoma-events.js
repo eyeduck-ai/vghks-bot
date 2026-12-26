@@ -32,7 +32,7 @@ window.GlaucomaEvents = (() => {
     if (item.drug) body.append(node("div","",GlaucomaTrend.rxTitle(item,String,false)));
     if (item.detail) body.append(node("pre","",item.detail));
   }
-  function editor(body,{item,course,today,temporary,drafts,submit,close}) {
+  function editor(body,{item,course,today,drafts,submit,close}) {
     const key = item?.id || "new", draft = drafts.get(key);
     const version = draft?.version ?? course.manual_version;
     const initial = draft?.data || item || {};
@@ -69,8 +69,6 @@ window.GlaucomaEvents = (() => {
     fields.first.value = initial.mechanisms?.[0] || "other";
     fields.second.value = initial.mechanisms?.[1] || "";
     $("[data-delete]").hidden = !editing;
-    $(".g-event-hint").textContent = temporary ?
-      "單機補登僅保留到結束程式，原始 ZIP 不變。" : "手動紀錄儲存在本機此帳號，原始病歷不變。";
     const medication = ()=>fields.type.value==="medication";
     const known = ()=>catalog.get(fields.drug.value.trim().toLowerCase());
     let customOral = fields.oral.checked && !known(), previousEye = fields.eye.value;
