@@ -1,14 +1,15 @@
 "use strict";
 
 window.CataractBiometryReview = (() => {
-  const labels = {biometry: "眼科生物測量", iol: "水晶體度數結果", all: "全部"};
+  const labels = {biometry: "眼科生物測量", iol: "水晶體度數結果", all: "生物測量＋水晶體度數表"};
   const eyes = ["OD", "OS"];
   const measurements = [
     ["AL 眼軸長", "al"], ["ACD 前房深度", "acd"], ["LT 水晶體厚度", "lt"],
-    ["CCT 中央角膜厚度", "cct"], ["WTW 角膜水平直徑", "wtw"], ["瞳孔直徑", "pupil"],
-    ["平均角膜屈光度", "mean_k"], ["角膜散光", "corneal_astigmatism"], ["散光軸度", "corneal_astigmatism_axis"],
+    ["WTW 角膜水平直徑", "wtw"], ["平均角膜屈光度", "mean_k"],
+    ["散光度數", "corneal_astigmatism"], ["散光軸度", "corneal_astigmatism_axis"],
     ...["k1", "k2", "tk1", "tk2"].flatMap(key => [
-      [`${key.toUpperCase()} 屈光度`, key, "power"], [`${key.toUpperCase()} 軸度`, key, "axis"]])];
+      [`${key.toUpperCase()} 屈光度`, key, "power"], [`${key.toUpperCase()} 軸度`, key, "axis"]]),
+    ["CCT 中央角膜厚度", "cct"], ["瞳孔直徑", "pupil"]];
   const measurementKeys = new Set(measurements.flatMap(([, ...path]) => [path[0], path.join("_")]));
   const rowFields = [["水晶體度數", "iol_power", "D"], ["預測屈光度", "predicted_refraction", "D"],
     ["散光水晶體度數", "toric_power", "D"], ["軸度", "axis", "°"]];
@@ -47,7 +48,8 @@ window.CataractBiometryReview = (() => {
         const result = path.reduce((parent, key) => parent?.[key], data.eyes[eye]) || {};
         const evidence = doc.review?.eyes?.[eye]?.[path.join("_")];
         return field(["eyes", eye, ...path], `${eye} ${label}`, result.value ?? result.candidate_value,
-          {unit: units[result.unit] || result.unit || "", page: evidence?.pages?.[0], warning: measurementWarning(result, evidence)});
+          {unit: units[result.unit] || result.unit || "", page: evidence?.pages?.[0], bbox: evidence?.bbox,
+            warning: measurementWarning(result, evidence)});
       })}));
     const tables = !has(capture, "iol") ? [] : (data.iol_calculations || []).map((table, index) => {
       const path = ["iol_calculations", index];
@@ -70,6 +72,15 @@ window.CataractBiometryReview = (() => {
           unit, warning: (row.flags || []).includes(`${key}_unreadable`) ? "來源數值無法辨識" :
             key === "axis" && (row.flags || []).includes("axis_out_of_range") ? "來源軸度超出解析範圍" : ""
         }))}));
+      const evidence = doc.review?.iol_calculations?.[index];
+      const source = evidence?.table_id === table.table_id && evidence?.page_number === table.page_number ? evidence : null;
+      function locate(item, region) {
+        item.page = table.page_number;
+        item.bbox = region?.bbox;
+      }
+      general.forEach(item => locate(item, source));
+      constants.forEach((item, i) => locate(item, source?.constants?.[i]));
+      rows.forEach(({items}, i) => items.forEach(item => locate(item, source?.rows?.[i])));
       return {table, general, constants, rows};
     });
     return {doc, bio, tables, items: [...bio.flatMap(row => row.items), ...tables.flatMap(table =>
@@ -122,13 +133,9 @@ window.CataractBiometryReview = (() => {
       return draft.get(index);
     });
     const baseId = `biometry-review-${++nextId}`;
-    let index = -1, view = kinds[0], pageSelect, recoveryIndex = -1;
+    let index = -1, view = kinds[0], recoveryIndex = -1;
     const element = el("section", undefined, "cataract-biometry-review");
     element.setAttribute("aria-label", "核對擷取結果");
-    const head = el("div", undefined, "cataract-biometry-review-head");
-    const header = el("div", undefined, "cataract-biometry-review-title");
-    const heading = el("h3", "核對擷取結果");
-    const source = el("div", undefined, "cataract-biometry-review-source");
     const tabs = el("div", undefined, "cataract-biometry-review-tabs");
     tabs.setAttribute("role", "group");
     tabs.setAttribute("aria-label", "核對資料類型");
@@ -137,10 +144,6 @@ window.CataractBiometryReview = (() => {
     body.setAttribute("role", "region");
     body.setAttribute("aria-label", "擷取資料欄位");
     const footer = el("footer", undefined, "cataract-biometry-review-footer");
-    const confirm = el("input");
-    confirm.type = "checkbox";
-    const confirmLabel = el("label", undefined, "check-label");
-    confirmLabel.append(confirm, el("span", "已核對這份文件的擷取資料"));
     const options = el("select");
     options.setAttribute("aria-label", "JSON 輸出範圍");
     for (const kind of capture === "all" ? ["all", ...kinds] : kinds) {
@@ -149,7 +152,8 @@ window.CataractBiometryReview = (() => {
       options.append(option);
     }
     options.value = capture;
-    const copy = button("複製 JSON", () => void exportResult(true), "quiet-button");
+    options.addEventListener("change", updateFooter);
+    const copy = button("複製 JSON", () => void exportResult(true), "primary");
     const save = button("下載 JSON", () => void exportResult(false), "quiet-button");
     const controls = el("div", undefined, "cataract-biometry-review-actions");
     controls.append(options, copy, save);
@@ -159,30 +163,27 @@ window.CataractBiometryReview = (() => {
     storage.setAttribute("role", "status");
     const recovery = button("重試儲存", recoverDraft, "quiet-button");
     recovery.hidden = storage.hidden = true;
-    footer.append(confirmLabel, controls, status, storage, recovery);
-    header.append(heading);
-    head.append(header, source);
-    element.append(head, tabs, body, footer);
+    footer.append(controls, status, storage, recovery);
+    element.append(tabs, body, footer);
 
-    const available = record => !!record?.items.some(item => item.value != null || item.warning);
-    const reviewable = records.reduce((count, record) => count + Number(available(record)), 0);
-    const unavailable = records.length - reviewable;
+    const available = (record, category = capture) => !!record?.items.some(item =>
+      has(category, item.kind) && (item.value != null || item.warning));
+    const included = (record, i) => available(record, options.value) || record.items.some(item =>
+      has(options.value, item.kind) && states[i].edits.get(item.key)?.value != null);
     const valueOf = (state, item) => state.edits.has(item.key) ? state.edits.get(item.key).value : item.value;
     const labelText = item => [item.label, item.unit && `(${item.unit})`].filter(Boolean).join(" ");
     const pageLabel = page => `第 ${page} 頁`;
     const blocked = state => ["changed", "conflict"].includes(state?.storage);
 
     function updateFooter() {
-      const state = states[index];
-      const invalid = state && [...state.edits.values()].some(edit => edit.value === undefined);
-      const checked = states.filter((state, position) => available(records[position]) && state.confirmed).length;
-      confirm.disabled = readonly || !available(records[index]) || invalid || blocked(state);
-      confirm.checked = Boolean(state?.confirmed);
-      options.disabled = !reviewable || options.options.length <= 1;
+      const invalid = states.findIndex(state => [...state.edits.values()].some(edit => edit.value === undefined));
+      const count = records.filter(included).length;
+      options.disabled = options.options.length <= 1;
       const unsaved = states.findIndex(state => state.storage && state.storage !== "saved");
-      copy.disabled = save.disabled = !reviewable || checked !== reviewable || unsaved >= 0;
-      const message = invalid ? "修正格式有誤的數值後即可確認。" : reviewable
-        ? `已核對 ${checked} / ${reviewable} 份文件${unavailable ? ` · ${unavailable} 份無擷取資料` : ""}` : "沒有可核對的擷取資料。";
+      copy.disabled = save.disabled = !count || invalid >= 0 || unsaved >= 0;
+      const message = invalid >= 0 ? `請修正第 ${invalid + 1} 份文件的數值格式。` : count
+        ? `輸出 ${count} 份${count < records.length ? `，略過 ${records.length - count} 份無此資料的文件` : ""}`
+        : "所選範圍沒有可輸出的資料。";
       if (status.textContent !== message) status.textContent = message;
       recoveryIndex = unsaved >= 0 ? unsaved : index;
       const pending = states[recoveryIndex];
@@ -222,20 +223,15 @@ window.CataractBiometryReview = (() => {
       if (current()) refresh();
     }
 
-    function goToPage(page) {
-      if (!current() || !Number.isSafeInteger(page) || page < 1) return;
-      if (pageSelect && [...pageSelect.options].some(item => item.value === String(page))) pageSelect.value = String(page);
-      onPageChange(page);
-    }
-
     function pageButton(page) {
-      return button(pageLabel(page), () => goToPage(page), "cataract-biometry-review-page quiet-button");
+      return button(pageLabel(page), () => current() && onPageChange(page), "cataract-biometry-review-page quiet-button");
     }
 
     function inputFor(item, state, {compact = false, label = labelText(item)} = {}) {
       const box = el("div", undefined, "cataract-biometry-review-field");
       const input = el(item.choices ? "select" : "input");
-      input.disabled = readonly || blocked(state);
+      if (item.choices) input.disabled = readonly || blocked(state);
+      else input.readOnly = readonly || blocked(state);
       const raw = state.edits.get(item.key)?.raw ?? String(item.value ?? "");
       const warning = el("span", undefined, "cataract-biometry-review-warning");
       warning.id = `${baseId}-${item.key.replaceAll(".", "-")}-warning`;
@@ -254,7 +250,11 @@ window.CataractBiometryReview = (() => {
       input.value = raw;
       if (!compact) box.append(el("span", label, "cataract-biometry-review-label"));
       box.append(input, warning);
-      if (item.page) box.append(pageButton(item.page));
+      const locate = () => {
+        if (current()) onPageChange(item.page, item.bbox, item.page ? item.label : "無來源頁碼");
+      };
+      input.addEventListener("focus", locate);
+      input.addEventListener("click", locate);
       function renderWarning() {
         const edit = state.edits.get(item.key);
         const invalid = edit && edit.value === undefined;
@@ -267,7 +267,7 @@ window.CataractBiometryReview = (() => {
         if (invalid) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
       }
       function edit() {
-        if (!current() || input.disabled || blocked(state)) return;
+        if (!current() || input.disabled || input.readOnly || blocked(state)) return;
         const value = item.type === "number" ? finiteValue(input.value) : input.value.trim() || null;
         if (value === item.value) state.edits.delete(item.key);
         else state.edits.set(item.key, {raw: input.value, value});
@@ -284,7 +284,8 @@ window.CataractBiometryReview = (() => {
       if (!record.bio.length) return el("p", "這份文件沒有眼科生物測量結果。", "small muted");
       const table = el("table", undefined, "cataract-biometry-review-measurements");
       const head = el("thead"), header = el("tr"), rows = el("tbody");
-      for (const label of ["測量項目", ...eyes]) {
+      table.append(el("caption", "雙眼生物測量", "sr-only"));
+      for (const label of ["測量項目", "右眼 OD", "左眼 OS"]) {
         const cell = el("th", label);
         cell.scope = "col";
         header.append(cell);
@@ -342,7 +343,7 @@ window.CataractBiometryReview = (() => {
 
     function renderFields() {
       const record = records[index];
-      for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.kind === view));
+      for (const tab of tabs.children) if (tab.dataset.kind) tab.setAttribute("aria-pressed", String(tab.dataset.kind === view));
       body.scrollTop = 0;
       if (!available(record)) {
         body.replaceChildren(el("p", record?.doc.error || "這份文件沒有可用的擷取資料。", "small muted"));
@@ -354,24 +355,7 @@ window.CataractBiometryReview = (() => {
     function setDocument(next) {
       if (!Number.isSafeInteger(next) || next < 0 || next >= records.length || next === index) return;
       index = next;
-      const doc = records[index].doc;
-      pageSelect = null;
-      source.replaceChildren();
-      const title = [doc.date, doc.label].filter(Boolean).join(" · ");
-      if (title) source.append(el("p", title, "small muted"));
-      const pages = doc.data?.metadata?.selected_pages || doc.pages || [];
-      if (pages.length === 1) source.append(pageButton(pages[0]));
-      if (pages.length > 1) {
-        pageSelect = el("select");
-        pageSelect.setAttribute("aria-label", "來源頁碼");
-        for (const page of pages) {
-          const option = el("option", pageLabel(page));
-          option.value = String(page);
-          pageSelect.append(option);
-        }
-        pageSelect.addEventListener("change", () => goToPage(Number(pageSelect.value)));
-        source.append(pageSelect);
-      }
+      if (!available(records[index], view)) view = kinds.find(kind => available(records[index], kind)) || kinds[0];
       refresh();
     }
 
@@ -380,18 +364,23 @@ window.CataractBiometryReview = (() => {
       updateFooter();
     }
 
+    function switchView(kind) {
+      if (!current() || view === kind) return;
+      view = kind;
+      renderFields();
+      // Clear any highlight from the other tab before the user selects a field.
+      const record = records[index];
+      const page = kind === "iol" ? record?.tables[0]?.table.page_number :
+        record?.items.find(item => item.kind === kind && item.page)?.page;
+      onPageChange(page);
+    }
+
     for (const kind of kinds) {
-      const tab = button(labels[kind], () => {view = kind; renderFields();}, "quiet-button");
+      const tab = button(labels[kind], () => switchView(kind), "quiet-button");
       tab.dataset.kind = kind;
       tabs.append(tab);
     }
-    tabs.hidden = kinds.length <= 1;
-    confirm.addEventListener("change", () => {
-      if (current() && !confirm.disabled && states[index]) {
-        states[index].confirmed = confirm.checked;
-        draftChanged(index);
-      }
-    });
+    if (kinds.length === 1) tabs.replaceChildren(el("h2", labels[kinds[0]]));
 
     function reviewedDocument(record, position, category) {
       const {doc} = record, state = states[position];
@@ -415,10 +404,10 @@ window.CataractBiometryReview = (() => {
       updateFooter();
       if (copy.disabled) return;
       const category = options.value;
-      const omitted = records.filter(record => !available(record)).map(({doc}) => ({
+      const omitted = records.filter((record, i) => !included(record, i)).map(({doc}) => ({
         id: doc.id, date: doc.date, label: doc.label, pages: doc.pages, error: doc.error || "無擷取資料。"
       }));
-      const documents = records.flatMap((record, position) => available(record) && states[position].confirmed
+      const documents = records.flatMap((record, position) => included(record, position)
         ? [reviewedDocument(record, position, category)] : []);
       const json = JSON.stringify(window.CataractBiometryExchange.exportResult(result, documents, category, omitted), null, 2);
       if (!toClipboard) {
@@ -436,7 +425,7 @@ window.CataractBiometryReview = (() => {
 
     if (records.length) setDocument(Number.isSafeInteger(documentIndex) && records[documentIndex] ? documentIndex : 0);
     else refresh();
-    return {element, header, setDocument, refresh};
+    return {element, setDocument, refresh};
   }
 
   return {create, labels};

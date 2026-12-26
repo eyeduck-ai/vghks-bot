@@ -22,17 +22,11 @@ window.CataractUI = (() => {
   }
 
   function mountBiometryWorkspace(workspace) {
-    const layout = $("#cataractLayout"), area = $("#analysisResults");
-    const x = window.scrollX, y = window.scrollY;
-    area.append(workspace);
-    layout.classList.add("cataract-batch-open");
-    window.scrollTo?.(0, 0);
+    $("#analysisResults").append(workspace);
+    workspace.showModal();
     return () => {
+      if (workspace.open) workspace.close();
       workspace.remove();
-      layout.classList.remove("cataract-batch-open");
-      currentUI?.orderExtraction?.refreshReview();
-      currentUI?.scans?.refreshBiometryReview();
-      window.scrollTo?.(x, y);
     };
   }
 
@@ -777,7 +771,7 @@ window.CataractUI = (() => {
     return box;
   }
 
-  function createPdfExtraction(biometry, doc, viewer) {
+  function createPdfExtraction(biometry, doc) {
     const element = el("div", undefined, "cataract-pdf-extraction");
     const extract = button("擷取PDF", run, "quiet attachment-control");
     const category = el("select");
@@ -795,14 +789,11 @@ window.CataractUI = (() => {
     status.setAttribute("role", "status");
     const retry = button("重讀核對結果", () => biometry.reloadDocument(doc), "quiet-button");
     retry.hidden = true;
-    const panel = el("aside", undefined, "cataract-inline-review");
-    const review = button("檢核結果", () => setReviewOpen(true), "quiet-button");
-    const close = button("收合", () => {setReviewOpen(false); review.focus();}, "quiet-button");
-    close.setAttribute("aria-label", "收合擷取結果");
-    panel.hidden = review.hidden = true;
+    const review = button("查看核對結果", () => biometry.openDocument(job.result), "quiet-button");
+    review.hidden = true;
     const selected = new Set();
     let file = null, job = {}, loading = false, pageError = "", startError = "", disposed = false;
-    let unsubscribe, editor = null, reviewedJob = "";
+    let unsubscribe;
 
     function checkbox(text, ariaLabel, update) {
       const label = el("label", undefined, "check-label");
@@ -824,43 +815,13 @@ window.CataractUI = (() => {
     group.append(el("legend", "擷取頁碼", "sr-only"), wholeLabel, numbers);
     element.append(extract, categoryLabel, group, review, retry, status);
 
-    function setReviewOpen(open) {
-      panel.hidden = !open;
-      review.hidden = !reviewedJob || open;
-    }
-
-    function renderReview() {
-      const documents = job.result?.documents;
-      const index = documents?.findIndex(row => row.id === doc.id && row.digest === doc.digest) ?? -1;
-      if (index < 0 || !job.jobId) {
-        if (reviewedJob) panel.replaceChildren();
-        reviewedJob = "";
-        editor = null;
-        setReviewOpen(false);
-        return;
-      }
-      if (reviewedJob === job.jobId || !window.CataractBiometryReview) return;
-      const jobId = reviewedJob = job.jobId;
-      const navigate = page => {
-        if (disposed || reviewedJob !== jobId || !viewer?.isConnected || !Number.isSafeInteger(page) || page < 1) return;
-        const url = ClinicalUI.pdfURL(viewer.src, page);
-        if (viewer.src !== url) viewer.src = url;
-      };
-      editor = window.CataractBiometryReview.create({result:job.result, ...biometry.reviewOptions(job.result),
-        documentIndex:index, current:() => !disposed && element.isConnected && reviewedJob === jobId,
-        onPageChange:navigate});
-      editor.header.append(close);
-      panel.replaceChildren(editor.element);
-      setReviewOpen(true);
-      if (documents[index].pages?.length === 1) navigate(documents[index].pages[0]);
-    }
-
     function render() {
       group.hidden = !file;
       extract.textContent = pageError ? "重讀頁數" : "擷取PDF";
       extract.disabled = loading || !pageError && (!file || job.busy || !whole.checked && !selected.size);
       category.disabled = loading || job.busy;
-      renderReview();
+      review.hidden = !job.result?.documents.some(row => row.id === doc.id && row.digest === doc.digest);
+      review.disabled = !!job.busy;
       retry.hidden = !job.restoreError || job.restoring || !biometry.reloadDocument;
       const savedMessage = job.changed ? "原始 PDF 已變更，請重新擷取。" : job.restoreError ||
         (job.restoring ? "正在讀取本機核對結果…" : job.saved ? "已載入本機擷取與核對結果。" : "");
@@ -908,13 +869,12 @@ window.CataractUI = (() => {
       }
     }
 
-    return {element, panel,
+    return {element,
       activate() {
         unsubscribe = biometry.subscribeDocument(doc, next => {job = next; render();});
         void loadPages();
       },
-      refreshReview() {editor?.refresh();},
-      dispose() {disposed = true; unsubscribe?.(); element.remove(); panel.remove();}};
+      dispose() {disposed = true; unsubscribe?.(); element.remove();}};
   }
 
   function clearOrderExtraction() {
@@ -970,10 +930,9 @@ window.CataractUI = (() => {
         if (pacs) pacs.after(box); else area.prepend(box);
       }
       if (biometry && !currentUI.orderExtraction) {
-        const extraction = createPdfExtraction(biometry, {id:row.id, digest:selected.digest}, box.querySelector("iframe"));
+        const extraction = createPdfExtraction(biometry, {id:row.id, digest:selected.digest});
         currentUI.orderExtraction = {...extraction, id:row.id, biometry};
         box.prepend(extraction.element);
-        currentUI.workspace.append(extraction.panel);
         extraction.activate();
       }
       refitImagePreviews();

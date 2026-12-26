@@ -283,9 +283,8 @@ window.CataractScans = (() => {
         if (!pdf) viewer.alt = viewer.title;
         viewer.src = pdf ? ClinicalUI.pdfURL(url) : url;
         if (pdf && !readOnly && biometry) {
-          previewExtraction = window.CataractUI.createPdfExtraction(biometry, {id:row.id, digest:file.digest}, viewer);
+          previewExtraction = window.CataractUI.createPdfExtraction(biometry, {id:row.id, digest:file.digest});
           head.append(previewExtraction.element);
-          workspace.append(previewExtraction.panel);
         } else if (!pdf) {
           head.append(ClinicalUI.assetTools({url, asset:file, name:[row.date,label(row)].filter(Boolean).join(" "), image:viewer, compact:true}));
         }
@@ -316,7 +315,6 @@ window.CataractScans = (() => {
       list.replaceChildren();
     }
     return {element:page, activate, clear, syncControls, comparisonFailed, dismissBiometry:() => biometry?.dismiss?.(),
-      refreshBiometryReview:() => previewExtraction?.refreshReview(),
       updateSOAP:next => {workspace.firstElementChild.replaceWith(next);}};
   }
   return {create};

@@ -73,7 +73,7 @@ window.CataractBiometryExchange = (() => {
 
   function exportDocument({id, digest, date, label, pages, data, review}) {
     const document = {id, digest, date, label, pages, data, review};
-    if (!data || !review?.confirmed) return document;
+    if (!data || !review) return document;
     const eyes = data.eyes && review.eyes ? transferEyes(data.eyes, review.eyes) : data.eyes;
     const tables = transferList(data.iol_calculations, review.iol_calculations, transferTable);
     if (eyes === data.eyes && tables === data.iol_calculations) return document;

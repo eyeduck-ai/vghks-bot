@@ -14,13 +14,37 @@
   font-size: 12px;
 }
 
-.cataract-biometry-workspace {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
+dialog.cataract-biometry-workspace {
+  width: min(50rem, 97vw);
+  max-width: none;
+  max-height: 96dvh;
+  padding: 0;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 14px 54px rgb(19 38 60 / 20%);
+  overscroll-behavior: contain;
 }
 
-.cataract-biometry-heading, .cataract-biometry-actions, .cataract-biometry-source-tools, .cataract-biometry-job-status {
+.cataract-biometry-workspace::backdrop {
+  background: rgb(18 33 50 / 46%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.cataract-biometry-workspace[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cataract-biometry-workspace.is-reviewing {
+  width: 97vw;
+  height: 96dvh;
+}
+
+.cataract-biometry-heading, .cataract-biometry-actions, .cataract-biometry-source-tools,
+.cataract-biometry-page-tools, .cataract-biometry-job-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -28,38 +52,54 @@
 }
 
 .cataract-biometry-heading {
-  padding-bottom: 8px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--line);
 }
 
-.cataract-biometry-heading h2 {
+.cataract-biometry-heading h1 {
   flex: 1;
-  min-width: min(12rem, 100%);
-  color: var(--ui-ink);
   font-size: 1rem;
-  overflow-wrap: anywhere;
+  letter-spacing: 0;
 }
 
-.cataract-biometry-workspace :is(h2, h3, h4, label, p) {
+.cataract-biometry-mrn {
+  display: inline-block;
+  margin-inline-start: 8px;
+  font: 13px Consolas, monospace;
+  color: var(--ui-muted);
+}
+
+.cataract-biometry-workspace :is(h1, h2, h3, h4, label, p) {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .cataract-biometry-workspace [hidden] {
   display: none;
 }
 
-.cataract-biometry-workspace button {
+.cataract-biometry-workspace :is(button, select) {
   min-height: 32px;
   padding: 4px 9px;
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.cataract-biometry-workspace > p, .cataract-biometry-job-status {
+  padding: 6px 14px;
+  background: var(--ui-subtle);
+}
+
+.cataract-biometry-workspace.is-reviewing > p {
+  display: none;
 }
 
 .cataract-biometry-workspace-review {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(min(390px, 50%), 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 12px;
-  height: max(26rem, calc(100dvh - 118px));
+  min-height: 0;
+  min-width: 0;
 }
 
 .cataract-biometry-selection, .cataract-biometry-source {
@@ -67,28 +107,55 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--ui-surface);
+  min-height: 0;
+  padding: 14px;
 }
 
-.cataract-biometry-selection h4, .cataract-biometry-source h3 {
-  color: var(--ui-ink);
+.cataract-biometry-selection {
+  overflow: auto;
 }
 
 .cataract-biometry-source {
-  min-height: 0;
+  gap: 6px;
+  padding: 9px 0 0;
+  border-right: 1px solid var(--line);
 }
 
-.cataract-biometry-source h3 {
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
+.cataract-biometry-workspace h2 {
+  color: var(--ui-ink);
+  font-size: 14px;
 }
 
-.cataract-biometry-source-tools select {
-  flex: 1 1 14rem;
+.cataract-biometry-source > :is(h2, .cataract-biometry-source-tools, .cataract-biometry-page-tools) {
+  padding-inline: 12px;
+}
+
+.cataract-biometry-source h2 {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cataract-biometry-source-tools select, .cataract-biometry-page-tools .small {
+  flex: 1;
   min-width: 0;
+  width: auto;
+}
+
+.cataract-biometry-page-tools {
+  gap: 4px;
+}
+
+.cataract-biometry-page-tools select {
+  width: auto;
+  margin-right: 4px;
+}
+
+.cataract-biometry-page-tools .small {
+  padding-left: 5px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .cataract-biometry-source-preview, .cataract-biometry-workspace-fields {
@@ -98,13 +165,33 @@
 
 .cataract-biometry-source-preview {
   flex: 1;
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--ui-border);
+  padding: 8px;
 }
 
-.cataract-biometry-source-preview iframe {
-  display: block;
+.cataract-biometry-paper {
+  position: relative;
+  margin: auto;
+  background: white;
+  box-shadow: 0 1px 5px rgb(24 45 70 / 16%);
+}
+
+.cataract-biometry-paper img {
   width: 100%;
-  height: 100%;
-  border: 0;
+  height: auto;
+  display: block;
+}
+
+.cataract-biometry-highlight {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px rgb(255 201 30 / 30%);
+  background: rgb(255 209 31 / 24%);
 }
 
 .cataract-biometry-workspace-fields {
@@ -209,14 +296,40 @@
 }
 
 @media (max-width: 760px) {
+  dialog.cataract-biometry-workspace {
+    width: 100vw;
+    border-radius: 0;
+    max-height: 100dvh;
+  }
+  .cataract-biometry-workspace.is-reviewing {
+    height: 100dvh;
+  }
   .cataract-biometry-workspace-review {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    height: auto;
+    grid-template-rows: minmax(150px, 40%) minmax(220px, 1fr);
+    overflow: auto;
   }
-
-  .cataract-biometry-source-preview {
-    height: 48dvh;
-    flex: none;
+  .cataract-biometry-heading, .cataract-biometry-job-status {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .cataract-biometry-heading h1 {
+    font-size: 14px;
+  }
+  .cataract-biometry-source {
+    padding-top: 4px;
+    gap: 3px;
+    border-right: none;
+  }
+  .cataract-biometry-source > :is(h2, .cataract-biometry-source-tools, .cataract-biometry-page-tools) {
+    padding-inline: 6px;
+  }
+  .cataract-biometry-workspace :is(button, select) {
+    padding: 3px 6px;
+    font-size: 12px;
+    min-height: 28px;
+  }
+  .cataract-biometry-page-tools .small {
+    font-size: 11px;
   }
 }

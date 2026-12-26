@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pypdfium2 as pdfium
 from biometry_parser import BiometryParser
-from biometry_parser.models import FieldResult, Observation
+from biometry_parser.models import Box, FieldResult, Observation
 
 from vghks_bot import biometry
 from vghks_bot.biometry import (
@@ -63,14 +63,49 @@ class BiometryParserTests(unittest.TestCase):
         self.assertEqual(biometry._field_review(chosen), {
             "pages": [1, 2], "confidence": 0.73, "confidence_scale": "0..1 (uncalibrated)"})
 
+    def test_review_box_never_crosses_observations_or_pages(self):
+        box = Box(x0=.1, y0=.2, x1=.3, y1=.4)
+        other = Box(x0=.5, y0=.6, x1=.7, y1=.8)
+        source = Observation(field="al", eye="OD", value=Decimal("23.62"), page_number=2, bbox=box,
+                             provider_id="rapidocr", confidence=.97, confidence_scale="0..1 (uncalibrated)")
+        chosen = FieldResult(unit="mm", status="unverified", data_status="present",
+                             candidate_value=source.value, candidates=[
+                                 source.model_copy(update={"bbox": other, "value": Decimal("25.62")}),
+                                 source.model_copy(update={"bbox": other, "page_number": 3}), source])
+        self.assertEqual(biometry._field_review(chosen)["bbox"], box.model_dump())
+        for changes in ({"page_number": 1, "bbox": None}, {"bbox": other}):
+            extra = source.model_copy(update=changes)
+            with self.subTest(changes=changes):
+                self.assertNotIn("bbox", biometry._field_review(
+                    chosen.model_copy(update={"candidates": [source, extra]})))
+        invalid = source.model_copy(update={"bbox": Box(x0=.1, y0=.2, x1=.1, y1=.3)})
+        self.assertNotIn("bbox", biometry._field_review(chosen.model_copy(update={"candidates": [invalid]})))
+
     def test_all_keeps_both_result_types_for_original_selected_page(self):
         pdf = synthetic_biometry_pdf("25.58", "23.62", include_iol=True)
         result, review = biometry.extract_for_review(pdf, [2], "all")
         self.assertEqual(result["eyes"]["OD"]["al"]["candidate_value"], 23.62)
         self.assertIsNone(result["eyes"]["OD"]["al"]["value"])
-        self.assertEqual(review["eyes"]["OD"]["al"], {"pages": [2]})
+        right = review["eyes"]["OD"]["al"]
+        self.assertEqual(right["pages"], [2])
+        self.assertLess(right["bbox"]["x1"], review["eyes"]["OS"]["al"]["bbox"]["x0"])
+        self.assertLess(right["bbox"]["y1"], review["eyes"]["OD"]["acd"]["bbox"]["y0"])
         self.assertEqual([(table["page_number"], table["rows"][0]["predicted_refraction"])
                           for table in result["iol_calculations"]], [(2, -0.25)])
+        table = review["iol_calculations"][0]
+        self.assertEqual(table["page_number"], 2)
+        self.assertEqual(table["table_id"], result["iol_calculations"][0]["table_id"])
+        self.assertLess(table["bbox"]["y0"], table["rows"][0]["bbox"]["y0"])
+        self.assertLess(table["rows"][0]["bbox"]["y1"], table["rows"][1]["bbox"]["y0"])
+        self.assertNotIn("bbox", result["iol_calculations"][0])
+        self.assertNotIn("raw_text", json.dumps(review))
+        self.assertEqual(json.loads(json.dumps(review)), review)
+
+    def test_conflicting_sources_keep_page_numbers_without_a_guess(self):
+        pdf = synthetic_biometry_pdf("25.58", "23.62")
+        result, review = biometry.extract_for_review(pdf, [1, 2], "biometry")
+        self.assertEqual(result["eyes"]["OD"]["al"]["status"], "conflict")
+        self.assertEqual(review["eyes"]["OD"]["al"], {"pages": [1, 2]})
 
     def test_invalid_pages_and_malformed_pdf_fail_safely(self):
         pdf = synthetic_biometry_pdf("23.62")

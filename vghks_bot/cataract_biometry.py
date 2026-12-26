@@ -1,6 +1,8 @@
 """Account-scoped background extraction from verified cataract PDFs."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import math
 import re
@@ -144,7 +146,7 @@ class CataractBiometry:
         if biometry.biometry_variant() == "basic":
             raise biometry.BiometryError(biometry.BASIC_EXTRACTION_ERROR)
         action = values.get("action")
-        if action not in ("start", "status", "pages", "load", "save_review"):
+        if action not in ("start", "status", "pages", "preview", "load", "save_review"):
             raise ValueError("擷取操作不正確。")
         library = self.analysis.store.library
         with self.app.lock, (library.batch() if action == "save_review" else library.read_snapshot()):
@@ -163,7 +165,7 @@ class CataractBiometry:
                 raise ValueError("請選擇有效的 PDF 擷取類型。")
             if action == "start" and view not in ("inline", "batch"):
                 raise ValueError("PDF 擷取檢視方式不正確。")
-            reviewing = action in ("load", "save_review")
+            reviewing = action in ("load", "save_review", "preview")
             catalog = self._catalog(scope, {} if reviewing else values)
             try:
                 selection = self._selection(scope[2], catalog, values, one=action != "start")
@@ -177,7 +179,20 @@ class CataractBiometry:
                 return self._start(scope, selection, category=category, view=view)
             if action in ("load", "save_review"):
                 return self._saved(scope, selection[0], catalog, values)
+            if action == "preview":
+                page = values.get("page")
+                if type(page) is not int or page < 1 or not values["documents"][0].get("digest"):
+                    raise ValueError("請指定原始 PDF 及有效頁碼。")
         path, digest = self._pdf(scope, selection[0], download=False)
+        if action == "preview":
+            from .retina_workbench import pdf_asset
+
+            # Render only the verified bytes, outside the workspace and database locks.
+            content = path.read_bytes()
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError("原始 PDF 已變更，請重新取得附件。")
+            png, _ = pdf_asset(content, page)
+            return {"png": base64.b64encode(png).decode("ascii")}
         result = {"page_count": biometry.pdf_page_count(path)}
         if scope[2] == "scans":
             result["digest"] = digest

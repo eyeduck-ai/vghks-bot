@@ -1007,7 +1007,7 @@ window.RetinaTimeline = (() => {
       const head = box("rt-row rt-apart",box("rt-row rt-switches",tabs,eyeSwitch),actions);
       if (data.records?.length) actions.prepend(action("歷次病歷",()=>showRecords("")));
       if (callbacks.analyze) {
-        const analyze = action("影像辨識",()=>run(analyze,()=>callbacks.analyze()));
+        const analyze = action("數據擷取",()=>run(analyze,()=>callbacks.analyze()));
         actions.append(analyze);
       }
       if (data.issues?.length)

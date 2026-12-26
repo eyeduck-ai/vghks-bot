@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {surface, tick, deferred} = require("./review_ui.js");
 
 function setup(request, options = {}) {
-  const ui = surface(), timers = new Map(), editors = [];
+  const ui = surface(), timers = new Map(), editors = [], previews = [];
   const prototype = Object.getPrototypeOf(ui.node("select"));
   const append = prototype.append;
   prototype.append = function (...nodes) {
@@ -18,6 +18,7 @@ function setup(request, options = {}) {
     el(tag, text, className) {
       const node = ui.node(tag, text, className);
       if (tag === "select") node.value = "selected";
+      if (tag === "img") node.decode = async () => {};
       return node;
     },
     button(text, run, className) {
@@ -28,7 +29,6 @@ function setup(request, options = {}) {
     setTimeout(run) { timers.set(++sequence, run); return sequence; },
     clearTimeout(id) { timers.delete(id); }
   });
-  ui.context.window.ClinicalUI = {pdfURL: (path, page) => `${path}#page=${page}`};
   ui.context.window.CataractBiometryReview = {
     create(options) {
       const editor = {...options, element: ui.node("section", "Editable fields")};
@@ -39,17 +39,21 @@ function setup(request, options = {}) {
   };
   ui.run("vghks_bot/static/cataract-biometry.js");
   const control = ui.context.window.CataractBiometry.create({account: "test-account", cohortId: "test-cohort",
-    mrn: "TEST001", source: "orders", request, range: () => ({start: "2026-01-01", end: "2026-06-30"}),
+    mrn: "TEST001", source: "orders", request(values) {
+      if (values.action !== "preview") return request(values);
+      previews.push(values);
+      return {png: [values.documents[0].digest, values.page].join("-")};
+    }, range: () => ({start: "2026-01-01", end: "2026-06-30"}),
     mountWorkspace(node) {
       workspace = node;
       ui.$("#workbench").append(node);
       return () => node.remove();
-    }, assetURL: digest => `/asset?id=${digest}`, ...options});
+    }, ...options});
   ui.$("#workbench").append(control.element);
   const findButton = label => [...control.element.querySelectorAll("button"), ...(workspace?.querySelectorAll("button") || [])]
     .find(node => node.textContent === label);
   const switchMode = async value => {workspace.querySelector("select").value = value; await workspace.querySelector("select").emit("change");};
-  return {control, editors, get workspace() {return workspace;}, findButton, switchMode, ui, timers,
+  return {control, editors, previews, get workspace() {return workspace;}, findButton, switchMode, ui, timers,
     async poll() {
       const pending = [...timers.values()];
       timers.clear();
@@ -76,7 +80,7 @@ async function orderSelections() {
   s.control.setDocuments(docs);
   await click(s.findButton("擷取眼科測量"));
   assert.equal(s.workspace.parentElement, s.ui.$("#workbench"));
-  assert.equal(s.workspace.querySelector("dialog"), null);
+  assert.equal(s.workspace.tagName, "dialog");
   const [first, second] = s.workspace.querySelectorAll(".cataract-biometry-document");
   first.querySelector("input").checked = true;
   await first.querySelector("input").emit("change");
@@ -98,22 +102,24 @@ async function orderSelections() {
   assert.equal(calls.at(-1).job_id, "job-1");
   assert.equal(s.workspace.querySelector(".cataract-biometry-selection").hidden, true, "completed results take priority");
   assert.equal(s.workspace.querySelector("textarea"), null, "raw JSON must not be shown");
-  assert.equal(s.workspace.querySelector("iframe").src, `/asset?id=${docs[0].digest}#page=1`);
+  await tick();
+  assert.equal(s.workspace.querySelector("img").src, `data:image/png;base64,${docs[0].digest}-1`);
   await click(s.findButton("下一份"));
   assert.equal(s.editors[0].documentIndex, 1);
-  assert.equal(s.workspace.querySelector("iframe").src, `/asset?id=${docs[1].digest}#page=2`);
-  s.editors[0].onPageChange(3);
-  const retainedPDF = s.workspace.querySelector("iframe");
-  assert.equal(retainedPDF.src, `/asset?id=${docs[1].digest}#page=3`);
+  assert.equal(s.workspace.querySelector("img").src, `data:image/png;base64,${docs[1].digest}-2`);
+  await s.editors[0].onPageChange(3);
+  await s.editors[0].onPageChange(3);
+  assert.equal(s.workspace.querySelector("img").src, `data:image/png;base64,${docs[1].digest}-3`);
+  assert.equal(s.previews.length, 3, "repeated focus on the same page reuses the displayed image");
   const draft = s.control.reviewDraft("job-1");
   draft.set("field", "corrected");
   assert.equal(draft, s.editors[0].draft);
-  await click(s.findButton("返回上一頁"));
+  await click(s.findButton("關閉"));
   assert.equal(s.workspace.parentElement, null);
-  assert.equal(s.ui.context.document.activeElement, s.findButton("擷取眼科測量"));
+  assert.equal(s.workspace.querySelector("img"), null);
   await click(s.findButton("擷取眼科測量"));
   assert.equal(s.editors.length, 1);
-  assert.equal(s.workspace.querySelector("iframe"), retainedPDF);
+  assert.equal(s.workspace.querySelector("img").src, `data:image/png;base64,${docs[1].digest}-2`);
   assert.equal(s.control.reviewDraft("job-1").get("field"), "corrected");
   await click(s.findButton("重新選擇 PDF"));
   await s.switchMode("all");
@@ -242,7 +248,7 @@ async function inlineSinglePdf() {
   const check = s.workspace.querySelectorAll(".cataract-biometry-document")[1].querySelector("input");
   check.checked = true;
   await check.emit("change");
-  await click(s.findButton("返回上一頁"));
+  await click(s.findButton("關閉"));
   const pageInfo = await s.control.readPages(file);
   assert.equal(pageInfo.count, 4);
   assert.equal(pageInfo.digest, file.digest);
@@ -250,7 +256,8 @@ async function inlineSinglePdf() {
   assert.deepEqual(calls.at(-1).documents, [file]);
 
   const started = s.control.startDocument(file, [4, 2, 2], "biometry");
-  assert.equal(s.workspace.parentElement, null, "inline submit must not open the batch workspace");
+  assert.ok(s.workspace.parentElement, "inline submit should open the shared dialog");
+  assert.equal(s.workspace.querySelector(".cataract-biometry-selection").hidden, true);
   assert.deepEqual(calls.at(-1).documents, [{...file, pages: [2, 4]}]);
   assert.equal(calls.at(-1).category, "biometry");
   assert.equal(calls.at(-1).view, "inline");
@@ -266,6 +273,7 @@ async function inlineSinglePdf() {
   assert.equal(state.at(-1).jobId, "latest-job");
   assert.deepEqual(state.at(-1).result, newResult);
   assert.equal(check.checked, true, "inline extraction must not overwrite batch selections");
+  await click(s.findButton("關閉"));
   await click(s.findButton("擷取眼科測量"));
   assert.equal(s.editors.at(-1).draft, s.control.reviewDraft("latest-job"));
   removeListener();
@@ -324,6 +332,40 @@ async function persistentDocumentDraft() {
   assert.equal(draft.storage, "saved");
 }
 
+async function distinctBatchDraftsAndDelayedSource() {
+  const first = deferred(), writes = [];
+  const result = {source: "orders", category: "biometry", documents: docs.map((doc, index) => ({
+    ...doc, capture_id: "same-job", saved_review: {revision: index, confirmed: false, edits: []},
+    pages: [1], data: {eyes: {}}
+  }))};
+  const s = setup(null, {request: async values => {
+    if (values.action === "status") return {state: "completed", job_id: "same-job", result};
+    if (values.action === "preview") return values.documents[0].id === docs[0].id ? first.promise : {png: "second"};
+    if (values.action === "save_review") {
+      writes.push(values);
+      return {state: "saved", saved_review: {...values.review, revision: values.revision + 1}};
+    }
+    throw Error("unexpected request");
+  }});
+  s.control.setDocuments(docs);
+  await click(s.findButton("擷取眼科測量"));
+  await click(s.findButton("下一份"));
+  first.resolve({png: "first"});
+  await tick();
+  assert.equal(s.workspace.querySelector("img").src, "data:image/png;base64,second");
+  const {draft, onDraftChange} = s.editors[0];
+  assert.notEqual(draft.get(0), draft.get(1));
+  for (const i of [1, 0]) {
+    const state = draft.get(i);
+    state.edits.set("eyes.OD.al", {raw: String(i + 23), value: i + 23});
+    await onDraftChange(i, state);
+    assert.equal(writes.at(-1).documents[0].id, docs[i].id);
+    assert.equal(writes.at(-1).revision, i);
+  }
+  assert.equal(draft.get(1).edits.get("eyes.OD.al").value, 24);
+  s.control.clear();
+}
+
 async function staleReviewConflict() {
   const file = docs[1], snapshots = [];
   let attempts = 0, loads = 0;
@@ -368,6 +410,7 @@ async function staleReviewConflict() {
   await scanIdentityAndPolling();
   await inlineSinglePdf();
   await persistentDocumentDraft();
+  await distinctBatchDraftsAndDelayedSource();
   await staleReviewConflict();
   process.stdout.write("Biometry review, local restore, ordered writes, replacement detection and conflict recovery passed\n");
 })().catch(error => { console.error(error); process.exitCode = 1; });

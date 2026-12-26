@@ -20,6 +20,22 @@ class Processor:
         return digest([self.name, self.version, sha, *scope])
 
 
+def biometry_key(sha, pages, category, version="2"):
+    from .biometry import biometry_variant
+
+    return Processor("biometry", version + "-" + biometry_variant()).identity(sha, pages, category)
+
+
+def same_biometry_capture(previous, current, category):
+    """Only the v1 → v2 location upgrade can carry edits across processor keys."""
+    if previous.get("processor_key") == current["processor_key"]:
+        return True
+    scope = current["digest"], current["pages"], category
+    return (previous.get("processor_key") == biometry_key(*scope, version="1")
+            and current["processor_key"] == biometry_key(*scope, version="2")
+            and previous.get("data") == current["data"])
+
+
 class ImageAnalysis:
     """Injected at the workspace boundary. Only validated local bytes reach a processor."""
 
@@ -33,8 +49,7 @@ class ImageAnalysis:
     def biometry(self, path, sha, pages, category, saved):
         from . import biometry
 
-        processor = Processor("biometry", "1-" + biometry.biometry_variant())
-        signature = processor.identity(sha, pages, category)
+        signature = biometry_key(sha, pages, category)
         if saved and saved.get("processor_key") == signature:
             self.hit("cataract")
             return (saved["data"], saved.get("review", {})), signature

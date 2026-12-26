@@ -178,7 +178,7 @@ async function scanTabTests(){
 }
 async function orderInlineBiometryTests(){
  const assets=[{digest:"1".repeat(64),mime:"application/pdf"},{digest:"2".repeat(64),mime:"application/pdf"}];
- const {s,c,$,ui,data}=setup({assets}),pending=deferred(),reads=[],starts=[],listeners=new Set(),draft=new Map(),reviews=[];
+ const {s,c,$,ui,data}=setup({assets}),pending=deferred(),reads=[],starts=[],listeners=new Set(),reviews=[];
  const emit=value=>{for(const listen of listeners)listen(value);};
  c.window.CataractBiometry={categories,create:()=>({
   element:s.node("div"), setDocuments(){}, clear(){}, dismiss(){},
@@ -187,15 +187,12 @@ async function orderInlineBiometryTests(){
    return doc.digest===assets[0].digest ? pending.promise : Promise.resolve({count:2,digest:doc.digest});
   },
   subscribeDocument(doc,listener){listeners.add(listener);listener({});return ()=>listeners.delete(listener);},
-  reviewOptions:()=>({draft}),
+  openDocument:result=>reviews.push(result),
   async startDocument(doc,pages,category){
    starts.push({id:doc.id,digest:doc.digest,pages:pages&&[...pages],category});
    emit({busy:true,message:"擷取中"});
   }
  })};
- c.window.CataractBiometryReview={create:options=>{
-  reviews.push(options);return {element:s.node("div","review"),header:s.node("div")};
- }};
  const record=data("TEST001");record.member.account_id=c.embeddedAccount;
  ui.render(record);await $(".cataract-order-row").run();
  const original=$(".cataract-pdf-extraction");
@@ -220,17 +217,17 @@ async function orderInlineBiometryTests(){
  assert.match(toolbar.querySelector("p").textContent,/擷取中/);
  const outcome={documents:[{id:"TEST001-order",digest:assets[1].digest}]};
  emit({saved:true,jobId:"other",result:{documents:[{id:"TEST001-order",digest:assets[0].digest}]}});
- assert.ok($(".cataract-inline-review").hidden,"a different PDF must not reuse the saved review");
+ const review=toolbar.querySelectorAll("button").find(node=>node.textContent==="查看核對結果");
+ assert.ok(review.hidden,"a different PDF must not reuse the saved review");
  emit({saved:true,jobId:"saved",hasResult:true,result:outcome});
- assert.equal($(".cataract-inline-review").hidden,false);
- assert.equal(reviews.length,1);
- assert.equal(reviews[0].draft,draft);
+ assert.equal(review.hidden,false);
+ assert.equal(reviews.length,0,"restoring a saved PDF must not force the dialog open");
+ await review.run();
+ assert.equal(reviews[0],outcome);
  assert.match(toolbar.querySelector("p").textContent,/已載入本機擷取與核對結果/);
- reviews[0].onPageChange(2);
- assert.match(viewer.src,/#toolbar=1&page=2$/);
  assert.equal($(".cataract-asset").querySelector("iframe"),viewer);
  emit({changed:true});
- assert.equal($(".cataract-inline-review").hidden,true);
+ assert.equal(review.hidden,true);
  assert.match(toolbar.querySelector("p").textContent,/原始 PDF 已變更/);
  whole.checked=true;await whole.emit("change");
  assert.ok(!first.checked&&!second.checked);

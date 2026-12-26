@@ -685,6 +685,7 @@ def check_frame(page, key, selected, queue, preview=None):
     picker = frame.locator("#r-patient")
     expect(picker).to_contain_text(selected[0])
     expect(frame.locator("#r-content .rt")).to_be_visible()
+    expect(frame.get_by_role("button", name="數據擷取", exact=True)).to_be_visible()
     url = urlsplit(iframe.get_attribute("src"))
     query = parse_qs(url.query)
     assert url.path == "/tools" and query["module"] == ["retina"] and query["account"] == [key]
@@ -858,6 +859,7 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     chooser.value.set_files(bundle)
     picker = frame.locator("#r-patient")
     expect(picker).to_contain_text(FIRST)
+    expect(frame.locator("#r-alert")).to_contain_text("按「數據擷取」")
     expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
     picker.evaluate("""() => {Object.defineProperty(navigator, 'clipboard', {configurable:true, value:null});}""")
     picker.get_by_role("button", name=f"複製病歷號 {FIRST}").click()
@@ -872,8 +874,11 @@ def check_offline(page, origin, bundle, preview, bot_sizes):
     expect(fallback).to_have_count(0)
     expect(picker.get_by_role("button", name=f"複製病歷號 {SECOND}")).to_be_visible()
     expect(frame.locator(".rt-day")).to_have_count(2)
-    # Synthetic recognition assigns the same OD/OS layout as the main workspace.
-    frame.get_by_role("button", name="影像辨識", exact=True).click()
+    # Import and selecting a patient leave extraction to an explicit action.
+    expect(frame.locator('.rt-column-head[data-eye="OD"]')).to_have_count(0)
+    with page.expect_response("**/analysis/retina/analyze") as extracted:
+        frame.get_by_role("button", name="數據擷取", exact=True).click()
+    assert extracted.value.ok and extracted.value.request.post_data_json["mrn"] == SECOND
     expect(frame.locator('.rt-column-head[data-eye="OD"]').first).to_be_visible()
     expect(frame.locator('.rt-column-head[data-eye="OS"]').first).to_be_visible()
     patient(frame, FIRST).click()
@@ -933,6 +938,9 @@ def browser_test(preview):
             context.route("**/*", local_only)
             page = context.new_page()
             queue = SyntheticQueue(page)
+            extractions = []
+            page.on("request", lambda req: extractions.append(req.post_data_json["mrn"])
+                    if req.url.endswith("/analysis/retina/analyze") else None)
             page.set_default_timeout(8000)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(origin + "/#" + token)
@@ -1023,6 +1031,7 @@ def browser_test(preview):
             for path in ("/bot.js", "/tools?module=cataract", "/tools?module=retina&account=" + key):
                 assert page.request.get(origin + path).status == 404
             check_offline(page, origin, bundle, preview, sizes)
+            assert extractions == [SECOND]
             assert queue.calls == calls
             assert queue.review_calls == lookups
             assert not errors, errors

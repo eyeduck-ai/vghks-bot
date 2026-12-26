@@ -29,50 +29,59 @@ async function run() {
   const result = {schema_version: 1, source: "scans", category: "all", documents: [
     {id: "file-1", label: "合成眼科報告", digest: "b".repeat(64), data: parsed, capture_id: "test-capture",
       saved_review: {confirmed: false, edits: [], revision: 0},
-      review: {eyes: {OD: {al: {pages: [4], confidence: 0.6, confidence_scale: "0..1 (uncalibrated)"}}}}},
+      review: {eyes: {OD: {al: {pages: [4], bbox: {x0: 0.1, x1: 0.2, y0: 0.3, y1: 0.4},
+        confidence: 0.6, confidence_scale: "0..1 (uncalibrated)"}}}}},
     {id: "file-2", label: "合成無資料報告", error: "無法擷取。"},
     {id: "file-3", label: "合成第二報告", data: parsed},
     {id: "file-4", label: "合成無量測報告", data: {eyes: {OD: {}, OS: {}}, iol_calculations: []}}
   ]};
   const original = JSON.stringify(result), draft = new Map();
-  const options = {result, draft, onPageChange: page => pages.push(page)};
+  const options = {result, draft, onPageChange: (page, bbox) => pages.push({page, bbox})};
   const {element, setDocument, refresh} = ui.context.window.CataractBiometryReview.create(options);
   ui.$("#workbench").append(element);
   const byLabel = (tag, label, root = element) => root.querySelectorAll(tag).find(node => node.getAttribute("aria-label") === label);
   const byText = (tag, text) => element.querySelectorAll(tag).find(node => node.textContent === text);
-  const confirm = element.querySelectorAll("input").find(node => node.type === "checkbox");
+  assert.equal(element.querySelectorAll("input").some(node => node.type === "checkbox"), false);
   const copy = byText("button", "複製 JSON"), save = byText("button", "下載 JSON");
   const range = byLabel("select", "JSON 輸出範圍");
-  const confirmFile = async () => {confirm.checked = true; await confirm.emit("change");};
   const change = async (input, value) => {input.value = value; await input.emit("input");};
   assert.equal(element.querySelector("textarea"), null);
-  assert.equal(copy.disabled, true);
+  assert.equal(copy.disabled, false);
+  assert.deepEqual(element.querySelectorAll("tbody")[0].querySelectorAll("th").map(cell => cell.textContent.split(" (")[0]),
+    ["AL 眼軸長", "ACD 前房深度", "LT 水晶體厚度", "WTW 角膜水平直徑", "平均角膜屈光度", "散光度數", "散光軸度",
+      "K1 屈光度", "K1 軸度", "K2 屈光度", "K2 軸度", "TK1 屈光度", "TK1 軸度", "TK2 屈光度", "TK2 軸度",
+      "CCT 中央角膜厚度", "瞳孔直徑"]);
   const al = byLabel("input", "OD AL 眼軸長 (mm)");
   assert.equal(al.value, "23.62");
   assert.equal(al.classList.contains("review-attention"), true);
   assert.ok(element.querySelectorAll("span").some(node => node.textContent === "辨識信心偏低"));
-  await byText("button", "第 4 頁").emit("click");
-  assert.deepEqual(pages, [4]);
+  await al.emit("focus");
+  assert.deepEqual(pages, [{page: 4, bbox: result.documents[0].review.eyes.OD.al.bbox}]);
+  await byLabel("input", "OS AL 眼軸長 (mm)").emit("click");
+  assert.deepEqual(pages.at(-1), {page: undefined, bbox: undefined});
   await change(al, "incorrect");
   assert.equal(al.getAttribute("aria-invalid"), "true");
-  assert.equal(confirm.disabled, true);
-  await change(al, "２３．０５");
-  assert.equal(al.getAttribute("aria-invalid"), null);
-  assert.equal(al.classList.contains("review-attention"), false);
+  assert.equal(copy.disabled, true);
+  setDocument(2);
+  assert.equal(save.disabled, true, "invalid edits in another document must block batch export");
+  setDocument(0);
+  const corrected = byLabel("input", "OD AL 眼軸長 (mm)");
+  await change(corrected, "２３．０５");
+  assert.equal(corrected.getAttribute("aria-invalid"), null);
+  assert.equal(corrected.classList.contains("review-attention"), false);
   await byText("button", "水晶體度數結果").emit("click");
   const power = byLabel("input", "第 1 列 水晶體度數 (D)");
   assert.equal(power.classList.contains("review-attention"), true);
   await change(power, "+18.50");
-  await confirmFile();
-  assert.equal(copy.disabled, true);
+  await power.emit("focus");
+  assert.deepEqual(pages.at(-1), {page: 4, bbox: undefined});
+  assert.equal(copy.disabled, false);
 
   setDocument(1);
-  assert.equal(confirm.disabled, true);
   assert.match(element.querySelector(".cataract-biometry-review-fields").children[0].textContent, /無法擷取/);
   setDocument(2);
   await byText("button", "眼科生物測量").emit("click");
   assert.equal(byLabel("input", "OD AL 眼軸長 (mm)").value, "23.62");
-  await confirmFile();
   assert.equal(copy.disabled, false);
   range.value = "biometry";
   await copy.emit("click");
@@ -81,6 +90,7 @@ async function run() {
   assert.equal(bio.schema_version, 1);
   assert.equal(bio.category, "biometry");
   assert.equal(bio.documents[0].review.eyes.OD.al, 23.05);
+  assert.equal(bio.documents[0].review.confirmed, false, "export does not invent independent confirmation");
   assert.equal(bio.documents[0].data.eyes.OD.al.candidate_value, 23.05);
   assert.equal(bio.documents[0].parsed_data.eyes.OD.al.candidate_value, 23.62);
   assert.equal(bio.documents[0].capture_id, undefined);
@@ -110,13 +120,13 @@ async function run() {
   const reopened = ui.context.window.CataractBiometryReview.create(options);
   assert.equal(byLabel("input", "OD AL 眼軸長 (mm)", reopened.element).value, "２３．０５");
   await change(byLabel("input", "OD AL 眼軸長 (mm)", reopened.element), "23.00");
-  assert.equal(reopened.element.querySelectorAll("button").find(node => node.textContent === "複製 JSON").disabled, true);
+  assert.equal(reopened.element.querySelectorAll("button").find(node => node.textContent === "複製 JSON").disabled, false);
   await save.emit("click");
-  assert.equal(downloads.length, 2, "edit in another view invalidates export even if the editor has not refreshed");
+  assert.equal(JSON.parse(downloads[2].text).documents[0].data.eyes.OD.al.candidate_value, 23);
   setDocument(0);
   refresh();
   assert.equal(byLabel("input", "OD AL 眼軸長 (mm)").value, "23.00");
-  console.log("Cataract review confirmed-document gating, page evidence, immutable source and selective corrected JSON passed.");
+  console.log("Cataract review page evidence, batch validation, immutable source and selective corrected JSON passed.");
 }
 
 if (require.main === module) run().catch(error => {console.error(error); process.exitCode = 1;});

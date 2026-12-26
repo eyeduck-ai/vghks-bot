@@ -4,11 +4,8 @@
   min-width: 0;
   min-height: 0;
   background: var(--ui-surface);
-  border: 1px solid var(--line);
-  border-radius: 7px;
 }
 
-.cataract-biometry-review-head,
 .cataract-biometry-review-footer {
   padding: 8px 10px;
 }
@@ -18,17 +15,11 @@
   overflow-wrap: anywhere;
 }
 
-.cataract-biometry-review h3 {
-  color: var(--ui-ink);
-  font-size: 14px;
-}
-
 .cataract-biometry-review h4 {
   font-size: 13px;
 }
 
 .cataract-biometry-review-source,
-.cataract-biometry-review-title,
 .cataract-biometry-review-actions,
 .cataract-biometry-review-tabs {
   display: flex;
@@ -37,25 +28,13 @@
   gap: 4px 7px;
 }
 
-.cataract-biometry-review-title {
-  justify-content: space-between;
-}
-
 .cataract-biometry-review-source {
   margin-top: 3px;
 }
 
-.cataract-biometry-review-source p {
-  flex: 1 1 9ch;
-}
-
 .cataract-biometry-review-tabs {
-  padding: 0 10px 6px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--line);
-}
-
-.cataract-biometry-review-tabs[hidden] {
-  display: none;
 }
 
 .cataract-biometry-review-tabs [aria-pressed="true"] {
@@ -68,31 +47,58 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 6px 10px;
+  padding: 0 9px 6px;
+  scroll-padding-top: 42px;
   scrollbar-gutter: stable;
 }
 
 .cataract-biometry-review-measurements {
   width: 100%;
   table-layout: fixed;
-  font-size: 11px;
+  font-size: 13px;
+  border-spacing: 0;
+  border-collapse: separate;
 }
 
 .cataract-biometry-review-measurements :is(th, td) {
   position: static;
   padding: 4px;
-  vertical-align: top;
+  vertical-align: middle;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
+.cataract-biometry-review-measurements thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ui-subtle);
+  padding-block: 8px;
+  font-size: 13px;
+  text-align: center;
+}
+
 .cataract-biometry-review-measurements thead th:first-child {
-  width: 30%;
+  width: 36%;
+  text-align: left;
+}
+
+.cataract-biometry-review-measurements thead th:nth-child(2) {
+  color: var(--eye-od);
+}
+
+.cataract-biometry-review-measurements thead th:last-child {
+  color: var(--eye-os);
 }
 
 .cataract-biometry-review-measurements tbody th {
   background: transparent;
+  text-align: left;
   font-weight: 600;
+}
+
+.cataract-biometry-review-measurements tr:focus-within {
+  background: var(--selection-bg);
 }
 
 .cataract-biometry-review-field {
@@ -113,6 +119,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cataract-biometry-review-measurements input {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .cataract-biometry-review-field .review-attention {
   border-color: var(--red);
   box-shadow: inset 0 0 0 1px var(--red);
@@ -128,10 +140,6 @@
 
 .cataract-biometry-review-warning.is-attention {
   color: var(--red);
-}
-
-.cataract-biometry-review-field .cataract-biometry-review-page {
-  align-self: start;
 }
 
 .cataract-biometry-review .cataract-biometry-review-page {
@@ -178,18 +186,29 @@
 }
 
 .cataract-biometry-review-footer {
-  display: grid;
-  gap: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   border-top: 1px solid var(--line);
   background: var(--canvas);
-  border-radius: 0 0 6px 6px;
-}
-
-.cataract-biometry-review-footer label {
-  margin: 0;
   font-size: 12px;
 }
 
-.cataract-biometry-review-actions > * {
-  font-size: 12px;
+.cataract-biometry-review-actions {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.cataract-biometry-review-actions select {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+@media (max-width: 760px) {
+  .cataract-biometry-review-fields { padding-inline: 4px; }
+  .cataract-biometry-review-tabs, .cataract-biometry-review-footer { padding: 4px 6px; }
+  .cataract-biometry-review-measurements { font-size: 12px; }
+  .cataract-biometry-review-measurements :is(th, td) { padding: 3px; }
 }

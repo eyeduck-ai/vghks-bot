@@ -45,6 +45,8 @@
 
 白內障清單從 `analysis_step_metadata` 判定就緒，輪詢不載入數值表全文。共用快取仍保留來源的 `parsing_issues` 及嚴格的重用限制。歷年數值因表頭跨欄而標為未完成時，僅在 SDK 確認資料可用、`issues` 為空陣列，且 `warnings` 全部是已核對的 `NUMERIC_HEADER_SPAN_MISMATCH` 時放行。相同代碼出現在 `issues` 仍是缺漏。另核對單次數值、眼科 SOAP、醫囑索引與報告附件。最新單人任務可接續時才提供續跑識別碼。
 
+白內障的單份與批次 PDF 共用核對對話框。批次內的 `capture_id` 相同，前端須合併文件識別碼和檔案雜湊來區分每份草稿與修訂。後端 `preview` 重新核對成員、文件和本機檔案內容，再用 `retina_workbench.pdf_asset` 逐頁繪製。欄位位置只採用原始解析依據，座標相對於顯示頁面的左上角，量測值對應多個區域時只跳頁。核對用的框和儲存識別碼不放進交換檔。匯出可直接採用有效的人工修正，保留原始值，不能推定已交叉驗證。
+
 以下範例在已驗證的帳號工作與批次中讀單次數值。`case` 來自已核對的就診索引，`readiness` 為同批次的 `analysis_fetch.ReadinessToken`。
 
 ```python
@@ -108,6 +110,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 青光眼與白內障共用 `cataract_queue.EyeAnalysisQueue` 的排程、暫停和續跑。各子類別定義工具名稱、日期和完成條件，在同一帳號排程器內逐人派送。青光眼另存 `glaucoma-coverage` 描述下載範圍與缺漏，切換清單仍能讀取近期的部分結果。狀態輪詢只讀索引及修訂摘要，選人後才載入該人病程。
 
+**青光眼 OCR 可行性評估，尚未接入。** RNFL、MD、PSD、VFI 可先查已授權的報告文字與 PDF 文字層。圖像可共用本機 RapidOCR 引擎，另依儀器版型辨識眼別、檢查日和量測區域。IVI 的 Fovea 表格位置與整數規則只適用於原本的 CST 版型。用 Arial 10 像素、白底黑字、四邊各留 2 像素的合成文字測試時，`MD24-2: -4.72 dB` 曾漏掉數值負號，信心分數仍達 0.986。這是單筆已裁切的合成案例，不能推估整份報告的準確率。後續驗收應分開核對檢查策略、正負號、小數、單位、RNFL 全域與分區及多時點資料。保留來源框供人工比對，無法確定時留空。
+
 - `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。OCT、VF、Color、Pachometry 各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。無 Pachometry 時不預留空欄。眼別篩選限量測、處方及處置，不推論影像眼別。
 - 從已核對的眼科門診醫囑提取已執行且有實際日期的 Iridotomy。以共用的 `ClinicalResources.surgery_index` 取得 PRQ 手術清單，用手術日、手術名稱或標題辨識 Trabeculectomy。青光眼分析不需另抓手術 PDF。IVI 專屬連線和一般帳號讀取共用索引，背景作業仍由原佇列調度。
@@ -131,6 +135,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |
+| 白內障單份與多份 PDF | 欄位跳頁與框選、縮放、換檔、修正、選擇輸出類別、窄畫面及轉送。 | `bot_biometry_entry.py`、`test_cataract_biometry.py`、`test_cataract_reads.py` |
 | 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
 | 青光眼研究下載與檢閱 | 核對執行時名單、跨批續抓、下載缺漏、ZIP 格式與檔案完整性、舊網址失效、本機預設開啟、示範、唯讀檢閱和研討報告。 | `test_glaucoma_download.py`、`test_glaucoma_archive.py`、`test_glaucoma_offline.py`、`glaucoma_research_ui.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |

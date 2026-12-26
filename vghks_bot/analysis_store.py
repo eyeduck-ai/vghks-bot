@@ -291,11 +291,13 @@ class AnalysisStore:
                 "WHERE mrn=? AND source=? AND document_id=? AND slot=?", (mrn, source, document_id, slot))}
 
     def save_cataract_pdf_capture(self, mrn, source, slot, capture_id, category, document):
+        from .image_analysis import same_biometry_capture
+
         draft = {"confirmed": False, "edits": []}
         with self.library.batch() as db:
-            if signature := document.get("processor_key"):
+            if document.get("processor_key"):
                 previous = self.cataract_pdf_review(mrn, source, document["id"], document["digest"])
-                if previous and json.loads(previous["document"]).get("processor_key") == signature:
+                if previous and same_biometry_capture(json.loads(previous["document"]), document, category):
                     # New edit session, same immutable measurements. Invalidate
                     # stale browser windows without losing the latest draft.
                     draft = json.loads(previous["draft"])

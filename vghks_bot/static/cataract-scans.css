@@ -141,46 +141,4 @@ html[data-density=compact] .tool-embedded .cataract-pdf-pages input {
   .cataract-scans-view:not([data-mobile=preview]) .cataract-scans-preview { display: none; }
   .cataract-scans-preview > :is(iframe, img) { height: 65dvh; min-height: 0; }
 }
-
-.cataract-layout.active.cataract-batch-open { grid-template-columns: minmax(0, 1fr); }
-.cataract-batch-open > :is(#cataractPatients, #cataractPatientsToggle),
-.cataract-batch-open #analysisResults > :is(.cataract-result-heading, .cataract-view) { display: none; }
-
-.cataract-inline-review {
-  position: sticky;
-  top: 6px;
-  min-width: 0;
-  max-height: calc(100dvh - 92px);
-}
-.cataract-inline-review[hidden] { display: none; }
-.cataract-inline-review > .cataract-biometry-review { max-height: inherit; }
-
-@media (min-width: 1151px) {
-  :is(.cataract-workspace, .cataract-scans-workspace):has(> .cataract-inline-review:not([hidden])) {
-    grid-template-columns: minmax(130px, 15%) minmax(139px, 16%) minmax(0, 1fr) minmax(275px, 33%);
-  }
-  .cataract-workspace.numeric-closed:has(> .cataract-inline-review:not([hidden])) {
-    grid-template-columns: minmax(145px, 17%) minmax(0, 1fr) minmax(275px, 35%);
-  }
-}
-
-@media (min-width: 781px) and (max-width: 1150px) {
-  :is(.cataract-workspace, .cataract-scans-workspace):has(> .cataract-inline-review:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr) minmax(255px, 1fr);
-  }
-  :is(.cataract-workspace, .cataract-scans-workspace):has(> .cataract-inline-review:not([hidden])) >
-  :is(.cataract-numeric, .cataract-orders, .cataract-soap, .cataract-scans-catalog) {
-    grid-area: auto;
-    position: static;
-    max-height: 28dvh;
-  }
-  :is(.cataract-workspace, .cataract-scans-workspace):has(> .cataract-inline-review:not([hidden])) >
-  :is(.cataract-report-preview, .cataract-scans-preview) { grid-area: 2 / 1; }
-  .cataract-inline-review:not([hidden]) { grid-area: 2 / 2; }
-}
-
-@media (max-width: 780px) {
-  .cataract-inline-review { position: static; max-height: none; margin-top: 8px; }
-  .cataract-work-view:not([data-mobile="files"]) .cataract-inline-review,
-  .cataract-scans-view:not([data-mobile="preview"]) .cataract-inline-review { display: none; }
 }

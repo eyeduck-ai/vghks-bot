@@ -567,7 +567,7 @@
       uploading = true; controls(); notify("正在本機核對 ZIP、各病人與附件…");
       const {loaded} = await api("import",zip);
       await listing(loaded[0]);
-      notify("已匯入 "+loaded.length+" 位病人。選取病人後按「影像辨識」可在本機取得候選結果。");
+      notify("已匯入 "+loaded.length+" 位病人。選取病人後按「數據擷取」，即可在本機辨識該病人的影像。");
     } catch(e) {fail(e);}
     finally {uploading=false;controls();}
   }

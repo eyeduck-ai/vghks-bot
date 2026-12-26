@@ -1,5 +1,6 @@
 """Cataract PDF scope, background progress and per-document outcomes."""
 
+import base64
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ from vghks_sdk.models import BinaryAsset, PdfAttachmentRef, ScannedRecord
 
 from vghks_bot.analysis_fetch import clean
 from vghks_bot.bot import BotApplication
+from vghks_bot.image_analysis import biometry_key, same_biometry_capture
 from vghks_bot.jobs import BusyError
 from vghks_bot.scanned_records import scan_id
 from vghks_bot.selftest_biometry import synthetic_biometry_pdf
@@ -88,6 +90,25 @@ class CataractBiometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "唯讀"):
             self.request("save_review", documents=[selection], capture_id=original["capture_id"], revision=1,
                          review=confirmed)
+
+    def test_location_upgrade_keeps_edits_only_for_identical_measurements_and_scope(self):
+        with patch("vghks_bot.image_analysis.biometry_key",
+                   side_effect=lambda *scope: biometry_key(*scope, version="1")):
+            selection, previous = self.capture_order()
+        draft = {"confirmed": False, "edits": [["eyes.OD.al", {"raw": "23.85", "value": 23.85}]]}
+        self.request("save_review", documents=[selection], capture_id=previous["capture_id"], revision=0, review=draft)
+        with patch("vghks_bot.biometry.extract_for_review") as extract:
+            saved = self.request("load", documents=[selection])
+            extract.assert_not_called()
+        self.assertEqual(saved["document"]["saved_review"], {"revision": 1, **draft})
+        _, current = self.capture_order()
+        self.assertNotEqual(current["processor_key"], previous["processor_key"])
+        self.assertEqual(current["saved_review"], {"revision": 0, **draft})
+        self.assertFalse(same_biometry_capture(previous, {**current, "data": {}}, "all"))
+        self.assertFalse(same_biometry_capture(previous, {**current, "pages": [1]}, "all"))
+        self.assertFalse(same_biometry_capture(previous, current, "biometry"))
+        with patch("vghks_bot.biometry.biometry_variant", return_value="lite"):
+            self.assertFalse(same_biometry_capture(previous, current, "all"))
 
     def test_draft_version_conflicts_stale_capture_and_clear_are_transactional(self):
         selection, captured = self.capture_order()
@@ -253,6 +274,34 @@ class CataractBiometryTests(unittest.TestCase):
         self.assertEqual({row["id"] for row in value["result"]["documents"]}, {scan_id(ref) for ref in refs})
         self.assertNotIn("//HFS01_1A0", str(value))
 
+    def test_preview_renders_only_the_current_local_pdf_and_page(self):
+        mrn = self.scope["mrn"]
+        ref = PdfAttachmentRef(mrn, f"//HFS01_1A0/EMRU/{mrn}/preview.pdf")
+        scan = scan_id(ref)
+        self.save_scans(ref)
+        data = synthetic_biometry_pdf("23.61", "24.51")
+        asset = self.analysis.store.save_asset(mrn, f"scan-asset:{scan}", BinaryAsset(data, "application/pdf"),
+                                               self.work.username)
+        selection = {"source": "scans", "documents": [{"id": scan, "digest": asset["digest"]}]}
+        with patch("vghks_bot.biometry.extract_for_review") as extract, patch.object(self.work.scans, "_download_ref") as fetch:
+            first = self.request("preview", page=1, **selection)
+            second = self.request("preview", page=2, **selection)
+            self.assertTrue(base64.b64decode(first["png"]).startswith(b"\x89PNG"))
+            self.assertNotEqual(first, second)
+            for page in (0, True, "all", 3):
+                with self.assertRaises(ValueError):
+                    self.request("preview", page=page, **selection)
+            with self.assertRaises(ValueError):
+                self.request("preview", page=1, mrn="TEST002", **selection)
+            for digest in (None, "b" * 64):
+                with self.assertRaises(ValueError):
+                    self.request("preview", page=1, source="scans", documents=[{"id": scan, "digest": digest}])
+            self.analysis.store.asset(asset["digest"])[0].write_bytes(synthetic_biometry_pdf("25.12"))
+            with self.assertRaisesRegex(ValueError, "已變更"):
+                self.request("preview", page=1, **selection)
+            extract.assert_not_called()
+            fetch.assert_not_called()
+
     def test_scan_api_returns_real_parser_output_for_the_selected_page(self):
         mrn = self.scope["mrn"]
         ref = PdfAttachmentRef(mrn, f"//HFS01_1A0/EMRU/{mrn}/biometry-report.pdf")
@@ -268,7 +317,9 @@ class CataractBiometryTests(unittest.TestCase):
         self.assertEqual((value["category"], value["view"]), ("biometry", "inline"))
         doc = value["result"]["documents"][0]
         self.assertEqual(doc["digest"], asset["digest"])
-        self.assertEqual(doc["review"]["eyes"]["OD"]["al"], {"pages": [2]})
+        self.assertEqual(doc["review"]["eyes"]["OD"]["al"]["pages"], [2])
+        self.assertIn("bbox", doc["review"]["eyes"]["OD"]["al"])
+        self.assertNotIn("iol_calculations", doc["review"])
         result = doc["data"]
         self.assertEqual(result["metadata"]["selected_pages"], [2])
         self.assertEqual(result["eyes"]["OD"]["al"]["candidate_value"], 23.62)
@@ -278,7 +329,8 @@ class CataractBiometryTests(unittest.TestCase):
         self.assertEqual(iol_value["result"]["category"], "iol")
         iol_doc = iol_value["result"]["documents"][0]
         self.assertNotIn("eyes", iol_doc["data"])
-        self.assertNotIn("review", iol_doc)
+        self.assertNotIn("eyes", iol_doc["review"])
+        self.assertIn("bbox", iol_doc["review"]["iol_calculations"][0]["rows"][0])
         iol = iol_doc["data"]["iol_calculations"][0]
         self.assertEqual((iol["page_number"], iol["lens_model"], iol["rows"][0]["iol_power"]), (2, "SYNTHETIC-LENS", 20.5))
 

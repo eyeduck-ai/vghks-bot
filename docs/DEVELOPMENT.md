@@ -89,6 +89,7 @@ py -3.11 -m venv .venv
 # 合成瀏覽器驗收及手動測試工作區
 .venv/Scripts/python.exe -B tests/bot_sidebar_entry.py
 .venv/Scripts/python.exe -B tests/bot_soap_entry.py
+.venv/Scripts/python.exe -B tests/bot_biometry_entry.py --preview-dir output
 .venv/Scripts/python.exe -B tests/bot_retina_entry.py
 .venv/Scripts/python.exe -B tests/bot_glaucoma_entry.py
 .venv/Scripts/python.exe -B tests/glaucoma_trend_ui.py

@@ -11,7 +11,7 @@ from threading import Lock
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from biometry_parser.models import ExtractionResult, FieldResult
+    from biometry_parser.models import Box, ExtractionResult, FieldResult
 
 OCR_MODEL_NAME = "ppocr-v6-small"
 BUNDLED_OCR_MODELS = "biometry_models"
@@ -211,6 +211,13 @@ def extract_biometry(pdf: bytes | Path, pages: list[int] | None = None) -> dict:
     return to_exchange_document(result)
 
 
+def _region(box: Box | None) -> dict:
+    """Parser coordinates are relative to the displayed page, from its top left."""
+    if box is None or box.x0 >= box.x1 or box.y0 >= box.y1:
+        return {}
+    return {"bbox": box.model_dump(mode="json")}
+
+
 def _field_review(field: FieldResult) -> dict:
     observations = [item for item in field.candidates if item.role == "summary"]
     if field.candidate_value is not None:
@@ -219,6 +226,13 @@ def _field_review(field: FieldResult) -> dict:
     if not observations:
         return {}
     evidence = {"pages": sorted({item.page_number for item in observations})}
+    # The review UI opens pages[0]. Never overlay another page's coordinates,
+    # or choose between conflicting values or multiple regions on that page.
+    if field.candidate_value is not None:
+        regions = [item.bbox for item in observations
+                   if item.page_number == evidence["pages"][0] and item.bbox is not None]
+        if regions and all(box == regions[0] for box in regions):
+            evidence.update(_region(regions[0]))
     # The pinned local OCR reports 0..1 uncalibrated scores. Native readings
     # have no score. Scores for an unrelated value are excluded above.
     scored = [item for item in observations if item.confidence is not None
@@ -240,6 +254,15 @@ def extract_for_review(pdf: bytes | Path, pages: list[int] | None, category: str
     # The pinned parser recognizes both record types in one pass. Project its
     # exchange document without revisiting the PDF or promoting candidates.
     data = to_exchange_document(result)
+    review = {}
+    if category != "biometry" and result.iol_calculations:
+        # Preserve table / row granularity separately from the compact exchange.
+        review["iol_calculations"] = [
+            {"table_id": table.table_id, "page_number": table.page_number, **_region(table.bbox),
+             "constants": [_region(item.bbox) for item in table.constants],
+             "rows": [_region(row.bbox) for row in table.rows]}
+            for table in result.iol_calculations
+        ]
     if category == "biometry":
         data.pop("iol_calculations")
         data["issues"] = [item for item in data["issues"]
@@ -253,10 +276,10 @@ def extract_for_review(pdf: bytes | Path, pages: list[int] | None, category: str
         data["issues"] = [item for item in data["issues"]
                           if item["code"] not in ("no_biometry", "unpaired_keratometry")
                           and item["field"] not in measurement_fields]
-        return data, {}
-    eyes = {eye: {name: evidence for name in EYE_FIELDS
-                  if (evidence := _field_review(result.scalar(name, eye)))} for eye in result.eyes}
-    return data, {"eyes": eyes}
+        return data, review
+    review["eyes"] = {eye: {name: evidence for name in EYE_FIELDS
+                            if (evidence := _field_review(result.scalar(name, eye)))} for eye in result.eyes}
+    return data, review
 
 
 def install_biometry_models() -> None:
