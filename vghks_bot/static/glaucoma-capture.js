@@ -2,9 +2,9 @@
 
 // Work only on authorized, already downloaded attachments for the selected patient.
 window.GlaucomaCapture = (() => {
-  const names = {oct:["RNFL"],vf:["MD","PSD","VFI"]};
-  const units = {RNFL:"µm",MD:"dB",PSD:"dB",VFI:"%"};
-  const formats = {RNFL:[1,999,0],MD:[-99.99,99.99,2],PSD:[0,99.99,2],VFI:[0,100,0]};
+  const names = {oct:["RNFL"],vf:["MD","PSD","VFI","Fovea"]};
+  const units = {RNFL:"µm",MD:"dB",PSD:"dB",VFI:"%",Fovea:"dB"};
+  const formats = {RNFL:[1,999,0],MD:[-99.99,99.99,2],PSD:[0,99.99,2],VFI:[0,100,0],Fovea:[0,99,0]};
   const messages = {unknown:"無法確認眼別或數據",unconfirmed:"辨識結果不確定",
     unsupported:"不支援此報告版型",unavailable:"本機辨識暫時無法使用"};
   const keyFor = (report,file) => JSON.stringify([report.id,file.digest]);
@@ -23,19 +23,28 @@ window.GlaucomaCapture = (() => {
     return node;
   }
   function create({api,trigger,status,current,render,open,reloadOnClose,temporary}) {
-    let session, busy, paused = false, reviewing;
+    let session, busy, paused = false, reviewing, clock;
     const live = s => s && s === session && current(s.course);
     function update() {
       const s = session;
       trigger.hidden = status.hidden = !s?.items.length;
-      if (trigger.hidden) return;
+      if (clock && (trigger.hidden || !s.active || paused)) {
+        clock.dispose();
+        clock = null;
+      }
+      if (trigger.hidden) {status.replaceChildren(); return;}
       const pending = s.items.filter(missing);
       const count = s.items.length - pending.length;
       const failures = s.items.filter(({key})=>s.failed.has(key)).length;
       const running = s.active && !paused;
       status.textContent = (running ? "擷取中 " : s.active || s.view.capturePaused ? "已暫停 " : "已處理 ")+
         count+" / "+s.items.length+(failures ? " · "+failures+" 份未完成" : "");
+      if (pending.length > failures) status.append(" · 待處理 "+(pending.length-failures)+" 份");
       if (s.error) status.textContent += " · "+s.error;
+      if (running) {
+        clock ??= ClinicalUI.elapsed();
+        status.append(" · 已用 ",clock);
+      }
       trigger.textContent = running ? "暫停擷取" : s.course.ocr?.enabled && pending.length ?
         (s.view.capturePaused ? "繼續擷取" : "數據擷取") : "核對數據";
       trigger.disabled = paused && !!pending.length;
@@ -71,6 +80,7 @@ window.GlaucomaCapture = (() => {
     }
     function attach(course,view) {
       const previous = session;
+      if (previous?.view !== view) {clock?.dispose(); clock = null;}
       session = null;
       if (course) {
         const items = [];
@@ -168,11 +178,11 @@ window.GlaucomaCapture = (() => {
           const value = current.find(m=>match(m,name,eye)), source = original.find(m=>match(m,name,eye));
           const field = el("input"), cell = el("td"), message = el("small");
           const identity = eye+name;
-          field.type = "text"; field.inputMode = "decimal";
+          field.type = "text"; field.inputMode = name==="Fovea" ? "text" : "decimal";
           field.setAttribute("aria-label",eye+" "+name);
           field.readOnly = !editable || processing;
           field.value = edits.get(identity) ?? String(value?.value ?? "");
-          field.placeholder = "—";
+          field.placeholder = name==="Fovea" && editable ? "數值 / Off" : "—";
           const locate = () => viewer.highlight(source?.bbox || value?.bbox);
           field.onfocus = field.onclick = locate;
           function status() {
@@ -212,10 +222,15 @@ window.GlaucomaCapture = (() => {
         for (const {field,name,eye} of fields) {
           const raw = field.value.normalize("NFKC").trim().replace(/^−/,"-");
           if (!raw) continue;
+          if (name==="Fovea" && /^(off|<\s*0)$/i.test(raw)) {
+            metrics.push({name,eye,value:raw.startsWith("<") ? "<0" : "Off",page,verified:true});
+            continue;
+          }
           const [min,max,digits] = formats[name], value = Number(raw);
           if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || value<min || value>max ||
               value!==Number(value.toFixed(digits))) {
-            result.textContent = eye+" "+name+" 請輸入 "+min+" 至 "+max+(digits ? "，最多兩位小數。" : " 的整數。");
+            result.textContent = eye+" "+name+" 請輸入 "+min+" 至 "+max+
+              (name==="Fovea" ? " 的整數、<0 或 Off。" : digits ? "，最多兩位小數。" : " 的整數。");
             field.focus();
             return;
           }

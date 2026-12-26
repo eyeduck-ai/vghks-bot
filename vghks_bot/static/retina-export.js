@@ -183,7 +183,7 @@ window.RetinaExport = (() => {
     const one=(node,selector)=>node.querySelector(selector);
     const all=(node,selector)=>Array.from(node.querySelectorAll(selector));
     const side=node=>node.closest(".cell").dataset.eye;
-    const timeline=one(document,"#timeline"),eyes=one(document,".paper-eyes");
+    const timeline=sourceTimeline(),eyes=one(document,".paper-eyes");
     const panel=one(document,".rt-trends");
     const days=all(timeline,"article").map(block=>{
       const date=one(block,"h2 small") || one(block,"h2 span");
@@ -246,7 +246,7 @@ window.RetinaExport = (() => {
       });
     }
 
-    for (const button of all(eyes,"button")) button.onclick=()=>{
+    for (const button of eyes ? all(eyes,"button") : []) button.onclick=()=>{
       focus=button.dataset.eye;
       for (const child of eyes.children) child.setAttribute("aria-pressed",String(child===button));
       trend.refresh();
@@ -255,7 +255,7 @@ window.RetinaExport = (() => {
       if (!trend) {
         trend=RetinaTrend.mount(panel,{
           rows:()=>days,eye:()=>focus,initialDay:"first",supportsCst,supportsVa,drugs,
-          dayLabel,day:date=>jump(days.findIndex(d=>d.date===date)),
+          dayLabel,day:jump && (date=>jump(days.findIndex(d=>d.date===date))),
           examLabels:new Map(labels.map(s=>[s,s])),
           cstIndicator,editImage,getReportCst:report=>report.cst
         });
@@ -266,7 +266,7 @@ window.RetinaExport = (() => {
 
   function build(rows,data,dates,assets) {
     const {doc,nonce,main,head,timeline,chart,headings,board,zero}=
-      paperFor("IVI 病程",rows,assets.css,dates?"就診日期":"追蹤時間");
+      paperFor("IVI 病程",rows,assets.css,dates?"就診日期":"追蹤時間",assets.views);
     chart.className="rt";
     const eyes=div("paper-eyes");
     eyes.setAttribute("role","group");

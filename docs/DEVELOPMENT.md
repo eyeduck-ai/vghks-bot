@@ -69,7 +69,7 @@ py -3.11 -m venv .venv
 ### 辨識與 PACS
 
 - `image_analysis.py` 以內容、版本和範圍識別處理結果。白內障掃描擷取另核對來源索引、PDF 雜湊、指定頁及類別。預覽與辨識共用下載。人工草稿以病人、附件、雜湊保存，寫入核驗擷取代碼與修訂版本，清除相依資料時同步清除。Biometry-Clip 批次 schema 1 保留原始解析依據。
-- PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
+- PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。白內障開啟擷取視窗才查頁數，計時從排入背景作業起算。驗收時用 `tests/bot_biometry_entry.py` 核對單份與批次選頁、關閉再開的進度及來源定位。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
 - `pacs.py` 只接受已核對清單的指定醫囑。明確 POST 至 `/reviews/pacs/open` 後，先唯讀預檢 DownloadApp，沿用帳號 SDK 序列鎖查原生參照。舊資料只補明細或文字，不重抓 JPG。不可將 JPEG 參照轉作原生參照，有多份時由使用者選擇。
 - 本機交接使用獨立 Session、跨程序鎖及全帳號互斥。不可快取啟動 context、回傳 Study／IP／URL、自動重送或代為啟動安裝 EXE。`HANDOFF_SENT` 只證明交接已送出。
 
@@ -103,7 +103,7 @@ py -3.11 -m venv .venv
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
 - `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。真實附件只在獲授權的本機檢驗，僅紀錄涵蓋筆數、耗時及快取命中情況，不將畫面或明細加入測試樣本。
-- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查目前病人與轉送勾選、主程式與單機背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。後者須使用裝有 Playwright 的 Python。
+- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查目前病人與轉送勾選、主程式與單機背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、Fovea 特殊值、圖表回看多頁 PDF 和列印。後者須使用裝有 Playwright 的 Python。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 白內障以 `test_cataract_order_scope.py` 驗證六位合成病人只有兩位需續跑、單眼 VAcC 表格及混合錯誤，以 `test_cataract_reads.py` 核對舊快取與缺項。爬蟲紀錄用 `test_activity.py` 驗證當頁讀取、跨帳號隔離、離線辨識及整批搜尋，再以 `bot_sidebar_entry.py` 核對同名任務的病歷號。辨識文字僅供目前帳號的活動頁顯示，不回寫任務、DEBUG 或效能紀錄。

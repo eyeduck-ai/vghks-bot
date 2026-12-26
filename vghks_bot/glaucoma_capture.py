@@ -6,13 +6,15 @@ import math
 import uuid
 
 from .analysis_store import digest
-from .glaucoma_vision import VERSION
+from .glaucoma_vision import OCT_VERSION, VF_VERSION
 from .image_analysis import ImageAnalysis, Processor
 from .retina_vision import supports_cst
 
-_PROCESSOR = Processor("glaucoma", VERSION)
+_PROCESSORS = {"oct": Processor("glaucoma", OCT_VERSION), "vf": Processor("glaucoma", VF_VERSION)}
 _FIELDS = {"oct": {"RNFL": ("µm", 1, 999)},
-           "vf": {"MD": ("dB", -99.99, 99.99), "PSD": ("dB", 0, 99.99), "VFI": ("%", 0, 100)}}
+           "vf": {"MD": ("dB", -99.99, 99.99), "PSD": ("dB", 0, 99.99), "VFI": ("%", 0, 100),
+                  "Fovea": ("dB", 0, 99)}}
+_LEGACY_FIELDS = ("RNFL", "MD", "PSD", "VFI")
 _CHANGED = "擷取資料或來源已變更，請重新開啟報告。"
 
 
@@ -21,7 +23,7 @@ def _key(report, image):
 
 
 def _processor(report, image):
-    return _PROCESSOR.identity(image["digest"], image["mime"], report["kind"])
+    return _PROCESSORS[report["kind"]].identity(image["digest"], image["mime"], report["kind"])
 
 
 def _reports(course):
@@ -37,7 +39,10 @@ def _view(scope, report, image, saved):
     # A reviewed page can be deliberately empty. Preserve it when upgrading OCR.
     edits = saved.get("reviewed", {})
     original = saved.get("original", [])
-    metrics = [dict(item, verified=False) for item in original if str(item["page"]) not in edits]
+    # A page reviewed in a prior version does not cover newly supported fields.
+    covered = saved.get("review_fields", {})
+    metrics = [dict(item, verified=False) for item in original
+               if str(item["page"]) not in edits or item["name"] not in covered.get(str(item["page"]), _LEGACY_FIELDS)]
     boxes = {(m["page"], m["name"], m["eye"]): m["bbox"] for m in original if m.get("bbox")}
     for page in edits.values():
         for row in page:
@@ -73,12 +78,14 @@ def _fields(kind, page, rows):
             raise ValueError("請核對擷取頁碼。")
         name, eye, value = row.get("name"), row.get("eye"), row.get("value")
         if (not isinstance(name, str) or name not in mapping or eye not in ("OD", "OS")
-                or (name, eye) in items or type(value) not in (int, float)):
+                or (name, eye) in items):
             raise ValueError("請核對項目、眼別與數值。")
         unit, low, high = mapping[name]
-        digits = 2 if unit == "dB" else 0
-        if not low <= value <= high or not math.isfinite(value) or round(value, digits) != value:
-            raise ValueError(f"請核對 {name} 的數值與小數位數。")
+        if name != "Fovea" or value not in ("Off", "<0"):
+            digits = 2 if name in ("MD", "PSD") else 0
+            if (type(value) not in (int, float) or not low <= value <= high
+                    or not math.isfinite(value) or round(value, digits) != value):
+                raise ValueError(f"請核對 {name} 的數值與小數位數。")
         items[name, eye] = {"page": page, "name": name, "eye": eye, "value": value, "unit": unit}
     return list(items.values())
 
@@ -96,6 +103,7 @@ def _process(action, values, scope, report, image, saved, load, active, meter=No
             return saved
         result = engine.glaucoma(load(), image["mime"], report["kind"], active=active)
         return {**result, "processor": processor, "reviewed": saved.get("reviewed", {}),
+                "review_fields": saved.get("review_fields", {}),
                 "revision": uuid.uuid4().hex}
 
     if action != "verify" or values.get("version") != _version(scope, report, saved):
@@ -111,7 +119,8 @@ def _process(action, values, scope, report, image, saved, load, active, meter=No
     if type(page) is not int or not 1 <= page <= saved["page_count"]:
         raise ValueError("請核對擷取頁碼。")
     fields = _fields(report["kind"], page, values.get("metrics"))
-    return {**saved, "revision": uuid.uuid4().hex, "reviewed": {**saved.get("reviewed", {}), str(page): fields}}
+    return {**saved, "revision": uuid.uuid4().hex, "reviewed": {**saved.get("reviewed", {}), str(page): fields},
+            "review_fields": {**saved.get("review_fields", {}), str(page): list(_FIELDS[report["kind"]])}}
 
 
 def _source(reports, values):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from time import time
 
 from .retina_vision import supports_cst
 
@@ -52,7 +53,9 @@ class RetinaCapture:
                 self.cancel = threading.Event()
             self.pending = True
             self.manual |= manual
-            self.state = {"mrn": mrn, "active": True, "revision": self.revision}
+            if not self.state.get("active"):
+                self.state = {"mrn": mrn, "active": True, "revision": self.revision,
+                              "started_ms": int(time() * 1000)}
             if self.worker is None:
                 self.worker = threading.Thread(target=self._run, name="retina-capture", daemon=True)
                 self.worker.start()

@@ -214,9 +214,16 @@ class CataractBiometryTests(unittest.TestCase):
         with patch("vghks_bot.biometry.extract_for_review", side_effect=parse) as extract:
             job = self.request("start", mode="selected", documents=[{**selected, "pages": [4, 2, 2]}])
             try:
+                self.assertEqual(job["current_pages"], [2, 4])
                 wait_event(entered, label="biometry started")
                 with patch.object(self.analysis, "member_demographics", side_effect=AssertionError):
-                    self.assertEqual(self.request("status")["state"], "running")
+                    current = self.request("status")
+                    self.assertEqual((current["state"], current["processed"], current["current_pages"]),
+                                     ("running", 0, [2, 4]))
+                    self.assertGreaterEqual(current["elapsed_ms"], job["elapsed_ms"])
+                    submitted = next(iter(self.analysis.biometry.latest.values())).submitted
+                    with patch("vghks_bot.cataract_biometry.monotonic", return_value=submitted + 45):
+                        self.assertEqual(self.request("status", job_id=job["job_id"])["elapsed_ms"], 45000)
                 self.assertEqual(self.request("status", mrn="TEST002"), {"state": "idle"})
                 with self.assertRaises(ValueError):
                     self.request("status", mrn="TEST002", job_id=job["job_id"])
@@ -231,6 +238,8 @@ class CataractBiometryTests(unittest.TestCase):
             value = self.wait_for_result(job)
             extract.assert_called_once_with(self.analysis.store.assets / selected["digest"], [2, 4], "all")
         self.assertEqual(value["state"], "completed")
+        self.assertIsNone(value["current_pages"])
+        self.assertGreaterEqual(value["elapsed_ms"], current["elapsed_ms"])
         self.assertEqual((value["category"], value["view"], value["result"]["category"]), ("all", "batch", "all"))
         self.assertEqual(value["result"]["documents"][0]["pages"], [2, 4])
         self.assertEqual(value["result"]["documents"][0]["data"]["measurements"], [{"eye": "OD"}])

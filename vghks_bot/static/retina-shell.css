@@ -71,6 +71,9 @@ button:disabled{opacity:.52;cursor:default}
 #r-facts [role=status]{color:#154d38}
 #r-facts [role=status]:empty,#r-facts:empty{display:none}
 #r-header .r-group{margin-left:auto}
+#r-capture:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--ui-accent);font-size:13px}
+#r-capture progress{width:72px;accent-color:var(--ui-accent)}
+#r-capture,#r-progress{font-variant-numeric:tabular-nums}
 #r-summary{color:var(--ui-muted);font-size:13px}
 #r-partial{background:#fff2d7;color:#794609;padding:2px 7px;font-size:12px;font-weight:600;border-radius:4px}
 main{max-width:2000px;margin:auto;padding:12px}
@@ -131,6 +134,10 @@ main{max-width:2000px;margin:auto;padding:12px}
 .r-proof footer{margin-top:16px}
 .r-proof button{min-height:38px}
 .r-proof input{accent-color:var(--ui-accent);width:18px;height:18px}
+.r-proof-views{display:flex;flex-wrap:wrap;gap:4px 24px;min-width:0;margin:12px 0;padding:8px 12px;border:1px solid var(--ui-border);border-radius:8px}
+.r-proof-views legend{padding-inline:4px;font-weight:600}
+.r-proof-views label{min-height:30px;cursor:pointer}
+.r-proof-hint{font-size:13px;color:var(--ui-accent)}
 @media(max-width:780px){
  #r-patients{position:static;max-height:clamp(260px,48dvh,330px);height:auto}
  #r-patients .patient-rail-header{padding:7px 10px;gap:5px}

@@ -5,13 +5,16 @@ window.GlaucomaTrend = (() => {
   const dayNumber = iso => Date.parse(iso) / 86400000;
   const eyes = ["OD", "OS"];
   const label = {oct:"OCT", vf:"VF", color:"Color", pachometry:"Pachometry"};
-  const reportUnits = {RNFL:"µm", MD:"dB", PSD:"dB", VFI:"%"};
+  const reportUnits = {RNFL:"µm", MD:"dB", PSD:"dB", VFI:"%", Fovea:"dB"};
   const reportNames = Object.keys(reportUnits);
+  const metricUnit = m => m.value==="Off" ? "" : reportUnits[m.name];
+  const metricText = m => [m.eye,m.name,m.value,metricUnit(m)].filter(v=>v!=="").join(" ");
   function reportMetrics(report, file, eye = "OU") {
     const kind = report.kind;
     return (file.capture?.metrics || []).filter(m => eyes.includes(m.eye) && (eye === "OU" || eye === m.eye) &&
       reportNames.includes(m.name) && kind === (m.name === "RNFL" ? "oct" : "vf") &&
-      Number.isFinite(m.value) && m.unit === reportUnits[m.name]);
+      m.unit === reportUnits[m.name] && (Number.isFinite(m.value) ||
+        (m.name === "Fovea" && (m.value === "Off" || m.value === "<0"))));
   }
   const procedures = {iridotomy:"Iridotomy", trabeculectomy:"Trabeculectomy", other:"其他手術"};
   function eventLabel(item) {
@@ -104,7 +107,9 @@ window.GlaucomaTrend = (() => {
   }
   const examName = m => (m.exam === "Va" ? "VA" : m.exam) + (m.correction === "glasses" ? " · 戴鏡" : "");
   const originState = m => m.origin && (m.origin.metric.verified ? "已核對" : "待核對");
-  const rawText = m => [eyeLabel(m.side), examName(m), m.raw, m.unit, originState(m)].filter(Boolean).join(" ");
+  const rawText = m => [eyeLabel(m.side), examName(m), m.raw, m.unit, originState(m),
+    (m.origin?.file.page || m.origin?.file.mime === "application/pdf") && "· 第 "+m.origin.metric.page+" 頁"
+  ].filter(Boolean).join(" ");
   const groupOf = m => m.origin ? m.exam : m.exam.startsWith("IOP") ? "IOP" : "VA";
   function el(tag, cls, ...children) {
     const node = document.createElement(tag);
@@ -164,8 +169,9 @@ window.GlaucomaTrend = (() => {
         for (const metric of reportMetrics(report,file,data.eye)) {
           const key = [metric.eye,metric.name,metric.value].join(":");
           if (observations.has(key) && !metric.verified) continue;
-          observations.set(key,{side:metric.eye, exam:metric.name, unit:metric.unit,
-            raw:String(metric.value), numeric:metric.value, origin:{report,file,metric}});
+          observations.set(key,{side:metric.eye, exam:metric.name, unit:metricUnit(metric),
+            raw:String(metric.value), numeric:Number.isFinite(metric.value) ? metric.value : null,
+            origin:{report,file,metric}});
         }
       }
       day.readings.push(...observations.values());
@@ -215,7 +221,7 @@ window.GlaucomaTrend = (() => {
     const visibleReading = m => metrics[groupOf(m)];
     const openMetric = ({report,file,metric}) => callbacks.metric ?
       callbacks.metric(report,file,metric) : callbacks.report(report);
-    const unplotted = m => visibleReading(m) && m.numeric === null;
+    const unplotted = m => !m.origin && visibleReading(m) && m.numeric === null;
     const classFilter = box("gt-classes");
     classFilter.setAttribute("role","group");
     classFilter.setAttribute("aria-label","依機轉篩選趨勢圖處方");
@@ -444,6 +450,14 @@ window.GlaucomaTrend = (() => {
         mark(day, cx, cy, "gt-raw", dayLabel(day.date) + " " + hint, {}, null,
           svg("rect", {x:-14,y:-10,width:28,height:20,rx:4}), svg("text", {y:4}, "原值"));
       });
+      // Off and <0 are reported states, never inferred zeroes on the dB axis.
+      const states = rows.flatMap(day => day.readings.filter(m => m.origin && m.numeric===null &&
+        visibleReading(m)).map(m => ({day,m})));
+      lane("Fovea 狀態", states, ({day,m}, cx, cy) => {
+        const cls = m.origin.metric.verified ? "gt-raw gt-state" : "gt-raw gt-state gt-secondary";
+        mark(day,cx,cy,cls,dayLabel(day.date)+" "+rawText(m),{"data-eye":m.side,"data-exam":m.exam},
+          ()=>openMetric(m.origin),svg("rect",{x:-14,y:-10,width:28,height:20,rx:4}),svg("text",{y:4},m.raw));
+      });
       const icons = {
         oct:"M-8 -4Q-4 -6 -2 -3T2 -3Q4 -6 8 -4 M-8 0Q0 4 8 0 M-8 4H8",
         vf:"M0 -8V8M-8 0H8M-7 0A7 7 0 1 0 7 0A7 7 0 1 0 -7 0M-3 -3h.1M3 3h.1",
@@ -624,5 +638,5 @@ window.GlaucomaTrend = (() => {
     update(data);
     return {update, destroy() {observer.disconnect(); windowControl.destroy(); view.remove();}};
   }
-  return {mount, reportMetrics, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
+  return {mount, reportMetrics, metricText, badges, issued, rxLabel, rxTitle, compareDrugs, eventLabel, procedures, labels:label, mechanisms:classes};
 })();

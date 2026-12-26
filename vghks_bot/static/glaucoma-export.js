@@ -1,7 +1,7 @@
 "use strict";
 window.GlaucomaExport = (() => {
   const {el,div,week,acuityText,paperFor,visitFor,timelineOptions,scriptFor,serialize} = ClinicalExport;
-  const {labels,procedures} = GlaucomaTrend;
+  const {labels,procedures,reportMetrics,metricText} = GlaucomaTrend;
   const group = (...parts) => JSON.stringify(parts);
 
   // Keys are scoped to this patient's view. Replaced files or changed results
@@ -90,8 +90,14 @@ window.GlaucomaExport = (() => {
         const {date,report,file,measurement,rx,event} = items.get(id);
         if (!dates.has(date)) dates.set(date,{date,images:[],measurements:[],medications:[],events:[]});
         const row = dates.get(date);
-        if (report) row.images.push({kind:report.kind,report:report.id,name:labels[report.kind],
-          mime:file.mime,url:asset(report,file)});
+        if (report) {
+          // Only the chosen image's effective readings travel with its masked pixels.
+          const metrics = reportMetrics(report,file).map(({name,eye,value,unit,verified,page=1})=>({
+            name,eye,value,unit,verified:!!verified,page
+          })).filter(m=>Number.isSafeInteger(m.page) && m.page>0);
+          row.images.push({kind:report.kind,report:report.id,name:labels[report.kind],
+            mime:file.mime,url:asset(report,file),metrics});
+        }
         if (measurement) row.measurements.push(measurement);
         if (rx) {
           if (rx.manual && !formulary.has(rx.drug) && !drugs.has(rx.drug))
@@ -108,8 +114,11 @@ window.GlaucomaExport = (() => {
       const {count,hidden} = summary();
       const counts = rows.length+" 個日期 · 已選 "+count+" 項"+(hidden ? "（含隱藏 "+hidden+" 項）" : "");
       const summaryLines = rows.map(r=>[r.date,...Object.keys(labels).map(k=>{
-        const n=r.images.filter(image=>image.kind===k).length;
-        return n && labels[k]+" × "+n;
+        const sources=r.images.filter(image=>image.kind===k);
+        const metrics=sources.flatMap(image=>image.metrics);
+        const pending=metrics.filter(m=>!m.verified).length;
+        return sources.length && labels[k]+" × "+sources.length+
+          (metrics.length ? "（含 "+metrics.length+" 筆數據"+(pending ? "，"+pending+" 筆待核對" : "")+"）" : "");
       }),r.measurements.length && r.measurements.length+" 筆量測",r.medications.length && r.medications.length+" 筆開立",
       r.events.length && r.events.length+" 筆手術與處置"]
         .filter(Boolean).join("　"));
@@ -146,8 +155,8 @@ window.GlaucomaExport = (() => {
 
   // Copied into the downloaded page. The data is in inert text, never script.
   function portable() {
-    const model = JSON.parse(document.getElementById("course").textContent);
-    const timeline = document.getElementById("timeline"), chart = document.getElementById("chart");
+    const model = JSON.parse(document.getElementById("course")?.textContent || "{}");
+    const timeline = sourceTimeline(), chart = document.getElementById("chart");
     const figures = [...timeline.querySelectorAll("figure")];
     let trend;
     // Each exam owns its current page, including when opened from a chart marker.
@@ -165,18 +174,25 @@ window.GlaucomaExport = (() => {
         if (counter) counter.textContent=(current+1)+" / "+count;
         if (previous===document.activeElement) photo.focus({preventScroll:true});
       }
-      const open=(index,fromTimeline)=>viewPhotos(photos,index,fromTimeline,()=>caption,select);
+      const open=(index,fromTimeline)=>viewPhotos(photos,index,fromTimeline,n=>{
+        const page=photos[n].dataset.page;
+        return caption+(page ? " · 第 "+page+" 頁" : "");
+      },select);
       photos.forEach((photo,index)=>{photo.onclick=()=>open(index,true);});
+      for (const link of figure.querySelectorAll(".paper-metrics button"))
+        link.onclick=()=>open(Number(link.dataset.frame),true);
       photoStrip(figure,photos,()=>current,select);
       select(0);
       figure.classList.add("ready");
-      return ()=>open(current,false);
+      return (index=current)=>open(index,false);
     });
     const dateLabel = iso => model.absolute ? iso : Math.round((Date.parse(iso)-Date.UTC(2000,0,1))/60480000)/10+" 週";
     const {jump,dayLabel}=navigate(()=>{
       if (trend) trend.update(model);
       else trend=GlaucomaTrend.mount(chart,model,{
-        dateLabel,dayLabel,report:report=>openReports[report.index](),day:date=>jump(model.dates.findIndex(d=>d.date===date))
+        dateLabel,dayLabel,report:report=>openReports[report.index](),
+        metric:(report,file)=>openReports[report.index](file.index),
+        day:jump && (date=>jump(model.dates.findIndex(d=>d.date===date)))
       },{initialDay:"first"});
     });
   }
@@ -223,7 +239,7 @@ window.GlaucomaExport = (() => {
     return strip;
   }
 
-  function reportFor(images,label,when,pixels) {
+  function reportFor(images,label,when,pixels,report) {
     const figure=el("figure"), bar=el("figcaption");
     const name=el("strong",label);
     name.append(el("span"," · "+when));
@@ -244,6 +260,25 @@ window.GlaucomaExport = (() => {
     images.forEach((item,i)=>{
       const button=el("button"), image=el("img");
       button.className="photo";
+      if (item.page) button.dataset.page=item.page;
+      const file={index:i};
+      report.images.push(file);
+      const metrics=item.metrics.filter(m=>m.page===(item.page || 1));
+      if (metrics.length) {
+        file.capture={metrics};
+        if (item.page) file.page=item.page;
+        const readings=div("paper-metrics");
+        if (item.page) readings.append(el("strong","第 "+item.page+" 頁"));
+        for (const m of metrics) {
+          const state=m.verified ? "已核對" : "待核對";
+          const link=el("button",metricText(m)+" · "+state);
+          link.title="開啟來源影像";
+          link.dataset.verified=m.verified;
+          link.dataset.frame=i;
+          readings.append(link);
+        }
+        figure.append(readings);
+      }
       image.dataset.pixels="";
       image.alt=caption+" · "+(i+1)+" / "+images.length;
       image.loading="lazy";
@@ -256,7 +291,7 @@ window.GlaucomaExport = (() => {
 
   function build(rows,absolute,assets,aliases) {
     const {doc,nonce,main,head,timeline,chart,headings,board,zero}=
-      paperFor("青光眼病程",rows,assets.css,"日期與量測");
+      paperFor("青光眼病程",rows,assets.css,"日期與量測",assets.views);
     const offset=Date.UTC(2000,0,1)-Date.parse(zero);
     const dateFor=iso=>!iso || absolute ? iso : new Date(Date.parse(iso)+offset).toISOString().slice(0,10);
     const model={dates:[],medications:[],absolute}, pixels=[];
@@ -299,8 +334,9 @@ window.GlaucomaExport = (() => {
         let number=0;
         for (const images of groups.values()) {
           const label=labels[kind]+(groups.size>1?" "+(++number):"");
-          reports.push({kind,index:index++});
-          cell.append(reportFor(images,label,when,pixels));
+          const report={kind,index:index++,images:[]};
+          reports.push(report);
+          cell.append(reportFor(images,label,when,pixels,report));
         }
         if (!groups.size) cell.classList.add("empty");
         article.append(cell);
@@ -309,10 +345,14 @@ window.GlaucomaExport = (() => {
     }
     timelineOptions(head,timeline);
     if (pixels.length) timeline.append(el("footer","點圖放大，左右滑動或按方向鍵翻頁。雙指縮放，放大後單指拖曳。按 Esc 或 × 返回。"));
-    const data=el("div",JSON.stringify(model));
-    data.id="course";data.hidden=true;
     const script=scriptFor(nonce,assets.trend,portable);
-    doc.body.append(main,data,script);
+    doc.body.append(main);
+    if (assets.views?.chart !== false) {
+      const data=el("div",JSON.stringify(model));
+      data.id="course";data.hidden=true;
+      doc.body.append(data);
+    }
+    doc.body.append(script);
     return serialize(doc,pixels);
   }
   return {selection};

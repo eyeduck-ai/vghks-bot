@@ -773,98 +773,33 @@ window.CataractUI = (() => {
 
   function createPdfExtraction(biometry, doc) {
     const element = el("div", undefined, "cataract-pdf-extraction");
-    const extract = button("擷取PDF", run, "quiet attachment-control");
-    const group = el("fieldset", undefined, "cataract-pdf-pages");
-    const numbers = el("div", undefined, "cataract-pdf-page-choices");
+    const extract = button("數據擷取", () => biometry.chooseDocument(doc), "quiet attachment-control");
+    extract.setAttribute("aria-haspopup", "dialog");
     const status = el("p", undefined, "caption cataract-pdf-status");
     status.setAttribute("role", "status");
     const retry = button("重讀核對結果", () => biometry.reloadDocument(doc), "quiet-button");
-    retry.hidden = true;
     const review = button("查看核對結果", () => biometry.openDocument(job.result), "quiet-button");
-    review.hidden = true;
-    const selected = new Set();
-    let file = null, job = {}, loading = false, pageError = "", startError = "", disposed = false;
-    let unsubscribe;
+    let job = {}, unsubscribe;
+    element.append(extract, review, retry, status);
 
-    function checkbox(text, ariaLabel, update) {
-      const label = el("label", undefined, "check-label");
-      const input = el("input");
-      input.type = "checkbox";
-      input.setAttribute("aria-label", ariaLabel);
-      input.addEventListener("change", () => {update(input.checked); render();});
-      label.append(input, el("span", text));
-      return [label, input];
-    }
-
-    const [wholeLabel, whole] = checkbox("整份", "整份 PDF", checked => {
-      if (checked) {
-        selected.clear();
-        for (const input of numbers.querySelectorAll("input")) input.checked = false;
-      }
-    });
-    whole.checked = true;
-    group.append(el("legend", "擷取頁碼", "sr-only"), wholeLabel, numbers);
-    element.append(extract, group, review, retry, status);
-
-    function render() {
-      group.hidden = !file;
-      extract.textContent = pageError ? "重讀頁數" : "擷取PDF";
-      extract.disabled = loading || !pageError && (!file || job.busy || !whole.checked && !selected.size);
+    function render(next) {
+      job = next;
+      extract.textContent = job.running ? "查看擷取進度" : "數據擷取";
+      extract.disabled = !!job.busy && !job.running;
       review.hidden = !job.result?.documents.some(row => row.id === doc.id && row.digest === doc.digest);
       review.disabled = !!job.busy;
       retry.hidden = !job.restoreError || job.restoring || !biometry.reloadDocument;
       const savedMessage = job.changed ? "原始 PDF 已變更，請重新擷取。" : job.restoreError ||
         (job.restoring ? "正在讀取本機核對結果…" : job.saved ? "已載入本機擷取與核對結果。" : "");
-      const message = [pageError || startError || (loading ? "正在讀取 PDF 頁數…" : job.message), savedMessage]
-        .filter(Boolean).join(" ");
+      const message = [job.message, savedMessage].filter(Boolean).join(" ");
       if (status.textContent !== message) status.textContent = message;
       status.hidden = !message;
-      status.classList.toggle("form-error", !!(pageError || startError || job.restoreError || job.changed || job.error || job.state === "failed"));
-    }
-
-    async function loadPages() {
-      loading = true;
-      pageError = "";
-      render();
-      try {
-        const pages = await biometry.readPages(doc, () => !disposed && element.isConnected);
-        if (disposed) return;
-        if (!pages) throw new Error("無法讀取此 PDF 的頁數。");
-        file = {id:doc.id, digest:pages.digest || doc.digest};
-        for (let page = 1; page <= pages.count; page++) {
-          const [label] = checkbox(String(page), `第 ${page} 頁`, checked => {
-            if (checked) {selected.add(page); whole.checked = false;}
-            else selected.delete(page);
-          });
-          numbers.append(label);
-        }
-      } catch (error) {
-        if (!disposed) pageError = error.message || "無法讀取此 PDF 的頁數。";
-      } finally {
-        loading = false;
-        if (!disposed) render();
-      }
-    }
-
-    async function run() {
-      if (disposed || extract.disabled) return;
-      if (pageError) return loadPages();
-      startError = "";
-      try {
-        await biometry.startDocument(file, whole.checked ? undefined : [...selected], "all");
-      } catch (error) {
-        if (!disposed) startError = error.message || "無法安排背景擷取。";
-      } finally {
-        if (!disposed) render();
-      }
+      status.classList.toggle("form-error", !!(job.restoreError || job.changed || job.error || job.state === "failed"));
     }
 
     return {element,
-      activate() {
-        unsubscribe = biometry.subscribeDocument(doc, next => {job = next; render();});
-        void loadPages();
-      },
-      dispose() {disposed = true; unsubscribe?.(); element.remove();}};
+      activate() {unsubscribe = biometry.subscribeDocument(doc, render);},
+      dispose() {unsubscribe?.(); element.remove();}};
   }
 
   function clearOrderExtraction() {

@@ -251,10 +251,16 @@ window.ClinicalExport = (() => {
     return tabs;
   }
 
-  function paperFor(title,rows,css,firstColumn) {
+  function paperFor(title,rows,css,firstColumn,views={timeline:true,chart:true}) {
     const {doc,nonce}=documentFor(title,css);
     const main=el("main"),head=el("header"),timeline=div("paper-timeline"),chart=div("");
-    head.append(el("h1",title),el("p",rows.length+" 個日期 · 首個選取日為第 0 週"),tabsFor(timeline,chart));
+    head.append(el("h1",title),el("p",rows.length+" 個日期 · 首個選取日為第 0 週"));
+    if (views.timeline && views.chart) head.append(tabsFor(timeline,chart));
+    else {
+      timeline.id="timeline";
+      chart.id="chart";
+      head.append(el("strong",views.chart?"趨勢圖":"影像時間軸"));
+    }
     const restore=el("button","展開所有欄"),restoreDays=el("button","展開所有日期");
     restore.className="restore";
     restoreDays.className="restore-days";
@@ -268,7 +274,17 @@ window.ClinicalExport = (() => {
     board.setAttribute("role","region");
     board.setAttribute("aria-label","就診紀錄與檢查影像");
     timeline.append(restoreDays,div("paper-sticky",pan,div("paper-head",headings)),board);
-    main.append(head,timeline,chart);
+    main.append(head);
+    if (views.timeline) main.append(timeline);
+    else {
+      // The chart reads only the selected, masked sources. Keep its backing
+      // figures inert and outside the document, including when printing.
+      const sources=el("template");
+      sources.id="paper-sources";
+      sources.content.append(timeline);
+      main.append(sources);
+    }
+    if (views.chart) main.append(chart);
     return {doc,nonce,main,head,timeline,chart,headings,board,zero:rows[0].date};
   }
 
@@ -282,6 +298,7 @@ window.ClinicalExport = (() => {
   }
 
   function timelineOptions(head,timeline) {
+    if (!timeline.parentElement) return;
     function checkbox(id,text) {
       const label=el("label"),input=el("input");
       input.type="checkbox";
@@ -422,10 +439,18 @@ window.ClinicalExport = (() => {
     };
   }
 
+  function sourceTimeline() {
+    const timeline=document.getElementById("timeline");
+    if (timeline) return timeline;
+    // Let the viewer decode adjacent pages without displaying a timeline.
+    const sources=document.getElementById("paper-sources");
+    return sources.timeline ||= document.adoptNode(sources.content.firstElementChild);
+  }
+
   function navigate(drawTrend) {
-    const tabs=document.querySelector(".paper-tabs"), buttons=[...tabs.children];
-    const timeline=document.getElementById("timeline"), chart=document.getElementById("chart");
-    const reveal=bindTimeline(timeline);
+    const tabs=document.querySelector(".paper-tabs"), buttons=tabs ? [...tabs.children] : [];
+    const timeline=sourceTimeline(), chart=document.getElementById("chart");
+    const reveal=timeline.isConnected && bindTimeline(timeline);
     const zero=timeline.querySelector("article h2 small")?.textContent;
     const dayLabel=zero ? date=>date+" · "+week(date,zero) : undefined;
     function activate(tab) {
@@ -448,16 +473,21 @@ window.ClinicalExport = (() => {
         next.focus();
       };
     }
-    activate(buttons[0]);
-    tabs.hidden=false;
+    if (tabs) {
+      activate(buttons[0]);
+      tabs.hidden=false;
+    } else if (chart) {
+      // The caller first needs to bind the returned labels and callbacks.
+      queueMicrotask(drawTrend);
+    }
 
     // Chromium prints the screen-sized SVG before ResizeObserver runs. Draw at
     // paper scale and fit the chosen interval, including a nonzero scroll offset.
     let restore;
     window.addEventListener("beforeprint",()=>{
-      for (const img of timeline.querySelectorAll("img")) img.loading="eager";
-      const scroll=chart.querySelector(".ctw-scroll");
-      if (restore || chart.hidden || !scroll?.clientWidth) return;
+      if (reveal) for (const img of timeline.querySelectorAll("img")) img.loading="eager";
+      const scroll=chart?.querySelector(".ctw-scroll");
+      if (restore || !chart || chart.hidden || !scroll?.clientWidth) return;
       scroll.style.width="136mm";
       drawTrend();
       const copy=scroll.querySelector("svg").cloneNode(true);
@@ -491,7 +521,7 @@ window.ClinicalExport = (() => {
       row.focus({preventScroll:true});
       row.scrollIntoView({block:"start"});
     }
-    return {jump,dayLabel};
+    return {jump:tabs ? jump : null,dayLabel};
   }
 
   // The page on screen remains authoritative until the requested image is
@@ -704,7 +734,7 @@ window.ClinicalExport = (() => {
     const args=vocabulary.map(value=>JSON.stringify(value).replaceAll("<","\\u003c"));
     // Serialize the same self-contained timeline and viewer into each HTML.
     const zoom=window.ClinicalUI?.zoomInput && window.ClinicalImageViewer?.zoomSource?.();
-    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,navigate,zoom || "const imageZoom=null;",
+    const program=[";(()=>{","const week="+week.toString()+";",bindTimeline,sourceTimeline,navigate,zoom || "const imageZoom=null;",
       "let photoSession=0;",photoPager,touchPhotos,photoStrip,viewPhotos,
       "("+init.toString()+")("+args.join(",")+");","})();"].join("\n");
     const script=el("script",trend+"\n"+program);
@@ -760,6 +790,22 @@ window.ClinicalExport = (() => {
       dialog.append(details);
     } else dialog.append(el("p",counts));
 
+    const choices=el("fieldset"), hint=el("p");
+    choices.className="r-proof-views";
+    choices.append(el("legend","報告內容"));
+    function viewOption(text) {
+      const label=el("label"),input=el("input");
+      input.type="checkbox";
+      input.checked=true;
+      input.onchange=()=>lock(false);
+      label.append(input,text);
+      choices.append(label);
+      return input;
+    }
+    const timeline=viewOption("影像時間軸"),chart=viewOption("趨勢圖");
+    hint.setAttribute("aria-live","polite");
+    hint.className="r-proof-hint";
+    dialog.append(choices,hint);
     const names=el("input");
     names.type="checkbox";
     if (customNames.length) {
@@ -799,7 +845,11 @@ window.ClinicalExport = (() => {
     const index=()=>select.selectedIndex;
     function lock(value) {
       busy=value;
-      names.disabled=dates.disabled=edit.disabled=download.disabled=select.disabled=busy;
+      choices.disabled=names.disabled=dates.disabled=edit.disabled=select.disabled=busy;
+      const empty=!timeline.checked && !chart.checked;
+      download.disabled=busy || empty;
+      hint.textContent=empty ? "請至少勾選一種報告內容。" : !timeline.checked && sources.length ?
+        "只輸出趨勢圖時仍會附上勾選的影像，方便從圖中回看來源。請先確認遮蔽範圍。" : "";
       back.disabled=busy || index()<=0;
       next.disabled=busy || index()>=items.length-1;
       undo.disabled=busy || !original || !masks[index()]?.length;
@@ -918,7 +968,7 @@ window.ClinicalExport = (() => {
     next.onclick=()=>preview(index()+1);
 
     download.onclick=async ()=>{
-      if (busy || start) return;
+      if (busy || start || (!timeline.checked && !chart.checked)) return;
       collapse();
       lock(true);
       try {
@@ -967,7 +1017,9 @@ window.ClinicalExport = (() => {
         }
         const pages=rows.map(row=>({...row,images:row.images.flatMap(image=>rendered.get(image))}));
         if (!dialog.open || !valid()) return dialog.close();
-        const blob=build(pages,dates.checked,{css:[palette,common,paper,windowCss,css].join("\n"),trend:windowJs+"\n"+trend},names.checked);
+        const views={timeline:timeline.checked,chart:chart.checked};
+        const styles=views.chart ? [palette,common,paper,windowCss,css] : [palette,common,paper];
+        const blob=build(pages,dates.checked,{views,css:styles.join("\n"),trend:views.chart ? windowJs+"\n"+trend : ""},names.checked);
         const link=el("a"); link.download=filename;link.href=URL.createObjectURL(blob);
         document.body.append(link);link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);

@@ -316,7 +316,9 @@ def _verify(page, pdf_requests):
     assert page.evaluate("async () => {await done; return report === null;}")
 
     page.evaluate("start(['image','pdf'])")
-    expect(dialog.get_by_role("checkbox")).to_have_count(1)
+    expect(dialog.get_by_role("checkbox")).to_have_count(3)
+    for name in ("影像時間軸", "趨勢圖"):
+        expect(dialog.get_by_label(name, exact=True)).to_be_checked()
     expect(dates).to_be_checked()
     dates.uncheck()
     expect(dialog.locator("canvas")).to_be_hidden()
@@ -564,6 +566,72 @@ def _zoom(page):
     page.set_viewport_size(before)
 
 
+def _single_views(page, *, glaucoma=False):
+    """A single-view download has no second tab or broken jump back to the timeline."""
+    for chart in (True, False):
+        page.evaluate("() => { window.done = exportCourse(); }")
+        dialog = page.locator(".r-proof")
+        timeline = dialog.get_by_label("影像時間軸", exact=True)
+        graph = dialog.get_by_label("趨勢圖", exact=True)
+        download = dialog.locator(".r-strong")
+        expect(timeline).to_be_checked()
+        expect(graph).to_be_checked()
+        timeline.uncheck()
+        graph.uncheck()
+        expect(download).to_be_disabled()
+        expect(dialog).to_contain_text("至少勾選一種")
+        (graph if chart else timeline).check()
+        if chart:
+            expect(dialog).to_contain_text("附上勾選的影像")
+        dialog.get_by_label("另外列出實際日期").uncheck()
+        with page.expect_download() as event:
+            download.click()
+        page.evaluate("() => window.done")
+        path = event.value.path()
+        html = path.read_text(encoding="utf8")
+        assert "PRIVATE_" not in html and "2024-" not in html and "http://retina.test" not in html
+        with tempfile.TemporaryDirectory() as directory, page.context.browser.new_context(
+                service_workers="block", offline=True) as context:
+            path = Path(directory) / event.value.suggested_filename
+            event.value.save_as(path)
+            saved = context.new_page()
+            saved.set_default_timeout(6000)
+            errors = []
+            saved.on("pageerror", lambda error, log=errors: log.append(str(error)))
+            saved.on("request", lambda req, log=errors, file=path: log.append(req.resource_type) if req.url != file.as_uri() else None)
+            saved.goto(path.as_uri())
+            assert not errors, errors
+            expect(saved.locator(".paper-tabs,.ctw-jump")).to_have_count(0)
+            expect(saved.locator("#timeline" if chart else "#chart")).to_have_count(0)
+            if chart:
+                expect(saved.locator("#chart")).to_be_visible()
+                if glaucoma:
+                    expect(saved.locator('.gt-point[data-exam="RNFL"]')).to_have_count(1)
+                    expect(saved.locator('.gt-point[data-exam="Fovea"]')).to_have_count(1)
+                    expect(saved.locator(".gt-state")).to_have_count(2)
+                    saved.locator('.gt-point[data-exam="RNFL"]').press("Enter")
+                else:
+                    saved.locator(".tr-exam").first.press("Enter")
+            elif glaucoma:
+                saved.locator("#expand").check()
+                readings = saved.locator(".paper-metrics")
+                expect(readings.filter(has_text="RNFL")).to_contain_text("第 2 頁")
+                expect(readings.filter(has_text="Off")).to_contain_text("待核對")
+                expect(readings.filter(has_text="<0")).to_contain_text("已核對")
+                readings.get_by_role("button", name="RNFL").click()
+            else:
+                saved.locator(".photo:visible").first.click()
+            expect(saved.locator(".paper-viewer")).to_be_visible()
+            if glaucoma:
+                expect(saved.locator(".paper-position")).to_have_text("2 / 2")
+                saved.keyboard.press("ArrowLeft")
+                expect(saved.locator(".paper-position")).to_have_text("1 / 2")
+            saved.keyboard.press("Escape")
+            saved.emulate_media(media="print")
+            expect(saved.locator("#chart" if chart else "#timeline")).to_be_visible()
+            assert not errors, errors
+
+
 def _course(page, preview):
     """Exercise the real export workflow with deterministic illustrations, never patient files."""
     page.set_viewport_size({"width": 1200, "height": 855})
@@ -641,10 +709,11 @@ def _course(page, preview):
         view.dates.reverse();
         view.events.reverse();
         for (const ids of [pick.images,pick.acuity,pick.events]) ids.reverse();
-        window.done = RetinaExport.prepare(view,pick,{
+        window.exportCourse = ()=>RetinaExport.prepare(view,pick,{
             summary:"影像 8　視力 6　IVI 6　含已隱藏項目 2 筆",
             summaryLines
         });
+        window.done = exportCourse();
         return pick.images.length;
     }""")
     expect(page.locator(".r-proof")).to_be_visible()
@@ -658,6 +727,7 @@ def _course(page, preview):
     page.evaluate("() => window.done")
     # Navigate the download independently. Nothing from the exporting workspace is available.
     path = download.value.path()
+    _single_views(page)
     page.route("http://retina.test/download", lambda route: route.fulfill(path=path, content_type="text/html"))
     page.goto("http://retina.test/download")
     expect(page.locator("h1")).to_have_text("IVI 病程")
@@ -1222,7 +1292,15 @@ def _glaucoma(page, preview, jpeg):
         }
         const date = dates[0].date;
         dates[0].reports.push({id:"PRIVATE_PACHY",kind:"pachometry",images:[{mime:"image/png",digest:"PRIVATE_PAGE"}]});
-        dates[0].reports.push({id:"PRIVATE_PDF",kind:"oct",images:[{mime:"application/pdf",digest:"PRIVATE_PDF"}]},
+        const capture = metrics=>({metrics,original:[{name:"PRIVATE_ORIGINAL"}],version:"PRIVATE_VERSION"});
+        const fovea = (value,eye="OD",verified=false)=>({name:"Fovea",value,eye,verified,unit:"dB",page:1});
+        dates[0].reports[1].images[0].capture=capture([fovea(98)]);
+        dates[0].reports[1].images[1].capture=capture([fovea("Off"),fovea("<0","OS",true)]);
+        dates[0].reports[0].images[0].capture=capture([{name:"Fovea",value:97,eye:"OD",unit:"dB",page:1}]);
+        dates[0].reports.push({id:"vf-fovea",kind:"vf",images:[{mime:"image/png",digest:"extra-vf",
+            capture:capture([fovea(32)])}]});
+        dates[0].reports.push({id:"PRIVATE_PDF",kind:"oct",images:[{mime:"application/pdf",digest:"PRIVATE_PDF",
+            capture:capture([{name:"RNFL",value:84,unit:"µm",eye:"OD",verified:true,page:2,raw:"PRIVATE_RAW"}])}]},
             {id:"PRIVATE_COLOR",kind:"color",images:[{mime:"image/jpeg",digest:"PRIVATE_COLOR"}]});
         dates[0].events = [
             {id:"PRIVATE_IR",source:"order",date,kind:"iridotomy",eye:"OS",label:"PRIVATE_ORDER"},
@@ -1249,6 +1327,7 @@ def _glaucoma(page, preview, jpeg):
         const course = {dates,medications,manual_drugs:[{drug:"Timoptol"}]};
         const view = {folded:new Set([early,"2024-02-05"]),collapsed:new Set(["vf"]),hidden:new Set()};
         const picks = GlaucomaExport.selection(course,course,view);
+        window.includeFovea = (on=true)=>picks.edit(["file","vf-fovea","extra-vf"],on);
         picks.edit(["file","vf0","second"], true);
         picks.edit(["event","PRIVATE_SKIP"], false);
         picks.edit(["event","PRIVATE_RX2"], false);
@@ -1292,6 +1371,10 @@ def _glaucoma(page, preview, jpeg):
     assert "PRIVATE_" not in html and "http://retina.test" not in html
     assert all(day in html for day in DATES) and "2023-11-01" not in html and "2024-02-05" not in html
     assert "Custom " not in html and "自訂藥物 1" in html and "其他手術 1" in html
+    assert "Fovea 98" not in html and "Fovea 97" not in html
+    page.evaluate('() => { window.includeFovea(); }')
+    _single_views(page, glaucoma=True)
+    page.evaluate('() => { window.includeFovea(false); }')
     page.evaluate("() => { window.done = exportCourse(); }")
     dates.uncheck()
     names.check()
@@ -1371,7 +1454,8 @@ def _glaucoma(page, preview, jpeg):
     picker = page.get_by_label("趨勢圖日期")
     expect(picker).to_have_value(DATES[1])
     picker.select_option(DATES[0])
-    expect(page.locator(".gt-point")).to_have_count(6)
+    expect(page.locator(".gt-point")).to_have_count(7)
+    expect(page.locator(".gt-state")).to_have_count(2)
     expect(page.locator(".gt-rx")).to_have_count(7)
     category = page.locator('.gt-class-filter[data-mechanism="hyperosmotic"]')
     category.click()

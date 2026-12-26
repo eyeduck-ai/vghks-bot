@@ -150,6 +150,7 @@ window.CataractBiometry = (() => {
     let job = null, error = "", starting = false, checking = false, statusKnown = false, timer = 0, revision = 0;
     let currentStatus, draft = new Map(), detachWorkspace = null, choosing = false;
     let reviewedResult = null, editor = null, shownDocument = 0, singleResult = null;
+    let single = null, clock = null, startedAt = 0;
     const attached = () => element.isConnected && current(account, cohortId, mrn);
     const keyOf = doc => [doc.id, source === "orders" ? doc.digest : ""].join(":");
     const reference = (doc, digest = doc.digest) => digest ? {id: doc.id, digest} : {id: doc.id};
@@ -249,14 +250,14 @@ window.CataractBiometry = (() => {
     }
 
     const element = el("div", undefined, "cataract-biometry");
-    const launcher = button("擷取眼科測量", () => open(), "cataract-biometry-launcher quiet-button");
+    const launcher = button("批次數據擷取", () => open(), "cataract-biometry-launcher quiet-button");
     const summary = el("span", undefined, "small muted");
     const workspace = el("dialog", undefined, "cataract-biometry-workspace");
     workspace.addEventListener("close", () => { if (!workspace.open) dismiss(); });
     workspace.id = id;
     launcher.setAttribute("aria-controls", id);
     launcher.setAttribute("aria-haspopup", "dialog");
-    const heading = el("h1", source === "orders" ? "醫囑 PDF 擷取" : "掃描病歷 PDF 擷取");
+    const heading = el("h1", source === "orders" ? "醫囑 PDF 數據擷取" : "掃描病歷 PDF 數據擷取");
     heading.append(el("span", mrn, "cataract-biometry-mrn"));
     heading.id = `${id}-title`;
     heading.tabIndex = -1;
@@ -291,6 +292,7 @@ window.CataractBiometry = (() => {
     search.addEventListener("input", renderSelection);
     catalogTools.append(modeLabel, search);
     const catalog = el("div", undefined, "cataract-biometry-catalog");
+    const singlePages = el("div", undefined, "cataract-biometry-single");
     const empty = el("p", undefined, "small muted");
     const selectionStatus = el("span", undefined, "small muted");
     const submit = button("開始背景擷取", () => void startSelection(), "primary");
@@ -305,9 +307,12 @@ window.CataractBiometry = (() => {
     const selectionTitle = el("h2", "PDF 清單");
     selectionTitle.id = `${id}-selection`;
     selection.setAttribute("aria-labelledby", selectionTitle.id);
-    selection.append(selectionTitle, catalogTools, empty, catalog, actions);
+    const hint = el("p", "預設擷取全部數據。頁數較多時，可指定頁面以縮短處理時間。", "small muted");
+    selection.append(selectionTitle, hint, singlePages, catalogTools, empty, catalog, actions);
     const jobStatus = el("div", undefined, "cataract-biometry-job-status");
-    jobStatus.append(progress, status, retry);
+    const duration = el("span", undefined, "small cataract-biometry-duration");
+    const background = el("p", "可關閉視窗，擷取會在背景繼續。", "small muted");
+    jobStatus.append(status, duration, progress, background, retry);
 
     const review = el("div", undefined, "cataract-biometry-workspace-review");
     const sourcePanel = el("section", undefined, "cataract-biometry-source");
@@ -343,15 +348,33 @@ window.CataractBiometry = (() => {
 
     function updateSubmit() {
       const all = mode.value === "all";
-      submit.disabled = cannotStart() ||
-        (all ? !allowAll || !documents.size : !selected.size);
+      submit.disabled = cannotStart() || (single ? !single.inputs.size || !single.chosen.size
+        : all ? !allowAll || !documents.size : !selected.size);
+    }
+
+    function pageLabel(pages) {
+      if (!pages) return "整份 PDF";
+      return pages.length > 8 ? `已選 ${pages.length} 頁` : `第 ${pages.join("、")} 頁`;
     }
 
     function renderSelection() {
       const all = mode.value === "all", query = search.value.trim().toLocaleLowerCase();
       let shown = 0;
+      catalogTools.hidden = !!single;
+      singlePages.hidden = !single;
+      selectionTitle.textContent = single ? `目前這份 PDF · ${single.title}` : "批次選擇 PDF";
+      catalog.hidden = !!single || all;
+      if (single) {
+        empty.hidden = true;
+        const pages = single.chosen.get(single.key);
+        if (single.whole) single.whole.checked = pages === null;
+        for (const [page, input] of single.inputs) input.checked = !!pages?.has(page);
+        selectionStatus.textContent = !single.inputs.size ? "" : single.chosen.size
+          ? `擷取範圍 · ${pageLabel(pages && [...pages].sort((a, b) => a - b))}` : "請至少選擇一頁。";
+        updateSubmit();
+        return;
+      }
       search.hidden = all || documents.size < 12;
-      catalog.hidden = all;
       mode.options[1].disabled = !allowAll;
       for (const [key, row] of rows) {
         const visible = search.hidden || row.text.includes(query);
@@ -370,26 +393,44 @@ window.CataractBiometry = (() => {
       updateSubmit();
     }
 
+    function stopClock() {
+      clock?.dispose();
+      clock = null;
+      duration.replaceChildren();
+    }
+
     function renderStatus() {
-      const running = active.has(job?.state), position = job?.total > 0 ? ` · ${job.processed || 0} / ${job.total} 份 PDF` : "";
+      const running = active.has(job?.state), processed = job?.processed || 0;
+      const position = running && processed < job.total
+        ? ` · 第 ${processed + 1} / ${job.total} 份 PDF · ${pageLabel(job.current_pages)}`
+        : job?.total > 0 ? ` · ${processed} / ${job.total} 份 PDF` : "";
+      const elapsed = Number.isFinite(job?.elapsed_ms) ? ` · 已用 ${Math.floor(job.elapsed_ms / 1000)} 秒` : "";
       const label = jobLabels[job?.state] || "";
-      summary.textContent = starting ? "正在送出…" : label;
+      summary.textContent = starting ? "正在送出…" : running ? label + elapsed : label;
       const message = error || (starting ? "正在送出擷取工作…" :
-        [label + position, job?.message].filter(Boolean).join("。"));
+        [label + position + (running ? "" : elapsed), job?.message].filter(Boolean).join("。"));
       if (status.textContent !== message) status.textContent = message;
       status.className = error ? "small form-error" : "small muted";
       status.hidden = !status.textContent;
       retry.hidden = !error || starting || checking;
-      progress.hidden = !running;
-      if (job?.total > 0) {
+      progress.hidden = duration.hidden = background.hidden = !running || !!error;
+      if (!duration.hidden && detachWorkspace) {
+        if (!clock) {
+          clock = window.ClinicalUI.elapsed({startedAt});
+          duration.replaceChildren(el("span", "已用 "), clock);
+        }
+      } else if (clock) stopClock();
+      if (job?.total > 1) {
         progress.max = job.total;
-        progress.value = job.processed || 0;
+        progress.value = processed;
       } else progress.removeAttribute("value");
       const resultData = starting ? undefined : job?.result;
-      jobStatus.hidden = !!singleResult || status.hidden && progress.hidden && retry.hidden;
-      renderWorkspace(singleResult || resultData);
+      jobStatus.hidden = !!singleResult || (choosing && !starting && !error && !running) ||
+        status.hidden && progress.hidden && retry.hidden;
+      renderWorkspace(singleResult || (!single && resultData));
       updateSubmit();
-      currentStatus = {busy: busy(), error, state: job?.state || "idle", message, hasResult: !!resultData,
+      currentStatus = {busy: busy(), running, error, state: job?.state || "idle",
+        message: running && !error ? message + elapsed : message, hasResult: !!resultData,
         origin: job?.view || "", jobId: job?.job_id || "", result: resultData};
       for (const listener of listeners) listener(currentStatus);
     }
@@ -440,7 +481,9 @@ window.CataractBiometry = (() => {
     function acceptJob(nextJob) {
       if (nextJob?.job_id !== job?.job_id) {
         draft = new Map();
-        choosing = false;
+        stopClock();
+        choosing = !starting && !active.has(nextJob?.state) &&
+          (!!single || nextJob?.view === "inline" && !!nextJob.result && !singleResult);
         reviewedResult = editor = null;
         shownDocument = 0;
         preview.clear();
@@ -448,6 +491,15 @@ window.CataractBiometry = (() => {
       } else if (job?.result && nextJob?.result) {
         // Completed results are immutable for a job; keep the editor and its focus.
         nextJob = {...nextJob, result: job.result};
+      }
+      if (active.has(nextJob?.state)) {
+        startedAt = Date.now() - (nextJob.elapsed_ms || 0);
+        choosing = false;
+      }
+      if (single && (starting || active.has(nextJob?.state))) {
+        single = null;
+        singlePages.replaceChildren();
+        renderSelection();
       }
       job = nextJob;
       statusKnown = true;
@@ -493,9 +545,10 @@ window.CataractBiometry = (() => {
     function open(result = null, refresh = true) {
       if (!attached()) return;
       singleResult = result;
-      choosing = false;
+      choosing = !!single || (!result && job?.view === "inline" && !!job.result);
       if (!detachWorkspace) detachWorkspace = mountWorkspace(workspace);
       if (!detachWorkspace) return;
+      renderSelection();
       renderStatus();
       editor?.refresh?.();
       heading.focus();
@@ -506,12 +559,19 @@ window.CataractBiometry = (() => {
       const detach = detachWorkspace;
       detachWorkspace = null;
       singleResult = null;
+      single = null;
+      singlePages.replaceChildren();
+      stopClock();
       preview.clear();
       detach?.();
     }
 
     function startSelection() {
       if (submit.disabled) return;
+      if (single) {
+        const pages = single.chosen.get(single.key);
+        return startDocument(single.doc, pages ? [...pages] : undefined);
+      }
       const values = {mode: mode.value, category: "all", view: "batch"};
       if (mode.value === "selected") values.documents = [...selected].map(([key, pages]) => ({
         ...reference(documents.get(key), pages ? pageCounts.get(key)?.digest : undefined),
@@ -532,7 +592,7 @@ window.CataractBiometry = (() => {
       starting = true;
       statusKnown = false;
       error = "";
-      if (values.view === "inline") open(null, false);
+      if (values.view === "inline" && !detachWorkspace) open(null, false);
       renderStatus();
       try {
         const next = await send({action: "start", ...range(), ...values});
@@ -647,12 +707,13 @@ window.CataractBiometry = (() => {
       for (let page = 1; page <= count; page++) {
         const input = el("input");
         input.type = "checkbox";
+        input.setAttribute("aria-label", `第 ${page} 頁`);
         input.addEventListener("change", () => {
-          const pages = selected.get(key) || new Set();
+          const pages = row.chosen.get(key) || new Set();
           if (input.checked) pages.add(page);
           else pages.delete(page);
-          if (pages.size) selected.set(key, pages);
-          else selected.delete(key);
+          if (pages.size) row.chosen.set(key, pages);
+          else row.chosen.delete(key);
           renderSelection();
         });
         const label = el("label", undefined, "check-label");
@@ -660,22 +721,30 @@ window.CataractBiometry = (() => {
         numbers.append(label);
         row.inputs.set(page, input);
       }
-      const whole = button("選取整份 PDF", () => {
-        selected.set(key, null);
-        renderSelection();
-      }, "quiet-button");
-      row.pages.replaceChildren(group, whole);
+      if (row === single) {
+        const label = el("label", undefined, "check-label");
+        row.whole = el("input");
+        row.whole.type = "checkbox";
+        row.whole.addEventListener("change", () => {
+          if (row.whole.checked) row.chosen.set(key, null);
+          else row.chosen.delete(key);
+          renderSelection();
+        });
+        label.append(row.whole, el("span", "整份 PDF"));
+        row.pages.replaceChildren(label, group);
+      } else {
+        const whole = button("選取整份 PDF", () => {
+          selected.set(key, null);
+          renderSelection();
+        }, "quiet-button");
+        row.pages.replaceChildren(group, whole);
+      }
       renderSelection();
     }
 
-    async function togglePages(doc, row, key) {
-      if (rows.get(key) !== row || !attached()) return;
-      const opening = row.pages.hidden;
-      row.pages.hidden = !opening;
-      row.toggle.setAttribute("aria-expanded", String(opening));
-      if (!opening || row.inputs.size || row.loading) return;
-      const requestRevision = revision;
-      const stillCurrent = () => revision === requestRevision && attached() && rows.get(key) === row;
+    async function loadPages(doc, row, key) {
+      const stillCurrent = () => attached() && (row === single || rows.get(key) === row);
+      if (!stillCurrent() || row.inputs.size || row.loading) return;
       row.loading = true;
       const waiting = el("p", "正在讀取 PDF 頁數…", "small muted");
       waiting.setAttribute("role", "status");
@@ -687,14 +756,28 @@ window.CataractBiometry = (() => {
         if (stillCurrent()) {
           waiting.textContent = failure.message || "無法讀取此 PDF 的頁數。";
           waiting.className = "small form-error";
+          row.pages.append(button("重讀頁數", () => void loadPages(doc, row, key), "quiet-button"));
         }
       } finally {
         row.loading = false;
       }
     }
 
+    function chooseDocument(doc) {
+      if (!attached() || !doc?.id || readonly || !canStart) return;
+      if (active.has(job?.state)) return open();
+      if (busy()) return;
+      const key = keyOf(doc);
+      const item = documents.get(key) || doc;
+      const title = [item.date, item.label || item.name || "PDF"].filter(Boolean).join(" · ");
+      // Keep the current attachment and its page selection independent of the batch.
+      single = {doc, key, title, chosen: new Map([[key, null]]), inputs: new Map(), pages: singlePages};
+      open();
+      if (detachWorkspace) void loadPages(doc, single, key);
+    }
+
     function documentRow(doc, key) {
-      const row = {inputs: new Map(), loading: false};
+      const row = {inputs: new Map(), loading: false, chosen: selected};
       row.element = el("div", undefined, "cataract-biometry-document");
       row.check = el("input");
       row.check.type = "checkbox";
@@ -709,7 +792,11 @@ window.CataractBiometry = (() => {
       const label = el("label", undefined, "check-label");
       label.append(row.check, el("span", title));
       row.caption = el("span", undefined, "small muted");
-      row.toggle = button("指定頁面", () => void togglePages(documents.get(key), row, key), "quiet-button");
+      row.toggle = button("指定頁面", () => {
+        row.pages.hidden = !row.pages.hidden;
+        row.toggle.setAttribute("aria-expanded", String(!row.pages.hidden));
+        if (!row.pages.hidden) void loadPages(documents.get(key), row, key);
+      }, "quiet-button");
       row.pages = el("div", undefined, "cataract-biometry-pages");
       row.pages.id = `${id}-pages-${++nextRow}`;
       row.pages.hidden = true;
@@ -728,6 +815,10 @@ window.CataractBiometry = (() => {
       allowAll = all;
       if (!allowAll && mode.value === "all") mode.value = "selected";
       const nextDocuments = new Map(items.map(doc => [keyOf(doc), doc]));
+      if (single) {
+        const next = nextDocuments.get(single.key);
+        if ((!next && documents.has(single.key)) || (next?.digest && next.digest !== single.doc.digest)) dismiss();
+      }
       for (const key of rows.keys()) {
         if (!nextDocuments.has(key)) {
           selected.delete(key);
@@ -778,7 +869,7 @@ window.CataractBiometry = (() => {
     }
 
     const reviewDraft = jobId => jobId && jobId === job?.job_id ? draft : null;
-    return {element, setDocuments, readPages, startDocument, openDocument: result => open(result, false),
+    return {element, setDocuments, readPages, startDocument, chooseDocument, openDocument: result => open(result, false),
       subscribe, subscribeDocument, reloadDocument,
       reviewOptions, reviewDraft, dismiss, clear};
   }

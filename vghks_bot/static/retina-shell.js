@@ -303,11 +303,31 @@
   const canCapture = () => !standalone && !config?.read_only && data?.supports_cst &&
     eligible.has(picker.value) && picker.value === data.mrn;
   const captureStop = $("#r-capture-stop");
+  const capturePanel = $("#r-capture");
+  function showElapsed(panel,state) {
+    const prior = panel.querySelector(".clinical-loading-elapsed");
+    if (prior && state && prior.startedAt === state.started_ms) return;
+    prior?.dispose();
+    prior?.remove();
+    if (state) {
+      const clock = ClinicalUI.elapsed({startedAt:state.started_ms});
+      clock.startedAt = state.started_ms;
+      panel.querySelector("progress").before(clock);
+    }
+  }
   function renderCapture(state) {
     const current = state && canCapture() && state.mrn === picker.value;
     capturing = !!(current && state.active);
-    captureStop.hidden = !capturing;
-    if (capturing) captureStop.textContent = "停止擷取"+(state.total ? " "+state.count+"/"+state.total : "");
+    capturePanel.hidden = !capturing;
+    showElapsed(capturePanel,capturing && state);
+    if (capturing) {
+      const progress = capturePanel.querySelector("progress");
+      // count is the page being processed. Never show 100% before it completes.
+      capturePanel.querySelector("span").textContent = state.total ?
+        "擷取中 · 第 "+state.count+" / "+state.total+" 張" : "準備擷取…";
+      if (state.total) {progress.max=state.total; progress.value=state.count-1;}
+      else progress.removeAttribute("value");
+    }
     if (!current || state.revision === captureRevision) return;
     captureRevision = state.revision;
     if (state.failed) notify("部分影像無法擷取，請核對原圖或檢查本機 OCR 模型。",true);
@@ -530,6 +550,7 @@
     const progress = $("#r-progress");
     const otherCohort = batch && state.cohort && state.cohort !== cohort;
     progress.hidden = !working || (batch && (!queue || otherCohort));
+    showElapsed(progress,working && state.kind==="analyze" && state);
     progress.classList.toggle("r-batch",batch);
     promptAccess(canQueue() ? state.prompt : null, batch, otherCohort);
     if (working) {
@@ -540,7 +561,7 @@
       $("#r-cancel").textContent = batch ? "暫停下載" : "停止作業";
       const bar = progress.querySelector("progress");
       if (batch && queue) {bar.max=queue.total;bar.value=queue.done;}
-      else if (state.total) {bar.max=state.total;bar.value=state.count;}
+      else if (state.total) {bar.max=state.total;bar.value=state.kind==="analyze" ? state.count-1 : state.count;}
       else bar.removeAttribute("value");
     } else if (completed) {
       notify([state.mrn,state.message].filter(Boolean).join("　"),/未能|無法/.test(state.message));

@@ -196,15 +196,23 @@ def verify_metrics(page):
           capture:{metrics:[metric("RNFL",73,"OD","µm"),metric("RNFL",50,"","µm")]}}]} :
           report.kind==="vf" ? {...report,images:[report.images[0],{digest:"vf-b",capture:{metrics:[
             metric("MD",-16.75,"OS","dB"),metric("PSD",3.07,"OS","dB",true),
-            metric("VFI",0,"OS","%",true),metric("MD",44,"OD","%")]}}]} : report)
+            metric("VFI",0,"OS","%",true),metric("MD",44,"OD","%"),
+            metric("Fovea",day.date==="2026-04-01" ? "Off" : 0,"OS","dB"),
+            metric("Fovea",day.date==="2026-04-01" ? "<0" : 29,"OD","dB",true)]}}]} : report)
       }))};
       chart.update(derived);
     }""")
-    expect(page.locator(".gt-heading")).to_have_text(["IOP", "VA", "RNFL", "MD", "PSD", "VFI"])
+    expect(page.locator(".gt-heading")).to_have_text(["IOP", "VA", "RNFL", "MD", "PSD", "VFI", "Fovea"])
     expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="VFI"][data-value="0"]')).to_have_count(2)
     expect(page.locator('.gt-point.gt-secondary[data-exam="PSD"]')).to_have_count(0)
+    expect(page.locator('.gt-point[data-exam="Fovea"]')).to_have_count(2)
+    expect(page.locator('.gt-point[data-exam="Fovea"][data-value="0"]')).to_have_count(1)
+    expect(page.locator('.gt-series[data-exam="Fovea"]')).to_have_count(0)
+    expect(page.locator(".gt-state")).to_have_text(["Off", "<0"])
+    page.locator(".gt-state.gt-secondary").press("Enter")
+    assert page.evaluate("opened") == ["vf2026-04-01", "vf-b", 2, "Fovea"]
     point = page.locator('.gt-point.gt-secondary[data-exam="MD"]').last
     expect(point).to_have_attribute("data-value", "-16.75")
     point.press("Enter")
@@ -212,12 +220,17 @@ def verify_metrics(page):
     detail = page.locator(".gt-detail")
     expect(detail).to_contain_text("OS MD -16.75 dB 待核對")
     expect(detail).to_contain_text("OS PSD 3.07 dB 已核對")
+    expect(detail).to_contain_text("OS Fovea Off 待核對")
+    expect(detail).to_contain_text("OD Fovea <0 dB 已核對")
     expect(detail).not_to_contain_text("MD -16.75 (")
     detail.locator(".gt-metric", has_text="RNFL").click()
     assert page.evaluate("opened") == ["oct2026-04-01", "oct", 2, "RNFL"]
     page.get_by_role("checkbox", name="VFI").uncheck()
     expect(page.locator('.gt-point[data-exam="VFI"]')).to_have_count(0)
     page.evaluate('chart.update({...derived,eye:"OD"})')
+    expect(page.locator(".gt-state")).to_have_text("<0")
+    page.get_by_role("checkbox", name="Fovea").uncheck()
+    expect(page.locator('[data-exam="Fovea"]')).to_have_count(0)
     expect(page.locator('.gt-point[data-exam="MD"]')).to_have_count(0)
     expect(page.locator('.gt-report[data-kind="vf"]')).to_have_count(2)
     expect(page.locator('.gt-point[data-exam="RNFL"]')).to_have_count(2)
@@ -228,6 +241,7 @@ def verify_metrics(page):
 
 def verify_capture_queue(page):
     """Drop superseded work and keep single-archive OCR opt-in, local and read-only."""
+    page.add_script_tag(path=STATIC / "clinical-ui.js")
     page.add_script_tag(path=STATIC / "glaucoma-capture.js")
     page.evaluate("""() => {
       const make = (mrn,auto)=>({mrn,ocr:{enabled:true,auto,editable:false},dates:[{reports:[
@@ -238,6 +252,7 @@ def verify_capture_queue(page):
         {kind:'color',id:'color',images:[{digest:'e',mime:'image/jpeg'}]}
       ]}]});
       const trigger=document.createElement('button'), status=document.createElement('span');
+      status.id="status";
       document.body.append(trigger,status);
       window.calls=[];
       window.published=[];
@@ -256,12 +271,22 @@ def verify_capture_queue(page):
     }""")
     assert page.evaluate("calls") == [["extract", "first", "a"]]
     assert page.evaluate("published") == []
-    page.evaluate("start(); start(); release()")
+    clock = page.locator("#status .clinical-loading-elapsed")
+    expect(clock).to_have_count(0)
+    page.evaluate("start()")
+    expect(page.locator("#status")).to_contain_text("待處理 3 份")
+    expect(clock).to_have_count(1)
+    expect(clock).not_to_have_text("0 秒")
+    page.evaluate("start(); release()")
+    expect(clock).to_have_count(0)
     assert page.evaluate("calls.at(-1)") == ["extract", "second", "a"]
     assert page.evaluate("published") == [["second", "a"]]
     page.evaluate("start(); release()")
+    expect(page.locator("#status")).to_contain_text("待處理 1 份")
+    expect(clock).to_have_count(1)
     assert page.evaluate("calls.at(-1)") == ["extract", "second", "c"]
     page.evaluate("release()")
+    expect(clock).to_have_count(0)
     assert page.evaluate("published") == [["second", "a"], ["second", "b"], ["second", "c"]]
     assert page.evaluate("start(); chosen") == ["d", "RNFL"]
 
@@ -281,7 +306,9 @@ def verify_capture_pages(page):
       const dialog=document.querySelector('dialog');
       const original=[1,2].map(page=>({page,eye:"OS",name:"MD",unit:"dB",value:-page,
         bbox:{x0:page/10,y0:.15,x1:.4,y1:.25},verified:false}));
-      const file={digest:"sim",mime:"application/pdf",capture:{version:"v1",page_count:2,original,metrics:original}};
+      original.push({page:2,eye:"OS",name:"Fovea",unit:"dB",value:26,verified:false});
+      const metrics=[original[0],original[2],{...original[1],verified:true}];
+      const file={digest:"sim",mime:"application/pdf",capture:{version:"v1",page_count:2,original,metrics}};
       const report={date:"2026-01-04",kind:"vf",id:"synthetic",images:[file]};
       const course={mrn:"sim",dates:[{reports:[report]}],ocr:{enabled:true,auto:false,editable:true}};
       const subject=GlaucomaCapture.create({trigger:document.createElement('button'),status:document.createElement('span'),
@@ -298,6 +325,8 @@ def verify_capture_pages(page):
     field = page.get_by_label("OS MD")
     expect(image).to_have_attribute("src", "https://synthetic.invalid/asset?page=2")
     expect(field).to_have_value("-2")
+    expect(page.locator('[data-state=verified] input[aria-label="OS MD"]')).to_have_value("-2")
+    expect(page.locator('[data-state=candidate] input[aria-label="OS Fovea"]')).to_have_value("26")
     assert page.locator(".clinical-capture-mark").evaluate("m=>m.style.left==='20%'")
     page.get_by_text("上一頁").click()
     expect(page.locator(".clinical-capture-mark")).to_be_hidden()
@@ -305,11 +334,17 @@ def verify_capture_pages(page):
     field.fill("-8.5")
     page.get_by_text("下一頁").click()
     field.fill("-7")
+    page.get_by_label("OS Fovea").fill("off")
+    page.get_by_label("OD Fovea").fill("＜ ０")
     page.get_by_text("儲存本頁").click()
     expect(page.locator(".g-capture-panel [role=status]")).to_contain_text("僅保留於本次檢閱")
     save = page.evaluate("lastSave")
     assert save["action"] == "verify" and save["version"] == "v1" and save["page"] == 2
-    assert save["metrics"] == [{"name": "MD", "eye": "OS", "value": -7, "verified": True, "page": 2}]
+    assert save["metrics"] == [
+        {"name": "MD", "eye": "OS", "value": -7, "verified": True, "page": 2},
+        {"name": "Fovea", "eye": "OD", "value": "<0", "verified": True, "page": 2},
+        {"name": "Fovea", "eye": "OS", "value": "Off", "verified": True, "page": 2},
+    ]
     page.get_by_text("上一頁").click()
     expect(field).to_have_value("-8.5")
     page.evaluate("viewer.dispose()")

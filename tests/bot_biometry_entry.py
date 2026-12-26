@@ -9,9 +9,11 @@ import re
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 
@@ -53,6 +55,33 @@ def prepare(app):
                         {"name": order["name"], "status": "complete", "assets": [asset]}, work.username)
 
 
+@contextmanager
+def pending_scan():
+    """Keep the synthetic scan in progress across two real status polls."""
+    from vghks_bot import biometry
+    from vghks_bot.cataract_biometry import CataractBiometry
+
+    release = threading.Event()
+    extract, status = biometry.extract_for_review, CataractBiometry._status
+
+    def read_status(service, scope, job_id):
+        result = status(service, scope, job_id)
+        if scope[2] == "scans" and result.get("elapsed_ms", 0) >= 2500:
+            release.set()
+        return result
+
+    def parse(pdf, pages, category):
+        if pages == [2]:
+            assert release.wait(15)
+        return extract(pdf, pages, category)
+
+    with patch.object(biometry, "extract_for_review", parse), patch.object(CataractBiometry, "_status", read_status):
+        try:
+            yield
+        finally:
+            release.set()
+
+
 def check_review(page, preview):
     from playwright.sync_api import expect
 
@@ -63,12 +92,27 @@ def check_review(page, preview):
     frame.get_by_role("button", name="數值+醫囑報告", exact=True).click()
     orders = frame.locator(".cataract-order-row")
     expect(orders).to_have_count(2)
+    calls = []
+    page.on("request", lambda req: calls.append(req.post_data_json["action"]) if
+            req.method == "POST" and req.url.endswith("/cataract/biometry") else None)
     orders.first.click()
     # Keep the synthetic export off the system clipboard.
     frame.locator("body").evaluate("""() => Object.defineProperty(navigator, "clipboard", {
         configurable:true, value:{writeText: async text => {window.copiedJson = JSON.parse(text);}}})""")
-    frame.get_by_role("button", name="擷取PDF", exact=True).click()
+    single = frame.get_by_role("button", name="數據擷取", exact=True)
+    expect(single).to_be_enabled()
+    expect(frame.locator(".cataract-pdf-extraction input")).to_have_count(0)
+    assert "pages" not in calls
+    single.click()
     dialog = frame.locator("dialog.cataract-biometry-workspace[open]")
+    expect(dialog.get_by_label("整份 PDF", exact=True)).to_be_checked()
+    expect(dialog.get_by_label("擷取範圍")).to_be_hidden()
+    expect(dialog.get_by_role("checkbox", name="第 2 頁")).not_to_be_checked()
+    assert calls.count("pages") == 1 and "start" not in calls
+    if preview:
+        page.screenshot(path=preview / "biometry-selection-1440.png", animations="disabled")
+    start = dialog.get_by_role("button", name="開始背景擷取")
+    start.click()
     field = dialog.get_by_label("OD AL 眼軸長 (mm)", exact=True)
     image = dialog.locator(".cataract-biometry-source-preview img")
     marker = dialog.locator(".cataract-biometry-highlight")
@@ -122,10 +166,16 @@ def check_review(page, preview):
     expect(marker).to_be_visible()
     dialog.get_by_role("button", name="關閉", exact=True).click()
 
-    frame.get_by_role("button", name="擷取眼科測量", exact=True).click()
-    dialog.get_by_role("button", name="重新選擇 PDF", exact=True).click()
+    frame.get_by_role("button", name="批次數據擷取", exact=True).click()
+    expect(dialog.get_by_label("擷取範圍")).to_have_value("selected")
+    expect(start).to_be_disabled()
+    dialog.get_by_role("button", name=re.compile("指定頁面")).last.click()
+    dialog.get_by_role("checkbox", name="第 1 頁").check()
+    expect(start).to_be_enabled()
+    if preview:
+        page.screenshot(path=preview / "biometry-batch-1440.png", animations="disabled")
     dialog.get_by_label("擷取範圍").select_option("all")
-    dialog.get_by_role("button", name="開始背景擷取").click()
+    start.click()
     expect(dialog.get_by_label("核對檔案").locator("option")).to_have_count(2, timeout=15000)
     expect(field).to_have_value("23.65")
     dialog.get_by_role("button", name="下一份", exact=True).click()
@@ -147,12 +197,33 @@ def check_review(page, preview):
     dialog.get_by_role("button", name="關閉", exact=True).click()
     expect(dialog).to_have_count(0)
     page.set_viewport_size({"width": 1440, "height": 900})
+    calls.clear()
     frame.get_by_role("button", name="SOAP+掃描病歷", exact=True).click()
     frame.locator("button[data-scan-reference]").click()
     scan = frame.locator(".cataract-scans-preview")
-    scan.get_by_role("checkbox", name="第 2 頁").check()
-    expect(scan.get_by_label("擷取內容")).to_have_count(0)
-    scan.get_by_role("button", name="擷取PDF", exact=True).click()
+    expect(scan.get_by_role("button", name="數據擷取", exact=True)).to_be_enabled()
+    assert "pages" not in calls
+    scan.get_by_role("button", name="數據擷取", exact=True).click()
+    expect(dialog.get_by_label("整份 PDF", exact=True)).to_be_checked()
+    dialog.get_by_role("checkbox", name="第 2 頁").check()
+    expect(dialog.get_by_label("整份 PDF", exact=True)).not_to_be_checked()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#cataractFrame").evaluate("frame => frame.scrollIntoView({block:'start'})")
+    expect(start).to_be_in_viewport(ratio=.95)
+    if preview:
+        page.screenshot(path=preview / "biometry-selection-390.png", animations="disabled")
+    start.click()
+    running = dialog.locator(".cataract-biometry-job-status")
+    expect(running).to_contain_text("第 1 / 1 份 PDF · 第 2 頁")
+    elapsed = dialog.locator(".clinical-loading-elapsed")
+    expect(elapsed).to_have_text(re.compile(r"^[1-9]\d* 秒$"))
+    page.keyboard.press("Escape")
+    scan.get_by_role("button", name="查看擷取進度").click()
+    expect(elapsed).to_have_text(re.compile(r"^[1-9]\d* 秒$"))
+    assert calls.count("pages") == calls.count("start") == 1
+    if preview:
+        page.screenshot(path=preview / "biometry-progress-390.png", animations="disabled")
+    page.set_viewport_size({"width": 1440, "height": 900})
     expect(field).to_have_value("25.72")
     field.click()
     expect(source_page).to_have_value("2")
@@ -222,7 +293,7 @@ def main():
         app = BotApplication(Settings(), Path(tmp), BotSyntheticSDK)
         try:
             prepare(app)
-            with BotServer(0, app) as server:
+            with BotServer(0, app) as server, pending_scan():
                 worker = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
                 worker.start()
                 try:

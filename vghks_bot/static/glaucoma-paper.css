@@ -50,6 +50,10 @@ figcaption strong {font-weight:500}
 .pager button {font-size:22px;line-height:1;width:31px;min-height:31px;padding:0 0 3px;color:var(--ui-accent)}
 .pager output {text-align:center;min-width:46px;font-weight:600;font-size:13px}
 .pager button:hover,dialog button:hover {background:var(--selection-bg);border-color:var(--selection-border)}
+.paper-metrics {display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:6px;font-size:12px;break-after:avoid}
+.paper-metrics button {padding:4px 6px;font:inherit;font-weight:600;color:#89530b;background:#fff7e8;border-color:#dfc095}
+.paper-metrics button[data-verified=true] {color:#27664a;background:#edf8f3;border-color:#a7c9b6}
+.paper-metrics button:hover {border-color:currentColor}
 .photo {display:block;width:100%;padding:0;border:0;cursor:zoom-in}
 .photo img {display:block;width:100%;max-height:72vh;object-fit:contain;border-radius:5px}
 @media screen {
@@ -61,10 +65,11 @@ figcaption strong {font-weight:500}
     .pager button {width:28px}
   }
   .ready .pager {display:flex}
-  .ready .photo:not(.current) {display:none}
+  .ready .photo:not(.current),.ready .paper-metrics:has(+ .photo:not(.current)) {display:none}
   .ready .photo img {height:auto;max-height:74dvh}
   main:has(#expand:checked) .ready .photo {display:block}
-  main:has(#expand:checked) .ready .photo+.photo {margin-top:6px}
+  main:has(#expand:checked) .ready .paper-metrics {display:flex}
+  main:has(#expand:checked) .ready .photo+:is(.photo,.paper-metrics) {margin-top:6px}
   main:has(#expand:checked) .ready .pager {display:none}
   [data-kind=pachometry] .ready .photo img {height:clamp(275px,31vw,80dvh);max-height:80dvh}
 }

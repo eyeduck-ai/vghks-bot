@@ -301,6 +301,7 @@
   font-size:12px;color:var(--ui-accent)
 }
 .rt .rt-export>.rt-row {gap:4px}
+.rt .rt-tools>.rt-export {justify-content:flex-end}
 .rt .rt-export .rt-primary {margin-left:2px}
 .rt .rt-modal {
   width:min(660px,95vw);max-width:95vw;max-height:90dvh;margin:auto;padding:0;overflow:auto;

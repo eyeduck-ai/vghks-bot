@@ -28,8 +28,12 @@ def _report(size, eye="OD", *, scale=1, fmt="PNG"):
     return stream.getvalue()
 
 
-def _reader(*texts):
-    return Mock(return_value=[(t, .99) if isinstance(t, str) else t for t in texts])
+def _reader(*texts, fovea=("", "")):
+    def read(tiles):
+        values = fovea if len(tiles) == 2 else texts
+        return [(t, .99) if isinstance(t, str) else t for t in values]
+
+    return Mock(side_effect=read)
 
 
 _RNFL = ("RNFL Analysis", "Average RNFL (µm)", "OD", "OS", "102", "69", "102", "69")
@@ -80,7 +84,38 @@ class GlaucomaVisionTests(unittest.TestCase):
                                  {"VFI": (89, "%", eye), "MD": (-6.07, "dB", eye), "PSD": (4.35, "dB", eye)})
                 for metric in result["metrics"]:
                     self.assertGreater(metric["bbox"]["y0"], .75 if texts == _GPA else .55)
-                self.assertTrue(all(tile.height <= 40 for tile in reader.call_args.args[0]))
+                self.assertTrue(all(tile.height <= 40 for call in reader.call_args_list for tile in call.args[0]))
+
+    def test_visual_field_fovea_is_a_printed_integer_off_or_less_than_zero(self):
+        for size, eye, texts in (((1241, 1755), "OD", _SINGLE), ((1240, 1754), "OS", _GPA)):
+            for cell, expected in (("32 dB", 32), ("0 dB", 0), ("99 dB", 99), ("Off", "Off"), ("< 0 dB", "<0")):
+                with self.subTest(size=size, cell=cell):
+                    reader = _reader(*texts, fovea=("Fovea: " + cell, cell))
+                    result = analyze(_report(size, eye), "image/png", "vf", reader=reader)
+                    self.assertEqual(len(result["metrics"]), 4)
+                    item = result["metrics"][-1]
+                    self.assertEqual((item["name"], item["eye"], item["unit"], item["value"]),
+                                     ("Fovea", eye, "dB", expected))
+                    self.assertIs(type(item["value"]), type(expected))
+                    self.assertEqual(item["bbox"]["y0"], 1388 / 1754 if texts == _GPA else 439 / 1755)
+                    self.assertEqual(reader.call_count, 2)
+
+    def test_fovea_absence_ambiguity_or_wrong_unit_preserves_other_metrics(self):
+        data = _report((1241, 1755))
+        for row, cell in (("Fovea: Off", "0 dB"), ("Fovea: <0 dB", "0 dB"), ("Fovea: 0 dB", "<0 dB"),
+                          ("Fovea: 0ff", "0ff"), ("Fovea: —", "—"), ("Fovea: <1 dB", "<1 dB"),
+                          ("Fovea: -2 dB", "-2 dB"), ("Fovea: 29.5 dB", "29.5 dB"), ("Fovea: 34", "34"),
+                          ("Fovea: 100 dB", "100 dB"), ("Fovea: 290 µm", "290 µm"), ("MD: 28 dB", "28 dB"),
+                          (("Fovea: Off", .92), "Off"), ("Fovea: 28 dB", ("28 dB", .92))):
+            with self.subTest(row=row, cell=cell):
+                result = analyze(data, "image/png", "vf", reader=_reader(*_SINGLE, fovea=(row, cell)))
+                self.assertEqual([m["name"] for m in result["metrics"]], ["VFI", "MD", "PSD"])
+
+    def test_oct_never_uses_the_field_fovea_reader(self):
+        reader = _reader(*_RNFL, fovea=("Fovea: 28 dB", "28 dB"))
+        result = analyze(_report((2104, 1628)), "image/png", "oct", reader=reader)
+        self.assertEqual([m["name"] for m in result["metrics"]], ["RNFL", "RNFL"])
+        reader.assert_called_once()
 
     def test_visual_field_requires_matching_values_sign_and_units(self):
         image = _report((1241, 1755))
@@ -105,8 +140,9 @@ class GlaucomaVisionTests(unittest.TestCase):
         for size, texts, kind in (((1240, 1754), _GPA, "vf"), ((1241, 1755), _SINGLE, "vf"),
                                   ((1596, 990), _RNFL, "oct"), ((2104, 1628), _RNFL, "oct")):
             with self.subTest(size=size):
-                small = analyze(_report(size), "image/png", kind, reader=_reader(*texts))
-                large = analyze(_report(size, scale=1.2), "image/png", kind, reader=_reader(*texts))
+                fovea = ("Fovea: Off", "OFF")
+                small = analyze(_report(size), "image/png", kind, reader=_reader(*texts, fovea=fovea))
+                large = analyze(_report(size, scale=1.2), "image/png", kind, reader=_reader(*texts, fovea=fovea))
                 self.assertEqual(large["status"], "ok")
                 self.assertEqual([m["bbox"] for m in small["metrics"]], [m["bbox"] for m in large["metrics"]])
 

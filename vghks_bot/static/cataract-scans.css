@@ -60,7 +60,6 @@
   object-fit: contain;
 }
 
-/* Both PDF previews use the same inline page controls. */
 .cataract-pdf-extraction {
   display: flex;
   align-items: center;
@@ -68,47 +67,6 @@
   gap: 4px 8px;
   min-width: 0;
   margin-block: 4px;
-}
-}
-.cataract-pdf-pages {
-  display: flex;
-  align-items: start;
-  flex: 1 1 135px;
-  gap: 5px;
-  min-width: 0;
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
-.cataract-pdf-page-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 5px;
-  max-height: 54px;
-  min-width: 0;
-  overflow: auto;
-  padding-inline: 2px;
-}
-.cataract-pdf-pages .check-label {
-  min-height: 24px;
-  width: max-content;
-  gap: 3px;
-  border-radius: 3px;
-  padding-inline: 3px;
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.cataract-pdf-pages .check-label:has(input:checked) { background: var(--selection-bg); }
-html[data-density=compact] .tool-embedded .cataract-pdf-pages input {
-  width: 14px;
-  height: 14px;
-  min-height: 14px;
-  padding: 0;
-  margin: 0;
 }
 .cataract-pdf-status { flex-basis: 100%; margin: 0; }
 .cataract-pdf-extraction [hidden] { display: none; }

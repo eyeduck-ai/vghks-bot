@@ -6,7 +6,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from datetime import date
-from time import perf_counter
+from time import perf_counter, time
 
 from vghks_sdk import PortalCredentials
 
@@ -173,6 +173,8 @@ class RetinaWorkbench:
             if self.state["active"]:
                 raise ValueError("已有作業進行中，請等待或停止。")
             self.state = {"active": True, "kind": kind, "cohort": cohort, "mrn": mrn, "message": "準備中"}
+            if kind == "analyze":
+                self.state["started_ms"] = int(time() * 1000)
             self.cancel = threading.Event()
 
             def run():

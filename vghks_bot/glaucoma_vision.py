@@ -8,7 +8,8 @@ from io import BytesIO
 
 from .retina_vision import _local_read, _read_label
 
-VERSION = "glaucoma-1"
+OCT_VERSION = "glaucoma-1"
+VF_VERSION = "glaucoma-2"
 
 # ONH/GCC reports: section, average row (with unit), column headers, cells.
 # Adjacent rows give superior/inferior sectors, not the overall mean.
@@ -28,20 +29,25 @@ class _FieldLayout:
     headings: tuple
     rows: tuple
     cells: tuple
+    fovea: tuple
 
 
+# VF Fovea is the printed dB result (or Off), unrelated to the OCT Fovea
+# thickness column. GPA also prints earlier results above the current exam.
 _VF = {
     (1241, 1755): _FieldLayout(
         (145, 245, 194, 275), (((208, 245, 485, 275), "SINGLEFIELDANALYSIS"),),
         ((857, 1031, 1044, 1054), (857, 1053, 1178, 1075), (857, 1075, 1178, 1097)),
-        ((960, 1031, 1030, 1054), (960, 1053, 1052, 1075), (960, 1075, 1049, 1097))),
+        ((960, 1031, 1030, 1054), (960, 1053, 1052, 1075), (960, 1075, 1049, 1097)),
+        ((98, 439, 376, 465), (307, 439, 372, 465))),
     # GPA repeats two baseline examinations at the top. Read only the lower
     # current exam, with an explicit "Deviation from Baseline" section.
     (1240, 1754): _FieldLayout(
         (81, 245, 132, 275), (((142, 244, 400, 277), "GPA-SUMMARY"),
                              ((651, 1019, 873, 1049), "DEVIATIONFROMBASELINE")),
         ((68, 1367, 166, 1390), (239, 1365, 510, 1392), (239, 1388, 510, 1414)),
-        ((108, 1363, 174, 1390), (326, 1366, 414, 1390), (335, 1388, 417, 1414))),
+        ((108, 1363, 174, 1390), (326, 1366, 414, 1390), (335, 1388, 417, 1414)),
+        ((63, 1387, 191, 1415), (126, 1388, 190, 1414))),
 }
 
 
@@ -101,6 +107,15 @@ def _rnfl(image, boxes, reader):
 def _vf_value(name, row, cell):
     # Check the sign, decimal point, unit and exact value against a second
     # narrower crop. Significance percentages after dB are never measurements.
+    if name == "Fovea":
+        if row != "FOVEA:" + cell:
+            return None
+        if cell == "OFF":
+            return "Off"
+        if cell == "<0DB":
+            return "<0"
+        match = re.fullmatch(r"(0|[1-9][0-9]?)DB", cell)
+        return int(match[1]) if match else None
     if name == "VFI":
         match = re.fullmatch(r"VFI:([0-9]{1,3})%", row)
         if match and cell == match[1] + "%" and int(match[1]) <= 100:
@@ -130,13 +145,23 @@ def _vf(image, layout, reader):
     title_score = min(score for _, score in readings[:len(headings)])
     for i, name in enumerate(("VFI", "MD", "PSD")):
         row, score = readings[len(headings) + i]
-        cell, other = readings[len(headings) + 3 + i]
+        cell, other = readings[len(headings) + len(layout.rows) + i]
         if not (.90 <= score <= 1 and .90 <= other <= 1):
             continue
         value = _vf_value(name, row, cell)
         if value is not None:
             metrics.append(_metric(image, layout.cells[i], name, eye, value,
                                    "%" if name == "VFI" else "dB", min(score, other, title_score, eye_score)))
+    # Keep the original batch unchanged. RapidOCR scales crops to the longest
+    # text in a batch, so mixing different widths can change other readings.
+    fovea = _read(image, layout.fovea, reader)
+    if fovea is None:
+        return "unavailable", []
+    (row, score), (cell, other) = fovea
+    value = _vf_value("Fovea", row, cell)
+    if value is not None and .95 <= score <= 1 and .95 <= other <= 1:
+        metrics.append(_metric(image, layout.fovea[1], "Fovea", eye, value, "dB",
+                               min(score, other, title_score, eye_score)))
     return ("ok" if metrics else "unconfirmed"), metrics
 
 

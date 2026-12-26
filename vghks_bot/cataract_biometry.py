@@ -10,6 +10,7 @@ import threading
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from time import monotonic
 
 from . import biometry
 from .analysis_store import identifier
@@ -60,10 +61,16 @@ class _Extraction:
     processed: int = 0
     result: dict | None = None
     message: str = ""
+    submitted: float = field(default_factory=monotonic)
+    finished: float | None = None
 
     def snapshot(self):
+        # Include time in the queue. Reopening the dialog keeps the original clock.
+        end = self.finished if self.finished is not None else monotonic()
+        current = self.documents[self.processed] if self.state in ACTIVE and self.processed < len(self.documents) else {}
         return {"job_id": self.id, "category": self.category, "view": self.view,
                 "state": self.state, "total": len(self.documents),
+                "elapsed_ms": int((end - self.submitted) * 1000), "current_pages": current.get("pages"),
                 "processed": self.processed, "result": self.result, "message": self.message}
 
 
@@ -351,6 +358,7 @@ class CataractBiometry:
                 if failures or partial:
                     job.message = f"{failures + partial} 份 PDF 擷取未完成，請查看擷取結果與原因。"
                 job.result = {"schema_version": 1, "source": source, "category": job.category, "documents": rows}
+                job.finished = monotonic()
 
     def _work(self):
         while True:
@@ -366,9 +374,11 @@ class CataractBiometry:
                 with self.lock:
                     job.state = "failed"
                     job.message = "擷取工作發生錯誤，請重新執行。"
+                    job.finished = monotonic()
             with self.lock:
                 if job.cancel.is_set():
                     job.state = "cancelled"
+                    job.finished = monotonic()
 
     def _invalidate(self, *, mrns=None, sources=None, cohort=None):
         for key, job in list(self.latest.items()):

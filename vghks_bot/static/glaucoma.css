@@ -101,6 +101,7 @@ body {
 #g-body .soap-notice,#g-body .soap-issues {color:#8b4d11}
 .rt .g-capture-values {padding:4px 4px 0;margin-bottom:4px}
 .rt #g-capture-status {font-variant-numeric:tabular-nums}
+.rt #g-controls[hidden]+#g-choices {margin-inline-start:auto}
 .g-capture-heading,.g-capture-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .g-capture-heading strong {margin-right:auto}
 .g-capture-actions {justify-content:flex-end;margin-top:12px}

@@ -416,6 +416,40 @@ class GlaucomaTests(unittest.TestCase):
             self.work.library_data.delete({"mrns": [MRN], "categories": ["analysis"]}, compatibility=True)
             self.assertFalse(self.store.steps(MRN, "glaucoma_capture"))
 
+    def test_fovea_states_and_upgrade_preserve_old_manual_review(self):
+        from vghks_bot.image_analysis import Processor
+
+        params = self.report(self.order(VF), [self.image("field")])
+        current = {"eye": "OD", "unit": "dB", "page": 1}
+        md = {**current, "name": "MD", "value": -2.15}
+        candidate = {**current, "name": "Fovea", "value": "Off"}
+        with patch("vghks_bot.glaucoma_vision.analyze", return_value={"status": "ok", "metrics": [md, candidate]}) as read:
+            capture = handle(self.work, "extract", params)["capture"]
+            step, = self.store.steps(MRN, "glaucoma_capture")
+            old = {**step["payload"], "original": [md], "reviewed": {"1": [{**md, "value": -2.51}]},
+                   "processor": Processor("glaucoma", "glaucoma-1").identity(params["id"], "image/jpeg", "vf")}
+            old.pop("review_fields", None)
+            self.store.save_step(MRN, step["key"], step["kind"], old, self.work.username)
+            self.assertTrue(self.read()["dates"][0]["reports"][0]["images"][0]["capture"]["stale"])
+            upgraded = handle(self.work, "extract", params)["capture"]
+            self.assertNotEqual(capture["version"], upgraded["version"])
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual([(m["name"], m["value"], m["verified"]) for m in upgraded["metrics"]],
+                             [("Fovea", "Off", False), ("MD", -2.51, True)])
+
+        def save(state, rows):
+            return handle(self.work, "verify", dict(params, version=state["version"], page=1, metrics=rows))["capture"]
+
+        for invalid in (-1, 100, False, 4.5, "--", "<1", "0", "OS"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                save(upgraded, [{**candidate, "value": invalid}])
+        for value in (0, 32, "Off", "<0"):
+            upgraded = save(upgraded, [{**candidate, "value": value}])
+            self.assertEqual(upgraded["metrics"], [{**candidate, "value": value, "verified": True}])
+        cleared = save(upgraded, [])
+        self.assertEqual(cleared["metrics"], [])
+        self.assertEqual(cleared["original"], [md, candidate])
+
     def test_capture_checks_kind_digest_and_membership_after_inference(self):
         params = self.report(self.order(OCT), [self.image("oct")])
         photo = self.report(self.order(COLOR), [self.image("color")])

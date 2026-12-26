@@ -91,9 +91,8 @@ async function scanTabTests(){
  c.window.JobProgress={publish(){},ready:async()=>{},wait:async()=>{}};
  c.window.CataractBiometry={create:({mrn,source})=>({
   element:s.node("div"),setDocuments:(items,options)=>documents.push({mrn,source,items:[...items],options}),
-  readPages:async doc=>({count:2,digest:doc.digest}),
   subscribeDocument(doc,listener){listener({});return ()=>{};},
-  startDocument:async (doc,pages,category)=>selected.push({id:doc.id,digest:doc.digest,pages:[...pages],category}),clear(){}
+  chooseDocument:doc=>selected.push({id:doc.id,digest:doc.digest}),clear(){}
  })};
  c.window.FileCompare={count:()=>comparison.size,has:digest=>comparison.has(digest),
   add:item=>sent.push(item),remove:digest=>comparison.delete(digest)};
@@ -133,12 +132,10 @@ async function scanTabTests(){
  assert.match(viewer.src,new RegExp(file.digest));
  assert.equal(head.querySelector("a"),null,"scan PDF preview should use its native download control");
  assert.equal(head.querySelector("[data-scan-compare]"),null,"scan PDF comparison belongs in the catalog");
- const [whole,first,second]=head.querySelectorAll("input");
- assert.deepEqual([whole,first,second].map(input=>input["aria-label"]),["整份 PDF","第 1 頁","第 2 頁"]);
- second.checked=true;await second.emit("change");
- assert.equal(whole.checked,false);
+ assert.equal(head.querySelectorAll("input").length,0);
+ assert.equal(head.querySelector("button").textContent,"數據擷取");
  await head.querySelector("button").run();
- assert.deepEqual(selected,[{id:"eye",digest:file.digest,pages:[2],category:"all"}]);
+ assert.deepEqual(selected,[{id:"eye",digest:file.digest}]);
  eye.run();await tick();
  assert.equal(page.querySelector("iframe"),viewer,"inline choices should preserve scan PDF previews");
  const [check]=page.querySelectorAll("[data-scan-compare]");
@@ -177,42 +174,38 @@ async function scanTabTests(){
 }
 async function orderInlineBiometryTests(){
  const assets=[{digest:"1".repeat(64),mime:"application/pdf"},{digest:"2".repeat(64),mime:"application/pdf"}];
- const {s,c,$,ui,data}=setup({assets}),pending=deferred(),reads=[],starts=[],listeners=new Set(),reviews=[];
+ const {s,c,$,ui,data}=setup({assets}),starts=[],listeners=new Set(),reviews=[];
  const emit=value=>{for(const listen of listeners)listen(value);};
  c.window.CataractBiometry={create:()=>({
   element:s.node("div"), setDocuments(){}, clear(){}, dismiss(){},
-  readPages(doc,stillCurrent){
-   reads.push({doc,stillCurrent});
-   return doc.digest===assets[0].digest ? pending.promise : Promise.resolve({count:2,digest:doc.digest});
-  },
   subscribeDocument(doc,listener){listeners.add(listener);listener({});return ()=>listeners.delete(listener);},
   openDocument:result=>reviews.push(result),
-  async startDocument(doc,pages,category){
-   starts.push({id:doc.id,digest:doc.digest,pages:pages&&[...pages],category});
-   emit({busy:true,message:"擷取中"});
+  chooseDocument(doc){
+   starts.push({id:doc.id,digest:doc.digest});
   }
  })};
  const record=data("TEST001");record.member.account_id=c.embeddedAccount;
  ui.render(record);await $(".cataract-order-row").run();
  const original=$(".cataract-pdf-extraction");
- assert.equal(original.querySelector("button").disabled,true);
+ assert.equal(original.querySelector("button").disabled,false);
  const choose=digest=>$(".cataract-file-choices").children.find(node=>node.dataset.digest===digest).querySelector("button").run();
  await choose(assets[1].digest);await tick();
- assert.ok(!reads[0].stillCurrent());assert.equal(listeners.size,1);
+ assert.equal(listeners.size,1);
  const toolbar=$(".cataract-pdf-extraction"),viewer=$(".cataract-asset").querySelector("iframe");
- const [whole,first,second]=toolbar.querySelectorAll("input");
- pending.resolve({count:10,digest:assets[0].digest});await tick();
- assert.equal(toolbar.querySelectorAll("input").length,3,"page counts from the prior PDF must not change the current controls");
+ assert.equal(toolbar.querySelectorAll("input").length,0);
  const start=toolbar.querySelector("button");
  assert.equal(start.className,"quiet attachment-control");
- second.checked=true;await second.emit("change");
- assert.equal(whole.checked,false);
+ assert.equal(start.textContent,"數據擷取");
  await choose(assets[1].digest);
  assert.equal($(".cataract-pdf-extraction"),toolbar,"reselecting an unchanged attachment discarded its selections");
  assert.equal(toolbar.querySelector("select"),null);
  await start.run();
- assert.deepEqual(starts,[{id:"TEST001-order",digest:assets[1].digest,pages:[2],category:"all"}]);
+ assert.deepEqual(starts,[{id:"TEST001-order",digest:assets[1].digest}]);
+ emit({busy:true});
  assert.ok(start.disabled);
+ emit({busy:true,running:true,message:"擷取中"});
+ assert.ok(!start.disabled);
+ assert.equal(start.textContent,"查看擷取進度");
  assert.match(toolbar.querySelector("p").textContent,/擷取中/);
  const outcome={documents:[{id:"TEST001-order",digest:assets[1].digest}]};
  emit({saved:true,jobId:"other",result:{documents:[{id:"TEST001-order",digest:assets[0].digest}]}});
@@ -228,10 +221,7 @@ async function orderInlineBiometryTests(){
  emit({changed:true});
  assert.equal(review.hidden,true);
  assert.match(toolbar.querySelector("p").textContent,/原始 PDF 已變更/);
- whole.checked=true;await whole.emit("change");
- assert.ok(!first.checked&&!second.checked);
- await start.run();
- assert.equal(starts[1].pages,undefined,"whole-file extraction should not send a subset");
+ assert.equal(start.textContent,"數據擷取");
 }
 async function basicVariantTests(){
  const {s,c,$,ui,data}=setup();

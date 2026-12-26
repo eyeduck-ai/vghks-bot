@@ -20,7 +20,7 @@ def synthetic_capture(data, mime, kind, *, active):
     active()
     assert data and mime == "image/jpeg" and kind in ("vf", "oct")
     fields = [("RNFL", 82, "µm")] if kind == "oct" else [
-        ("MD", -3.25, "dB"), ("PSD", 2.44, "dB"), ("VFI", 92, "%")]
+        ("MD", -3.25, "dB"), ("PSD", 2.44, "dB"), ("VFI", 92, "%"), ("Fovea", "Off", "dB")]
     return {"status": "ok", "page_count": 1, "original": [
         {"name": name, "eye": "OD", "value": value, "unit": unit, "score": .95,
          "page": 1, "bbox": {"x0": .1, "x1": .3, "y0": .25, "y1": .38}}
@@ -38,6 +38,7 @@ def check_capture(find, screenshot):
     expect(source.locator(".clinical-capture-mark")).to_be_visible()
     assert source.locator(".clinical-capture-mark").evaluate("m=>m.style.left==='10%'")
     expect(source.get_by_label("OD MD")).to_have_value("-3.25")
+    expect(source.get_by_label("OD Fovea")).to_have_value("Off")
     assert source.evaluate("""d=>d.querySelector('.rt-original').getBoundingClientRect().right <=
         d.querySelector('.clinical-capture-fields').getBoundingClientRect().left""")
     expect(source.locator(".g-capture-panel th").first).to_have_text("項目")
@@ -46,6 +47,10 @@ def check_capture(find, screenshot):
     source.get_by_text("儲存本頁").click()
     expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("0 至 100")
     source.get_by_label("OD VFI").fill("97")
+    source.get_by_label("OD Fovea").fill("100")
+    source.get_by_text("儲存本頁").click()
+    expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("0 至 99")
+    source.get_by_label("OD Fovea").fill("30")
     source.get_by_text("儲存本頁").click()
     expect(source.locator(".g-capture-panel [role=status]")).to_contain_text("已儲存")
     expect(source.locator(".g-capture-panel")).to_contain_text("原值 -3.25")
@@ -53,6 +58,9 @@ def check_capture(find, screenshot):
     find("#g-close").click()
     expect(vf.locator(".rt-cst-reading").filter(has_text="-4.21")).to_have_attribute("data-verified", "true")
     find("#g-trend-tab").click()
+    expect(find("#g-export")).to_be_enabled()
+    expect(find('.gt-point[data-exam="Fovea"][data-value="30"]')).to_have_count(1)
+    expect(find('.gt-state[data-exam="Fovea"]')).to_have_count(4)
     expect(find('.gt-point[data-exam="RNFL"]')).to_have_count(4)
     expect(find('.gt-point[data-exam="MD"]')).to_have_count(5)
     find('.gt-point[data-exam="MD"][data-value="-4.21"]').press("Enter")
@@ -185,9 +193,14 @@ def check_report(page, find, preview):
     find(".g-meds input").first.check()
     expect(find("#g-count")).to_contain_text("已選 4 項")
     first = find(".g-day").first.get_attribute("data-date")
+    find("#g-trend-tab").click()
+    expect(find("#g-count")).to_contain_text("已選 4 項")
     find("#g-export").click()
     proof = find(".r-proof")
     expect(proof.locator("summary")).to_contain_text("含隱藏 1")
+    expect(proof).to_contain_text("4 筆待核對")
+    for view in ("影像時間軸", "趨勢圖"):
+        expect(proof.get_by_label(view, exact=True)).to_be_checked()
     dates = proof.get_by_label("另外列出實際日期")
     expect(dates).to_be_checked()
     dates.uncheck()
@@ -215,14 +228,29 @@ def check_report(page, find, preview):
             expect(report.locator("article")).to_have_count(2)
             expect(report.locator("figure img")).to_have_count(1)
             expect(report.locator("figure figcaption")).to_contain_text("VF")
+            readings = report.locator(".paper-metrics button")
+            expect(readings).to_have_count(4)
+            expect(readings.last).to_have_text("OD Fovea Off · 待核對")
+            readings.last.click()
+            expect(report.locator("dialog img")).to_be_visible()
+            report.keyboard.press("Escape")
             check_vf(report.locator("figure img"))
             expect(report.locator(".paper-pan")).to_be_hidden()
             selected = report.locator("#course").evaluate("node=>JSON.parse(node.textContent)")
             assert len(selected["medications"]) == 2
             assert sum(len(day["measurements"]) for day in selected["dates"]) == 1
             assert all("visit_id" not in med and "name" not in med for med in selected["medications"])
+            source, = [r for day in selected["dates"] for r in day["reports"]]
+            values = source["images"][0]["capture"]["metrics"]
+            assert [m["value"] for m in values] == [-3.25, 2.44, 92, "Off"]
+            assert all(set(m) == {"name", "eye", "value", "unit", "verified", "page"}
+                       and not m["verified"] and m["page"] == 1 for m in values)
             report.get_by_text("趨勢圖", exact=True).click()
-            expect(report.locator(".gt-point")).to_have_count(1)
+            expect(report.locator(".gt-point")).to_have_count(4)
+            expect(report.locator(".gt-state")).to_have_text("Off")
+            report.locator(".gt-state").press("Enter")
+            expect(report.locator("dialog img")).to_be_visible()
+            report.keyboard.press("Escape")
             expect(report.locator(".gt-rx")).to_have_count(2)
             expect(report.locator(".gt-report")).to_have_count(1)
             expect(report.locator(".ctw-range")).to_contain_text("週")
@@ -236,9 +264,60 @@ def check_report(page, find, preview):
             assert not errors, errors
         finally:
             report.close()
+    find("#g-timeline-tab").click()
     find("[data-fold=vf]").click()
+    vf.locator(".g-report-pick input").check()
+    check_single_reports(page, find)
     find("#g-all").click()
     expect(find("#g-count")).to_have_text("已選 44 項")
+
+
+def check_single_reports(page, find):
+    """The two selected VF files differ in aspect ratio and reviewed measurements."""
+    from playwright.sync_api import expect
+
+    report = page.context.browser.new_page(offline=True, service_workers="block")
+    errors = []
+    report.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        for chart in (False, True):
+            find("#g-export").click()
+            proof = find(".r-proof")
+            timeline = proof.get_by_label("影像時間軸", exact=True)
+            trend = proof.get_by_label("趨勢圖", exact=True)
+            timeline.uncheck()
+            trend.uncheck()
+            download = proof.get_by_text("下載單檔網頁")
+            expect(download).to_be_disabled()
+            (trend if chart else timeline).check()
+            with page.expect_download() as result:
+                download.click()
+            with TemporaryDirectory() as temp:
+                path = Path(temp) / "single.html"
+                result.value.save_as(path)
+                report.goto(path.as_uri())
+                expect(report.locator(".paper-tabs")).to_have_count(0)
+                expect(report.locator("#timeline")).to_have_count(int(not chart))
+                expect(report.locator("#chart")).to_have_count(int(chart))
+                if chart:
+                    report.locator('.gt-point[data-exam="Fovea"][data-value="30"]').press("Enter")
+                    expect(report.locator("dialog .paper-position")).to_have_text("1 / 2")
+                    report.keyboard.press("Escape")
+                    report.locator(".gt-state").press("Enter")
+                else:
+                    expect(report.locator("#course")).to_have_count(0)
+                    readings = report.locator(".paper-metrics:visible button")
+                    expect(readings.last).to_have_text("OD Fovea 30 dB · 已核對")
+                    report.locator('figure [data-step="1"]').click()
+                    expect(readings.last).to_have_text("OD Fovea Off · 待核對")
+                    readings.last.click()
+                expect(report.locator("dialog .paper-position")).to_have_text("2 / 2")
+                assert report.locator("dialog img").evaluate(
+                    "async img=>{await img.decode();return img.naturalHeight>img.naturalWidth}")
+                report.keyboard.press("Escape")
+                assert not errors, errors
+    finally:
+        report.close()
 
 
 def check_headers(find, narrow=False):

@@ -507,7 +507,8 @@
     $("#g-sort").textContent = view.ascending ? "舊到新" : "新到舊";
     $("#g-kinds").hidden = timeline.hidden = chart;
     graph.hidden = !chart;
-    $("#g-output").hidden = chart;
+    $("#g-output").hidden = false;
+    $("#g-controls").hidden = chart;
     // Report selections are also editable from a trend marker.
     // Don't reserve an empty fourth column for charts with no corneal thickness reports.
     const pachometry = course.dates.some(d=>d.reports.some(r=>r.kind==="pachometry"));
@@ -517,6 +518,7 @@
     const dates = data.dates.filter(d => !view.images || d.reports.some(r => expanded.includes(r.kind)));
     picks = GlaucomaExport.selection(course,{dates,medications:data.medications},view);
     if (chart) {
+      syncPicks();
       if (trend) trend.update(data);
       else trend = GlaucomaTrend.mount(graph,data,{report:openReport,metric:openCapture,soap:openSoap,event:openEvent,
         day:date=>switchMode("timeline",date)},view.trend);
@@ -742,7 +744,7 @@
         const values = GlaucomaTrend.reportMetrics(report,file,view.eye);
         const tools = el("div",null,"rt-row rt-report-cst g-capture-values");
         for (const m of values) {
-          const text = m.eye+" "+m.name+" "+m.value+" "+m.unit+
+          const text = GlaucomaTrend.metricText(m)+
             (file.capture.page_count>1 ? " · 第 "+m.page+" 頁" : "");
           const link = button(text,()=>openCapture(report,file,m),"rt-cst-reading");
           link.dataset.verified = String(!!m.verified);

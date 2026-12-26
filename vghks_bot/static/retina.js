@@ -1067,8 +1067,7 @@ window.RetinaTimeline = (() => {
       const active = tools.contains(document.activeElement) ? document.activeElement : null;
       const role = active?.getAttribute("aria-label");
       const caption = active?.closest("label")?.textContent;
-      tools.replaceChildren(head,settings);
-      if (images) tools.insertBefore(box("rt-row rt-filter",compact,bar),settings);
+      tools.replaceChildren(head,images ? box("rt-row rt-filter",compact,bar) : bar,settings);
       setSettings(settingsOpen);
       if (role || caption) {
         const next = [...tools.querySelectorAll("input,select")].find(control=>
@@ -1122,7 +1121,14 @@ window.RetinaTimeline = (() => {
         const center = rect.left+(rect.width-tip.offsetWidth)/2;
         const left = Math.max(bounds.left,Math.min(center,bounds.right-tip.offsetWidth));
         tip.style.left = left-rect.left+"px";
-        tip.classList.toggle("rt-above",rect.bottom+tip.offsetHeight+6>innerHeight && rect.top>tip.offsetHeight+6);
+        // On narrow screens the page above the tool can scroll independently.
+        // Only the visible part of the iframe is available for the preview.
+        const frame = window.frameElement, host = frame?.ownerDocument.defaultView || window;
+        const offset = frame ? frame.getBoundingClientRect().top+frame.clientTop : 0;
+        const top = (host.visualViewport?.offsetTop || 0)-offset;
+        const bottom = Math.min(innerHeight,top+(host.visualViewport?.height || host.innerHeight));
+        const above = rect.top-Math.max(0,top), below = bottom-rect.bottom;
+        tip.classList.toggle("rt-above",below<tip.offsetHeight+6 && above>below);
         document.addEventListener("keydown",dismissTip);
       }
       // Touch devices need a preview before activation. A mouse click or keyboard press acts immediately.
@@ -1207,6 +1213,14 @@ window.RetinaTimeline = (() => {
           }
         }
       }
+      const total = Object.values(selection).reduce((sum,items)=>sum+items.size,0);
+      bar.hidden = !total && !Object.values(visible).some(items=>items.size);
+      clear.disabled = exportButton.disabled = !total;
+      const summary = Object.entries(labels).map(([kind,label])=>label+" "+selection[kind].size);
+      if (hidden) summary.push("含已隱藏項目 "+hidden+" 筆");
+      selectedItems.title = summary.join("　");
+      selectedItems.replaceChildren(el("strong","","已選 "+total));
+      if (hidden) selectedItems.append(el("span","rt-warn","含隱藏 "+hidden));
       if (activePanel===chart) return;
       for (const checkbox of root.querySelectorAll("input[data-kind]")) {
         const checked = selection[checkbox.dataset.kind].has(checkbox.dataset.item);
@@ -1226,14 +1240,6 @@ window.RetinaTimeline = (() => {
         const count = column.imageIds.filter(id=>selection.images.has(id)).length;
         aggregate(column.check,count,column.imageIds.length);
       }
-      const total = Object.values(selection).reduce((sum,items)=>sum+items.size,0);
-      bar.hidden = !total && !Object.values(visible).some(items=>items.size);
-      clear.disabled = exportButton.disabled = !total;
-      const summary = Object.entries(labels).map(([kind,label])=>label+" "+selection[kind].size);
-      if (hidden) summary.push("含已隱藏項目 "+hidden+" 筆");
-      selectedItems.title = summary.join("　");
-      selectedItems.replaceChildren(el("strong","","已選 "+total));
-      if (hidden) selectedItems.append(el("span","rt-warn","含隱藏 "+hidden));
     }
     function previewExport() {
       const chosen = {};

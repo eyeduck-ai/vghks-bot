@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -397,7 +398,17 @@ def check_display_range(page, frame, preview=None):
     if preview:
         page.screenshot(path=preview / "ivi-settings.png")
     toggle.click()
+    export = frame.get_by_role("button", name="輸出研討報告", exact=True)
+    expect(export).to_be_enabled()
+    selected = frame.locator(".rt-export strong").text_content()
     chart.click()
+    expect(frame.locator(".rt-export strong")).to_have_text(selected)
+    export.click()
+    proof = frame.locator(".r-proof")
+    expect(proof.get_by_label("影像時間軸", exact=True)).to_be_checked()
+    expect(proof.get_by_label("趨勢圖", exact=True)).to_be_checked()
+    proof.get_by_role("button", name="關閉").click()
+    expect(chart).to_have_attribute("aria-selected", "true")
     expect(indicator).to_be_visible()
     expect(start).to_be_hidden()
     expect(presets.get_by_role("button", name="18 個月")).to_have_attribute("aria-pressed", "true")
@@ -559,6 +570,15 @@ def check_background(page, frame, queue, preview):
         second.click()
     assert captured.value.ok and captured.value.request.post_data_json["mrn"] == SECOND
     assert not captured.value.request.post_data_json["manual"]
+    queue.status["capture"] = {"mrn": SECOND, "revision": 0, "active": True, "count": 3, "total": 9,
+                               "started_ms": int(time.time() * 1000) - 8000}
+    expect(frame.locator("#r-capture")).to_contain_text("第 3 / 9 張")
+    expect(frame.locator("#r-capture progress")).to_have_js_property("value", 2)
+    clock = frame.locator("#r-capture .clinical-loading-elapsed")
+    expect(clock).to_be_visible()
+    assert int(clock.inner_text().split()[0]) >= 8
+    queue.status.pop("capture")
+    expect(clock).to_have_count(0)
     expect(second).to_contain_text("優先等候")
     assert queue.calls[-1] == ("select", SECOND)
     expect(frame.locator(".rt-day")).to_have_count(2)
@@ -817,6 +837,7 @@ def check_layout(page, iframe, mode, preview):
             expect(tip).to_be_hidden()
             edge.tap()
             expect(tip).to_be_visible()
+            expect(tip).to_be_in_viewport(ratio=0.99)
             expect(recent).to_have_attribute("aria-pressed", "true")
             edge.tap()
             expect(tip).to_be_hidden()

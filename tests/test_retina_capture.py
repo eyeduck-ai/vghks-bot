@@ -51,8 +51,12 @@ class RetinaCaptureTests(TestCase):
         candidate = {"name": "CST", "value": 300, "eye": "OD", "unit": "µm"}
         with patch("vghks_bot.retina_vision.analyze", return_value={
                 "status": "ok", "eye": "OD", "metrics": [candidate]}) as recognize:
-            self.assertTrue(self.tool.handle("capture", self.scope)["active"])
+            started = self.tool.handle("capture", self.scope)
+            self.assertTrue(started["active"])
             done = self.finish()
+            self.assertGreater(started["started_ms"], 0)
+            self.assertEqual(done["started_ms"], started["started_ms"])
+            self.assertEqual((done["count"], done["total"]), (12, 12))
             self.assertFalse(done["active"] or done["failed"])
             self.assertEqual(self.tool.state, before)
             self.assertEqual(recognize.call_count, 12)

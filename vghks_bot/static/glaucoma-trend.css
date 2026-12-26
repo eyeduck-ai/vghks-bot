@@ -74,6 +74,9 @@
 .gt-plot [data-manual=true] :is(rect,path):not(.gt-hit) {stroke-dasharray:4 2}
 .gt-rx[data-manual=true] .gt-part {stroke:#41596f}
 .gt-plot :is(.gt-raw,.gt-event) text {font-weight:700;fill:currentColor;font-size:11px}
+.gt-plot .gt-state rect {stroke:currentColor;fill:white}
+.gt-plot .gt-state:not(.gt-secondary) rect {fill:currentColor}
+.gt-plot .gt-state:not(.gt-secondary) text {fill:white}
 .gt-plot .gt-band {fill:var(--rx-fill);stroke:var(--rx-line);stroke-width:1}
 .gt-run {pointer-events:none}
 .gt-rx .gt-part {fill:transparent}

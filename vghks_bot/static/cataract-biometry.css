@@ -268,6 +268,18 @@ dialog.cataract-biometry-workspace {
   padding: 6px 0 2px;
 }
 
+.cataract-biometry-single {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.cataract-biometry-single > label {
+  width: fit-content;
+}
+
 .cataract-biometry-page-group {
   border: 0;
   margin: 0 0 6px;
@@ -284,15 +296,39 @@ dialog.cataract-biometry-workspace {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(3.3rem, 1fr));
   gap: 3px 5px;
+  max-height: 34dvh;
+  overflow-y: auto;
 }
 
 .cataract-biometry-page-numbers label {
-  min-height: 26px;
+  min-height: 32px;
+  padding-inline: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 
+.cataract-biometry-page-numbers label:has(input:checked) {
+  background: var(--selection-bg);
+  border-color: var(--ui-accent);
+}
+
+.cataract-biometry-job-status:has(progress:not([hidden])) {
+  padding: 16px;
+  gap: 8px;
+}
+
+.cataract-biometry-duration {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-accent);
+}
+
 .cataract-biometry-job-status progress {
-  width: min(100%, 20rem);
+  flex: 1 1 100%;
+  width: 100%;
+  accent-color: var(--ui-accent);
 }
 
 @media (max-width: 760px) {
