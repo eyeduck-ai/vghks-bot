@@ -8,11 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from async_helpers import join_threads, wait_event
+from synthetic_sdk import SyntheticSDK
 
 from vghks_bot import storage
 from vghks_bot.jobs import Application, BusyError
 from vghks_bot.scanner import ScanState
-from vghks_bot.selftest import SyntheticSDK
 from vghks_bot.settings import Settings, parse_range
 from vghks_bot.storage import Journal, StorageError, Store
 

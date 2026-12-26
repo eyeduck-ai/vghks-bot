@@ -32,11 +32,12 @@ async function run() {
       review: {eyes: {OD: {al: {pages: [4], bbox: {x0: 0.1, x1: 0.2, y0: 0.3, y1: 0.4},
         confidence: 0.6, confidence_scale: "0..1 (uncalibrated)"}}}}},
     {id: "file-2", label: "合成無資料報告", error: "無法擷取。"},
-    {id: "file-3", label: "合成第二報告", data: {...parsed, issues: [{code: "report_template_unconfirmed"}]}},
+    {id: "file-3", label: "合成第二報告", data: {...parsed, patient_id: {candidate_value: "000043"},
+      issues: [{code: "report_template_unconfirmed"}]}},
     {id: "file-4", label: "合成無量測報告", pages: [1], data: {eyes: {OD: {}, OS: {}}, iol_calculations: []}}
   ]};
   const original = JSON.stringify(result), draft = new Map();
-  const options = {result, draft, onPageChange: (page, bbox) => pages.push({page, bbox})};
+  const options = {result, mrn: "000042", draft, onPageChange: (page, bbox) => pages.push({page, bbox})};
   const {element, setDocument, refresh} = ui.context.window.CataractBiometryReview.create(options);
   ui.$("#workbench").append(element);
   const byLabel = (tag, label, root = element) => root.querySelectorAll(tag).find(node => node.getAttribute("aria-label") === label);
@@ -47,6 +48,8 @@ async function run() {
   const change = async (input, value) => {input.value = value; await input.emit("input");};
   assert.equal(element.querySelector("textarea"), null);
   assert.equal(copy.disabled, false);
+  const alert = element.querySelector(".cataract-biometry-identity");
+  assert.match(alert.textContent, /第 3 份病歷號不符.*000043.*000042/, "warn about other files before batch export");
   assert.deepEqual(element.querySelectorAll("tbody")[0].querySelectorAll("th").map(cell => cell.textContent.split(" (")[0]),
     ["AL 眼軸長", "ACD 前房深度", "LT 水晶體厚度", "WTW 角膜水平直徑", "平均角膜屈光度", "散光度數", "散光軸度",
       "K1 屈光度", "K1 軸度", "K2 屈光度", "K2 軸度", "TK1 屈光度", "TK1 軸度", "TK2 屈光度", "TK2 軸度",
@@ -89,6 +92,8 @@ async function run() {
   const bio = JSON.parse(copied[0]);
   assert.equal(bio.schema_version, 1);
   assert.equal(bio.category, "biometry");
+  assert.match(alert.textContent, /病歷號不符/);
+  assert.equal(bio.documents[1].parsed_data.patient_id.candidate_value, "000043");
   assert.equal(bio.documents[0].review.eyes.OD.al, 23.05);
   assert.equal(bio.documents[0].review.confirmed, false, "export does not invent independent confirmation");
   assert.equal(bio.documents[0].data.eyes.OD.al.candidate_value, 23.05);
@@ -113,6 +118,12 @@ async function run() {
   range.value = "all";
   await save.emit("click");
   const all = JSON.parse(downloads[1].text);
+  for (const payload of [bio, iol, all]) {
+    assert.deepEqual(payload.documents.map(doc => doc.data.patient_id.candidate_value), ["000042", "000042"]);
+    assert.equal(payload.documents[0].parsed_data.patient_id, undefined);
+    assert.equal(payload.documents[1].data.patient_id.value, null);
+    assert.equal(payload.documents[1].data.patient_id.verification_status, "unverified");
+  }
   assert.equal(all.documents[0].review.eyes.OD.al, 23.05);
   assert.equal(all.documents[0].review.iol_calculations[0].rows[0].iol_power, 18.5);
   assert.equal(JSON.stringify(result), original);
@@ -130,6 +141,12 @@ async function run() {
   assert.ok(element.querySelectorAll("p").some(p => p.textContent.includes("無法確認報告版型")));
   setDocument(3);
   assert.ok(element.querySelectorAll("p").some(p => p.textContent.includes("改選其他頁面")));
+  for (const [patient_id, warn] of [[{candidate_value: "000042"}, false], [null, false],
+    [{status: "conflict"}, true], [{value: "42"}, true]]) {
+    const doc = {data: {...parsed, patient_id}};
+    const single = ui.context.window.CataractBiometryReview.create({mrn: options.mrn, result: {documents: [doc]}});
+    assert.equal(single.element.querySelector(".cataract-biometry-identity").hidden, !warn);
+  }
   console.log("Cataract review page evidence, batch validation, immutable source and selective corrected JSON passed.");
 }
 

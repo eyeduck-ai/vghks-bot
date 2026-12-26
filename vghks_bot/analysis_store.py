@@ -434,23 +434,3 @@ class AnalysisStore:
                 payload = json.loads(row["payload"])
                 if selected.intersection(payload.get("mrns", [])):
                     db.execute("DELETE FROM sheet_previews WHERE id=?", (row["id"],))
-
-    def delete_patients(self, mrns):
-        self.invalidate_previews(mrns)
-        with self.library.connect() as db:
-            for mrn in mrns:
-                for table in ("analysis_steps", "analysis_versions", "analysis_asset_refs"):
-                    db.execute(f"DELETE FROM {table} WHERE mrn=?", (mrn,))
-            # Remove derived per-patient progress/errors, including historical runs.
-            for row in db.execute("SELECT id,payload FROM analysis_runs").fetchall():
-                value = json.loads(row["payload"])
-                value["issues"] = [v for v in value.get("issues", []) if v.get("mrn") not in mrns]
-                value["members"] = [v for v in value.get("members", []) if v["mrn"] not in mrns]
-                value["message"] = "資料已手動刪除；其餘已保存資料保留。"
-                db.execute("UPDATE analysis_runs SET payload=? WHERE id=?", (encoded(value), row["id"]))
-            unused = [r[0] for r in db.execute("""SELECT digest FROM analysis_assets
-                WHERE digest NOT IN (SELECT digest FROM analysis_asset_refs)""")]
-            db.execute("DELETE FROM analysis_assets WHERE digest NOT IN (SELECT digest FROM analysis_asset_refs)")
-        for sha in unused:
-            (self.assets / sha).unlink(missing_ok=True)
-        return {"ok": True, "patients": len(mrns), "attachments": len(unused)}

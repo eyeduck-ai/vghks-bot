@@ -463,6 +463,13 @@ class ReviewHistoryTests(unittest.TestCase):
     def fetch(self, resource, reference="", **options):
         return self.run_task(kind="history", **self.request(resource, reference), **options)
 
+    def first_order_ref(self, *, with_report=False):
+        self.assertEqual(self.fetch("orders")["status"], "completed")
+        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        if with_report:
+            self.assertEqual(self.fetch("order_report", ref)["status"], "completed")
+        return ref
+
     def seed_non_image_report_branches(self):
         # Keep cold detail/report/PACS/PDF setup outside image barrier deadlines.
         # These use real identity-checked cache writes; both images stay cold.
@@ -750,8 +757,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertIn(visits["ONE"]["date"], {row["date"] for row in result["numeric"]})
 
     def test_transient_report_read_retries_only_that_attachment_at_end_of_group(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         orders = self.work.gateway.connection.orders
         original, requests = orders.download_pacs_image, []
         other = replace(IMAGE, uid="2")
@@ -770,8 +776,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertTrue(self.history.read(self.request("order_report", ref))["complete"])
 
     def test_partial_report_retries_only_the_failed_image_branch(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         orders = self.work.gateway.connection.orders
         original = orders.download_pacs_image
         with patch.object(orders, "download_pacs_image", side_effect=ValueError("synthetic image failure")):
@@ -788,8 +793,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertTrue(self.history.read(self.request("order_report", ref))["complete"])
 
     def test_partial_report_refresh_retains_previously_saved_text_by_reference(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         request = self.request("order_report", ref)
         orders = self.work.gateway.connection.orders
         detail, report = orders.get_order_detail, orders.get_order_report
@@ -822,8 +826,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(self.history.read(request)["data"]["texts"], original[:1])
 
     def test_partial_report_refresh_retains_previously_saved_order_detail(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         request = self.request("order_report", ref)
         orders = self.work.gateway.connection.orders
         detail = orders.get_order_detail
@@ -851,8 +854,7 @@ class ReviewHistoryTests(unittest.TestCase):
             self.assertEqual(updated[1], saved[1])
 
     def test_report_publishes_each_saved_image_before_the_remaining_download(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         second = replace(IMAGE, uid="IMAGE2")
         reached, release = threading.Event(), threading.Event()
         orders = self.work.gateway.connection.orders
@@ -918,8 +920,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assert_delayed_image_cancellation(clock_fault=True)
 
     def assert_delayed_image_cancellation(self, *, clock_fault=False):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         second = replace(IMAGE, uid="IMAGE2")
         reached, release = threading.Event(), threading.Event()
         orders = self.work.gateway.connection.orders
@@ -976,8 +977,7 @@ class ReviewHistoryTests(unittest.TestCase):
             {asset["digest"] for asset in resumed["data"]["assets"]}), "resume discarded a verified in-flight file")
 
     def test_cancelled_branch_is_rethrown_instead_of_becoming_an_issue(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         orders = self.work.gateway.connection.orders
         with patch.object(orders, "download_pdf", side_effect=Cancelled()), \
                 patch.object(orders, "download_pacs_image", wraps=orders.download_pacs_image) as image:
@@ -988,9 +988,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(saved["issues"], [])
 
     def test_force_refresh_keeps_prior_files_until_replaced_and_after_failure(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
-        self.fetch("order_report", ref)
+        ref = self.first_order_ref(with_report=True)
         previous = self.history.read(self.request("order_report", ref))["data"]
         reached, release = threading.Event(), threading.Event()
         orders = self.work.gateway.connection.orders
@@ -1032,9 +1030,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertTrue(any(version["status"] == "ready" and version["assets"] == previous["assets"] for version in versions))
 
     def test_late_partial_checkpoint_cannot_erase_a_newer_complete_report(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
-        self.fetch("order_report", ref)
+        ref = self.first_order_ref(with_report=True)
         current = self.history.read(self.request("order_report", ref))["data"]
         old = copy.deepcopy(current)
         old.update(processing_run="older-task", processing=True, status="partial", assets=[], attachment_items=[])
@@ -1047,9 +1043,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertGreater(value["data"]["data_revision"], current["data_revision"])
 
     def test_late_collector_cannot_restore_an_attachment_retired_by_a_newer_final_result(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
-        self.fetch("order_report", ref)
+        ref = self.first_order_ref(with_report=True)
         old = self.history.read(self.request("order_report", ref))["data"]
         current = copy.deepcopy(old)
         current.update(processing_run="newer-completed-run", processing=False)
@@ -1066,9 +1060,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(value["data"]["processing_run"], "newer-completed-run")
 
     def test_late_collector_can_only_supply_retained_files_in_the_current_processing_manifest(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
-        self.fetch("order_report", ref)
+        ref = self.first_order_ref(with_report=True)
         old = self.history.read(self.request("order_report", ref))["data"]
         current = copy.deepcopy(old)
         current.update(processing_run="newer-processing-run", processing=True, status="partial")
@@ -1102,8 +1094,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertFalse(result_complete({**legacy, "attachment_items": [{"status": "failed"}]}, store))
 
     def test_legacy_metadata_report_retries_incomplete_text_and_reuses_attachments(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         orders = self.work.gateway.connection.orders
         original = orders.get_order_report
         partial = replace(original(REPORT), report_text="", report_data_status="METADATA_ONLY",
@@ -1124,8 +1115,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(self.history.read(self.request("order_report", ref))["data"]["texts"][0]["text"], "合成文字報告")
 
     def test_union_image_ref_survives_storage_and_cached_reopening(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         image_url = ("http://192.168.20.137:800/xwado/PushWADO?requestType=WADO&"
                      "contentType=image%2Fjpeg&rows=512&objectUID=1.2.3")
         image = PacsImageRef(ALIAS, "REQUEST1", img_url=image_url)
@@ -1141,9 +1131,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertEqual(HistorySDK.calls, [])
 
     def test_missing_saved_attachment_is_redownloaded_without_other_branches(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
-        self.fetch("order_report", ref)
+        ref = self.first_order_ref(with_report=True)
         report = self.history.read(self.request("order_report", ref))["data"]
         asset = next(asset for asset in report["assets"] if asset["mime"] == "image/png")
         self.work.analysis.store.asset(asset["digest"])[0].unlink()
@@ -1214,8 +1202,7 @@ class ReviewHistoryTests(unittest.TestCase):
         self.assertNotIn("memory-only", str(events))
 
     def test_expired_pdf_read_reconnects_and_finishes_the_selected_report(self):
-        self.fetch("orders")
-        ref = self.history.read(self.request("orders"))["data"][0]["id"]
+        ref = self.first_order_ref()
         HistorySDK.expire_pdf_once = True
         before = HistorySDK.logins
         self.assertEqual(self.fetch("order_report", ref)["status"], "completed")

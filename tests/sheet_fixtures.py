@@ -1,9 +1,22 @@
-"""Synthetic workbook cells for main-program schema diagnostics."""
+"""Synthetic Sheets transport and workbook data for offline tests."""
+from unittest.mock import Mock
+
+from vghks_bot.google_sheets import SheetsClient
+
 MONTH_HEADERS = ["日期／報到時間", "醫院", "病歷號", "姓名", "TEL", "GA", "側別", "診斷",
                  "Grade", "術式", "IOL", "IOL Target", "IOL Final", "Axis", "Plan", "心得",
                  "CalendarEventId", "ScheduleSyncId"]
 FU_HEADERS = ["病歷號", "姓名", "TEL", "醫院", "Tag", "Condition", "日期", "Plan", "心得",
               "CalendarEventId", "ScheduleSyncId"]
+
+
+def sheets_client():
+    """Use the real retry policy with deterministic backoff and no wall-clock wait."""
+    session, sleep = Mock(), Mock()
+    client = SheetsClient("synthetic", session)
+    client.http.sleep = sleep
+    client.http.jitter = lambda: 0
+    return client, session, sleep
 
 
 def cell(value):

@@ -1,14 +1,12 @@
 """Monitoring begins on an explicit visit and remains active for that process."""
-import http.client
-import json
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from bot_http import serve_bot
+
 from vghks_bot.bot import BotApplication
-from vghks_bot.bot_server import BotServer
 from vghks_bot.selftest_bot import BotSyntheticSDK, wait_task
 from vghks_bot.settings import Settings
 
@@ -101,37 +99,19 @@ class ApprovalActivationTests(unittest.TestCase):
         self.assertTrue(self.tracker.monitor_started)
 
     def test_http_read_routes_do_not_activate_and_entry_requires_csrf(self):
-        with BotServer(0, self.app) as server:
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-            thread.start()
-
-            def request(path, values=None, csrf=True):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-                headers = {"Content-Type": "application/json", "X-VGHKS-Session": self.app.session_token}
-                if csrf:
-                    headers["X-CSRF-Token"] = self.app.csrf_token
-                connection.request("GET" if values is None else "POST", f"/api/accounts/{self.key}/" + path,
-                                   None if values is None else json.dumps(values), headers)
-                response = connection.getresponse()
-                result = response.status, json.loads(response.read())
-                connection.close()
-                return result
-
-            try:
-                self.assertEqual(request("workbench")[0], 200)
-                self.assertEqual(request("approvals/cases", {})[0], 200)
-                self.app.follow_up_tick()
-                self.assertFalse(self.tracker.monitor_started)
-                self.assertEqual(request("approvals/enter", {}, csrf=False)[0], 403)
-                self.assertFalse(self.tracker.monitor_started)
-                self.app.read_only = True
-                status, value = request("approvals/enter", {})
-                self.assertEqual(status, 200)
-                self.assertTrue(value["monitor_started"])
-                self.assertFalse(any(t["kind"] == "approval_sync" for t in self.work.review.db.all("task")))
-            finally:
-                server.shutdown()
-                thread.join(3)
+        with serve_bot(self.app) as client:
+            base = f"/api/accounts/{self.key}/"
+            self.assertEqual(client.json(base + "workbench")[0], 200)
+            self.assertEqual(client.json(base + "approvals/cases", {})[0], 200)
+            self.app.follow_up_tick()
+            self.assertFalse(self.tracker.monitor_started)
+            self.assertEqual(client.json(base + "approvals/enter", {}, csrf=False)[0], 403)
+            self.assertFalse(self.tracker.monitor_started)
+            self.app.read_only = True
+            status, value = client.json(base + "approvals/enter", {})
+            self.assertEqual(status, 200)
+            self.assertTrue(value["monitor_started"])
+            self.assertFalse(any(t["kind"] == "approval_sync" for t in self.work.review.db.all("task")))
 
 
 if __name__ == "__main__":

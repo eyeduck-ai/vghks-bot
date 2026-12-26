@@ -7,11 +7,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from bot_http import serve_bot
 from pypdfium2 import PdfDocument
-from test_retina_workspace import _serve
 
 from vghks_bot.bot import BotApplication
-from vghks_bot.bot_server import BotServer
 from vghks_bot.retina_workbench import _pdf_stream
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings
@@ -33,7 +32,7 @@ class RetinaLazyTests(TestCase):
         account = app.login({"username": "FIRST", "password": "synthetic"})["account"]["id"]
         self.lib = app.workspace(account).retina.library
         self.analysis = f"/api/accounts/{account}/analysis/"
-        self.request = self.enterContext(_serve(BotServer(0, app)))
+        self.request = self.enterContext(serve_bot(app, database_context=True)).read
 
     def test_separate_note_and_event_payloads_guard_version_and_scope(self):
         visit = {"mrn": "DEMO1", "visit_date": "2025-02-06", "case_type": "O", "section_code": "70"}

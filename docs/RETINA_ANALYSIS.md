@@ -136,7 +136,7 @@ python tools/retina_dialog_smoke.py
 python tools/retina_export_smoke.py
 ```
 
-合成介面測試需 Edge 與 Python Playwright。兩版主程式的建置方式見[建置與發布](DEVELOPMENT.md#建置與發布)。在授權環境用 `python -m tools.retina_vision_probe "舊版資料包.zip" --ocr` 可查看辨識覆蓋率彙總。
+合成介面測試需 Edge 與 Python Playwright。兩版主程式的建置方式見[建置與發布](DEVELOPMENT.md#建置與發布)。
 
 ### 接地端研究模型
 

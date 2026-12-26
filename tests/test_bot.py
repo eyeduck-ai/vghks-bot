@@ -1,22 +1,22 @@
-import http.client
 import json
 import tempfile
 import threading
 import time
 import unittest
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from async_helpers import HOLD_TIMEOUT, drain_workspace, join_threads, wait_event, wait_until
 from async_helpers import wait_workspace_task as wait_task
+from bot_http import serve_bot
 from vghks_sdk import LoginRejectedError, RequestError
 
 from vghks_bot import __version__
 from vghks_bot.bot import BotApplication
 from vghks_bot.bot_gateway import AccountGateway, NetworkGate
-from vghks_bot.bot_server import BotServer
 from vghks_bot.bounded_search import search
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings, today
@@ -335,192 +335,130 @@ class BotTests(unittest.TestCase):
 
         asset = self.work.analysis.store.save_asset(
             "TEST001", "report", BinaryAsset(b"%PDF-1.4\nsynthetic report", "application/pdf"), "TEST001")
-        with BotServer(0, self.app) as server:
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-            thread.start()
-
-            def request(path):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-                connection.request("GET", path, headers={"X-VGHKS-Session": self.app.session_token})
-                response = connection.getresponse()
-                result = response.status, dict(response.getheaders()), response.read()
-                connection.close()
-                return result
-
-            try:
-                for path in ("/review-report-current.svg", "/review-note-add.svg", "/review-scan-current.svg"):
-                    with self.subTest(path=path):
-                        code, headers, body = request(path + "?v=" + __version__)
-                        self.assertEqual(code, 200)
-                        self.assertEqual(headers["Cache-Control"], "private, max-age=31536000, immutable")
-                        self.assertEqual(headers["Content-Type"], "image/svg+xml")
-                        self.assertIn(b"<svg", body)
-                        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-                        for suffix in ("", "?v=old-version"):
-                            self.assertEqual(request(path + suffix)[1]["Cache-Control"], "no-store")
-                for path in ("/", "/bot.js", "/review-history.js", "/registration-history.js", "/review-handoff.js", "/sheet-sync-ui.js", "/sheet-management.js", "/sheet-connection.js", "/sheet-management.css", "/tools", "/favicon.svg",
-                             "/palette.css", "/app-design.css", "/entry-layout.css", "/workspace-shell.css",
-                             "/workspace-content.css",
-                             "/api/bootstrap", f"/api/accounts/{self.key}/workbench",
-                             f"/api/accounts/{self.key}/analysis/asset?id={asset['digest']}"):
-                    suffix = "&" if "?" in path else "?"
-                    code, headers, _ = request(path + suffix + "v=" + __version__)
-                    self.assertEqual(code, 200, path)
-                    self.assertEqual(headers["Cache-Control"], "no-store", path)
-                for module in ("cataract", "retina", "glaucoma", "surgery"):
-                    code, headers, body = request(f"/tools?account={self.key}&module={module}")
+        with serve_bot(self.app) as client:
+            request = partial(client.request, csrf=False)
+            for path in ("/review-report-current.svg", "/review-note-add.svg", "/review-scan-current.svg"):
+                with self.subTest(path=path):
+                    code, headers, body = request(path + "?v=" + __version__)
                     self.assertEqual(code, 200)
-                    self.assertEqual(headers["Cache-Control"], "no-store")
-                    self.assertIn(b'<body class="tool-embedded tool-starting">', body)
-                self.assertIn(b"<body>", request("/tools")[2])
-                for script in ("review-handoff.js", "sheet-sync-ui.js", "sheet-management.js"):
-                    code, headers, body = request("/" + script)
-                    self.assertEqual(code, 200)
-                    self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
-                    self.assertEqual(body, (Path(__file__).parents[1] / "vghks_bot" / "static" / script).read_bytes())
-                calls = list(BotSyntheticSDK.calls)
-                for retired in ("/review-preparation.js", "/review-preparation.css"):
-                    for suffix in ("", "?v=" + __version__):
-                        self.assertEqual(request(retired + suffix)[0], 404)
-                self.assertEqual(BotSyntheticSDK.calls, calls)
-            finally:
-                server.shutdown()
-                join_threads((thread,), label="local HTTP server exit", preserve_error=True)
+                    self.assertEqual(headers["Cache-Control"], "private, max-age=31536000, immutable")
+                    self.assertEqual(headers["Content-Type"], "image/svg+xml")
+                    self.assertIn(b"<svg", body)
+                    self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                    for suffix in ("", "?v=old-version"):
+                        self.assertEqual(request(path + suffix)[1]["Cache-Control"], "no-store")
+            for path in ("/", "/bot.js", "/review-history.js", "/registration-history.js", "/review-handoff.js", "/sheet-sync-ui.js", "/sheet-management.js", "/sheet-connection.js", "/sheet-management.css", "/tools", "/favicon.svg",
+                         "/palette.css", "/app-design.css", "/entry-layout.css", "/workspace-shell.css",
+                         "/workspace-content.css",
+                         "/api/bootstrap", f"/api/accounts/{self.key}/workbench",
+                         f"/api/accounts/{self.key}/analysis/asset?id={asset['digest']}"):
+                suffix = "&" if "?" in path else "?"
+                code, headers, _ = request(path + suffix + "v=" + __version__)
+                self.assertEqual(code, 200, path)
+                self.assertEqual(headers["Cache-Control"], "no-store", path)
+            for module in ("cataract", "retina", "glaucoma", "surgery"):
+                code, headers, body = request(f"/tools?account={self.key}&module={module}")
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertIn(b'<body class="tool-embedded tool-starting">', body)
+            self.assertIn(b"<body>", request("/tools")[2])
+            for script in ("review-handoff.js", "sheet-sync-ui.js", "sheet-management.js"):
+                code, headers, body = request("/" + script)
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
+                self.assertEqual(body, (Path(__file__).parents[1] / "vghks_bot" / "static" / script).read_bytes())
+            calls = list(BotSyntheticSDK.calls)
+            for retired in ("/review-preparation.js", "/review-preparation.css"):
+                for suffix in ("", "?v=" + __version__):
+                    self.assertEqual(request(retired + suffix)[0], 404)
+            self.assertEqual(BotSyntheticSDK.calls, calls)
 
     def test_sheet_management_is_account_scoped_and_independent_of_hospital_connection(self):
         from vghks_bot.google_sheets import SheetUnavailable
 
         self.work.gateway.online = False
-        with BotServer(0, self.app) as server:
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-            thread.start()
-            def request(path, values=None, csrf=True):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-                headers = {"Content-Type": "application/json", "X-VGHKS-Session": self.app.session_token}
-                if csrf:
-                    headers["X-CSRF-Token"] = self.app.csrf_token
-                connection.request("GET" if values is None else "POST", path, None if values is None else json.dumps(values), headers)
-                response = connection.getresponse()
-                result = response.status, json.loads(response.read())
-                connection.close()
-                return result
-            try:
-                base = f"/api/accounts/{self.key}"
-                self.assertEqual(request(base + "/sheet-management/status")[0], 200)
-                code, draft = request(base + "/sheet-management/preview", {"action": "create_month", "month": "202612"})
-                self.assertEqual(code, 200)
-                self.assertEqual(draft["status"], "draft")
-                self.assertEqual(request(base + "/sheet-management/preview", {"action": "repair"}, csrf=False)[0], 403)
-                self.assertEqual(request("/api/sheet-management/status")[0], 404)
-                with patch.object(self.work.analysis, "client_factory", side_effect=SheetUnavailable("Synthetic Google outage")):
-                    code, error = request(base + "/analysis/google/test", {})
-                    self.assertEqual(code, 503)
-                    self.assertEqual(error["code"], "sheets_unavailable")
-                self.app.read_only = True
+        with serve_bot(self.app) as client:
+            request = client.json
+            base = f"/api/accounts/{self.key}"
+            self.assertEqual(request(base + "/sheet-management/status")[0], 200)
+            code, draft = request(base + "/sheet-management/preview", {"action": "create_month", "month": "202612"})
+            self.assertEqual(code, 200)
+            self.assertEqual(draft["status"], "draft")
+            self.assertEqual(request(base + "/sheet-management/preview", {"action": "repair"}, csrf=False)[0], 403)
+            self.assertEqual(request("/api/sheet-management/status")[0], 404)
+            with patch.object(self.work.analysis, "client_factory", side_effect=SheetUnavailable("Synthetic Google outage")):
+                code, error = request(base + "/analysis/google/test", {})
+                self.assertEqual(code, 503)
+                self.assertEqual(error["code"], "sheets_unavailable")
+            with patch.object(self.app, "read_only", True):
                 self.assertEqual(request(base + "/sheet-management/preview", {"action": "repair"})[0], 400)
                 self.assertEqual(request(base + "/sheet-management/status", {})[0], 200)
-            finally:
-                self.app.read_only = False
-                server.shutdown()
-                join_threads((thread,), label="local HTTP server exit", preserve_error=True)
 
     def test_http_scope_csrf_and_cross_account_assets(self):
         other = self.app.login({"username": "OTHER", "password": "synthetic"})["account"]["id"]
-        with BotServer(0, self.app) as server:
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-            thread.start()
-            def request(path, values=None, csrf=True, auth=True):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-                headers = {"Content-Type": "application/json"}
-                if auth:
-                    headers["X-VGHKS-Session"] = self.app.session_token
-                if csrf:
-                    headers["X-CSRF-Token"] = self.app.csrf_token
-                connection.request("GET" if values is None else "POST", path, None if values is None else json.dumps(values), headers)
-                response = connection.getresponse()
-                value = response.status, response.read()
-                connection.close()
-                return value
-            try:
-                self.assertEqual(request("/api/history")[0], 404)
-                self.assertEqual(request(f"/api/accounts/{self.key}/workbench", auth=False)[0], 401)
-                self.assertEqual(request(f"/api/accounts/{self.key}/draft/save", {}, csrf=False)[0], 403)
-                self.assertEqual(request("/api/accounts/activate", {"id": other}, auth=False)[0], 401)
-                self.assertEqual(request("/api/accounts/activate", {"id": other}, csrf=False)[0], 403)
-                self.assertEqual(json.loads(request("/api/accounts/activate", {"id": other})[1])["status"], "ready")
-                self.assertEqual(request(f"/api/accounts/{self.key}/draft/save", {"test": "first"})[0], 200)
-                self.assertNotIn(b"first", request(f"/api/accounts/{other}/workbench")[1])
-                self.assertEqual(request(f"/api/accounts/{self.key}/accounts/save", {"accounts": [{"id": other, "username": "OTHER"}]})[0], 400)
-                self.assertEqual(request(f"/api/accounts/{other}/analysis/asset?id="+"a"*64)[0], 404)
-                for asset in ("/tool-workspace.js", "/monitor-ui.js", "/approvals.js", "/choices.js", "/choices.css"):
-                    self.assertEqual(request(asset, auth=False)[0], 200)
-                own = f"/api/accounts/{self.key}"
-                foreign = f"/api/accounts/{other}"
-                calls = list(BotSyntheticSDK.calls)
-                for operation in ("read", "action"):
-                    self.assertEqual(request(own + "/reviews/preparation/" + operation,
-                        {"review_task_id": "retired-task", "action": "start", "options": {"soap": True}})[0], 404)
-                for endpoint in ("/workbench", "/status"):
-                    code, body = request(own + endpoint)
-                    self.assertEqual(code, 200)
-                    self.assertNotIn("review_preparation", json.loads(body))
-                self.assertEqual(BotSyntheticSDK.calls, calls)
-                group = self.group()
-                self.assertEqual(request(own+"/sets/cohort", {"set_id": group["id"]})[0], 200)
-                self.assertEqual(request(foreign+"/sets/cohort", {"set_id": group["id"]})[0], 400)
-                state = {"module": "retina", "set_id": group["id"]}
-                self.assertEqual(request(own+"/tools/state/save", state, csrf=False)[0], 403)
-                self.assertEqual(request(own+"/tools/state/save", state)[0], 200)
-                self.assertEqual(request(foreign+"/tools/state/save", state)[0], 400)
-                self.assertNotIn(group["id"].encode(), request(foreign+"/tools/state", {})[1])
-                for path in ("cases", "sync-history"):
-                    self.assertEqual(request(own+"/approvals/"+path, {})[0], 200)
-                self.assertEqual(request(own+"/reviews/diagnostics", {"mrn": "TEST001"})[0], 200)
-                self.app.logout(self.key)
-                self.assertEqual(request(f"/api/accounts/{self.key}/workbench")[0], 400)
-            finally:
-                server.shutdown()
-                join_threads((thread,), label="local HTTP server exit", preserve_error=True)
-
+        with serve_bot(self.app) as client:
+            request = client.read
+            self.assertEqual(request("/api/history")[0], 404)
+            self.assertEqual(request(f"/api/accounts/{self.key}/workbench", auth=False)[0], 401)
+            self.assertEqual(request(f"/api/accounts/{self.key}/draft/save", {}, csrf=False)[0], 403)
+            self.assertEqual(request("/api/accounts/activate", {"id": other}, auth=False)[0], 401)
+            self.assertEqual(request("/api/accounts/activate", {"id": other}, csrf=False)[0], 403)
+            self.assertEqual(json.loads(request("/api/accounts/activate", {"id": other})[1])["status"], "ready")
+            self.assertEqual(request(f"/api/accounts/{self.key}/draft/save", {"test": "first"})[0], 200)
+            self.assertNotIn(b"first", request(f"/api/accounts/{other}/workbench")[1])
+            self.assertEqual(request(f"/api/accounts/{self.key}/accounts/save", {"accounts": [{"id": other, "username": "OTHER"}]})[0], 400)
+            self.assertEqual(request(f"/api/accounts/{other}/analysis/asset?id="+"a"*64)[0], 404)
+            for asset in ("/tool-workspace.js", "/monitor-ui.js", "/approvals.js", "/choices.js", "/choices.css"):
+                self.assertEqual(request(asset, auth=False)[0], 200)
+            own = f"/api/accounts/{self.key}"
+            foreign = f"/api/accounts/{other}"
+            calls = list(BotSyntheticSDK.calls)
+            for operation in ("read", "action"):
+                self.assertEqual(request(own + "/reviews/preparation/" + operation,
+                    {"review_task_id": "retired-task", "action": "start", "options": {"soap": True}})[0], 404)
+            for endpoint in ("/workbench", "/status"):
+                code, body = request(own + endpoint)
+                self.assertEqual(code, 200)
+                self.assertNotIn("review_preparation", json.loads(body))
+            self.assertEqual(BotSyntheticSDK.calls, calls)
+            group = self.group()
+            self.assertEqual(request(own+"/sets/cohort", {"set_id": group["id"]})[0], 200)
+            self.assertEqual(request(foreign+"/sets/cohort", {"set_id": group["id"]})[0], 400)
+            state = {"module": "retina", "set_id": group["id"]}
+            self.assertEqual(request(own+"/tools/state/save", state, csrf=False)[0], 403)
+            self.assertEqual(request(own+"/tools/state/save", state)[0], 200)
+            self.assertEqual(request(foreign+"/tools/state/save", state)[0], 400)
+            self.assertNotIn(group["id"].encode(), request(foreign+"/tools/state", {})[1])
+            for path in ("cases", "sync-history"):
+                self.assertEqual(request(own+"/approvals/"+path, {})[0], 200)
+            self.assertEqual(request(own+"/reviews/diagnostics", {"mrn": "TEST001"})[0], 200)
+            self.app.logout(self.key)
+            self.assertEqual(request(f"/api/accounts/{self.key}/workbench")[0], 400)
 
     def test_two_local_ports_keep_separate_sessions(self):
         first = self.app
         second = SimpleNamespace(launch_token="b" * 43, session_token="c" * 43, read_only=False,
                                  bootstrap=lambda: {"instance": "second"})
 
-        def request(server, path, body=None, headers=None):
-            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-            try:
-                connection.request("POST" if body is not None else "GET", path,
-                    None if body is None else json.dumps(body), {"Content-Type": "application/json", **(headers or {})})
-                response = connection.getresponse()
-                return response.status, dict(response.getheaders()), json.loads(response.read())
-            finally:
-                connection.close()
+        def request(client, path, body=None, headers=None):
+            # Only send the session supplied by this test, including on the other port.
+            status, fields, raw = client.request(path, body, auth=False, csrf=False, headers=headers)
+            return status, fields, json.loads(raw)
 
-        with BotServer(0, first) as left, BotServer(0, second) as right:
-            threads = [threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-                       for server in (left, right)]
-            for thread in threads:
-                thread.start()
-            try:
-                code, headers, one = request(left, "/api/session", {"token": first.launch_token})
-                self.assertEqual(code, 200)
-                self.assertNotIn("Set-Cookie", headers)
-                code, headers, two = request(right, "/api/session", {"token": second.launch_token})
-                self.assertEqual(code, 200)
-                self.assertNotIn("Set-Cookie", headers)
-                for server, own, other in ((left, one, two), (right, two, one)):
-                    self.assertEqual(request(server, "/api/bootstrap", headers={"X-VGHKS-Session": own["session"]})[0], 200)
-                    self.assertEqual(request(server, "/api/bootstrap", headers={"X-VGHKS-Session": other["session"]})[0], 401)
-                    self.assertEqual(request(server, "/api/bootstrap?access=" + own["resource"])[0], 401)
-                path = f"/api/accounts/{self.key}/analysis/asset?id=" + "a" * 64 + "&access="
-                self.assertEqual(request(left, path + two["resource"])[0], 401)
-                self.assertEqual(request(left, path + one["resource"])[0], 404)
-            finally:
-                for server in (left, right):
-                    server.shutdown()
-                join_threads(threads, label="both local HTTP servers exit", preserve_error=True)
+        with serve_bot(first) as left, serve_bot(second) as right:
+            code, headers, one = request(left, "/api/session", {"token": first.launch_token})
+            self.assertEqual(code, 200)
+            self.assertNotIn("Set-Cookie", headers)
+            code, headers, two = request(right, "/api/session", {"token": second.launch_token})
+            self.assertEqual(code, 200)
+            self.assertNotIn("Set-Cookie", headers)
+            for client, own, other in ((left, one, two), (right, two, one)):
+                self.assertEqual(request(client, "/api/bootstrap", headers={"X-VGHKS-Session": own["session"]})[0], 200)
+                self.assertEqual(request(client, "/api/bootstrap", headers={"X-VGHKS-Session": other["session"]})[0], 401)
+                self.assertEqual(request(client, "/api/bootstrap?access=" + own["resource"])[0], 401)
+            path = f"/api/accounts/{self.key}/analysis/asset?id=" + "a" * 64 + "&access="
+            self.assertEqual(request(left, path + two["resource"])[0], 401)
+            self.assertEqual(request(left, path + one["resource"])[0], 404)
 
 
 class GatewayTests(unittest.TestCase):

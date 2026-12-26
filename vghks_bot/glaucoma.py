@@ -368,13 +368,6 @@ def asset(app, params):
     return path, mime
 
 
-def preview_pdf(path):
-    """Show the first page without loading a PDF viewer into every timeline cell."""
-    from .retina_workbench import pdf_asset
-
-    return pdf_asset(path, "1")[0]
-
-
 def annotate(course, scope, document, can_edit):
     """Project onto a freshly read course. Never attach synthetic visits or SOAP."""
     days = {row["date"]: row for row in course["dates"]}

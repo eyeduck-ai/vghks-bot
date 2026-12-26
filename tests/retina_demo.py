@@ -1,14 +1,17 @@
 """Synthetic SDK and patient rows shared by the IVI integration tests."""
+import hashlib
 from base64 import b64decode
 from contextlib import nullcontext
 from datetime import date
 from types import SimpleNamespace
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from vghks_sdk import models as m
 
 from vghks_bot.retina_case import EXAMS
-from vghks_bot.retina_download.archive import filtered
+from vghks_bot.retina_download.archive import checkpoints, encoded, filtered
 from vghks_bot.retina_download.collect import Patient, _case_payload, _eye_cases, _history
+from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_download.orders import collect_orders, scan_orders
 from vghks_bot.retina_download.special import (
     collect_surgery,
@@ -133,3 +136,30 @@ def patient(job, sdk, cache, slot, mrn, *, selected=True, skipped=False):
         index, lambda ref, eye: validate_review_orders(reviews.get_orders(ref), mrn, ref, eye),
         lambda ref: validate_review_detail(reviews.get_case(ref), mrn, ref))
     return filtered(ctx.result(), export=True)
+
+
+SUBJECTS = ("DEMO1", "DEMO2", "DEMO3", "DEMO4")
+
+
+def legacy_bundle(folder):
+    """Construct the historical four-slot ZIP layout solely from test records."""
+    job = Job(folder, SUBJECTS)
+    path = folder / "legacy.zip"
+    files, patients = {}, []
+    with (connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache,
+          ZipFile(path, "w") as archive):
+        for slot, mrn in enumerate(SUBJECTS, 1):
+            row = patient(job, sdk, cache, slot, mrn, selected=slot == 1, skipped=slot > 2)
+            name = f"patients/{slot:02}/patient.json"
+            payload = encoded(row)
+            archive.writestr(name, payload, compress_type=ZIP_DEFLATED)
+            files[name] = {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+            summary = {k: row[k] for k in ("mrn", "status", "counts", "date_range", "issues")}
+            patients.append({"path": name, **summary})
+            for item in row["files"]:
+                archive.write(cache.root / item["path"], item["path"])
+                files[item["path"]] = {"size": item["size"], "sha256": item["sha256"]}
+        manifest = {"format": "retina-offline-v1", "demo": True, "selected": list(EXAMS),
+                    "patients": patients, "files": files}
+        archive.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
+    return path

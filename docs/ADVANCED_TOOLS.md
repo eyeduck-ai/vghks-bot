@@ -143,6 +143,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 白內障單份與多份 PDF | 欄位跳頁與框選、縮放、換檔、修正、選擇輸出類別、窄畫面及轉送。 | `bot_biometry_entry.py`、`test_cataract_biometry.py`、`test_cataract_reads.py` |
 | 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
 | 舊版青光眼 ZIP | 核對格式、名單、附件校驗碼及病人與就診歸屬。驗證失敗不得輸出病歷或路徑。 | `test_glaucoma_archive.py` |
+| 舊版 IVI ZIP | 驗證指令唯讀。匯入時核對病人歸屬與附件，遇到錯誤整批回復，重新匯入保留人工核對。 | `test_retina_workspace.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 
 設計紀錄可直接在任務或變更說明填寫以下四行，避免再建立一份重複指南。

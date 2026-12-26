@@ -69,7 +69,8 @@ py -3.11 -m venv .venv
 ### 辨識與 PACS
 
 - `image_analysis.py` 以內容、版本和範圍識別處理結果。白內障掃描擷取另核對來源索引、PDF 雜湊、指定頁及類別。預覽與辨識共用下載。人工草稿以病人、附件、雜湊保存，寫入核驗擷取代碼與修訂版本，清除相依資料時同步清除。Biometry-Clip 批次 schema 1 保留原始解析依據。
-- PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。白內障開啟擷取視窗才查頁數，計時從排入背景作業起算。驗收時用 `tests/bot_biometry_entry.py` 核對單份與批次選頁、關閉再開的進度及來源定位。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
+- 白內障複製與下載 JSON 時，依核對視窗綁定的病人填入 `documents[].data.patient_id`。若原始值不同或缺漏，以字串寫入 `candidate_value`，`value` 留空，保留 `unverified` 與原始 `parsed_data`。不得把主程式帶入的值標記為解析器已交叉驗證。相同的辨識結果保留原驗證狀態。
+- PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。白內障開啟擷取視窗才查頁數，計時從排入背景作業起算。驗收時用 `tests/bot_biometry_entry.py` 核對單份與批次選頁、關閉再開的進度、來源定位及病歷號不符提示。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
 - `pacs.py` 只接受已核對清單的指定醫囑。明確 POST 至 `/reviews/pacs/open` 後，先唯讀預檢 DownloadApp，沿用帳號 SDK 序列鎖查原生參照。舊資料只補明細或文字，不重抓 JPG。不可將 JPEG 參照轉作原生參照，有多份時由使用者選擇。
 - 本機交接使用獨立 Session、跨程序鎖及全帳號互斥。不可快取啟動 context、回傳 Study／IP／URL、自動重送或代為啟動安裝 EXE。`HANDOFF_SENT` 只證明交接已送出。
 
@@ -109,8 +110,9 @@ py -3.11 -m venv .venv
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
 - `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
-- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、Fovea 特殊值、圖表回看多頁 PDF 和列印。後者須使用裝有 Playwright 的 Python。
-- `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
+- 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查 IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、Fovea 特殊值、圖表回看多頁 PDF 和列印。後者須使用裝有 Playwright 的 Python。
+- `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。以 `--library --ophthalmic` 驗收合成病歷與 PDF 比較，以 `--sheet-management` 驗收刀表管理。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
+- HTTP 測試共用 `tests/bot_http.py`，每案各用暫存資料庫。Node 介面測試共用 `tests/node_ui.py`。Google 重試測試以 `tests/sheet_fixtures.py` 模擬等待，核對次數和退避秒數。
 - 驗證桌面與窄畫面、鍵盤與觸控、TAG 收合、SOAP 捲動、彈窗返回、漸進附件與選取。不得因背景更新重建未變動的圖片或 PDF 節點。院內及 Google 實際權限與寫入另在授權測試副本驗證。
 - 白內障以 `test_cataract_order_scope.py` 驗證六位合成病人只有兩位需續跑、單眼 VAcC 表格及混合錯誤，以 `test_cataract_reads.py` 核對舊快取與缺項。爬蟲紀錄用 `test_activity.py` 驗證當頁讀取、跨帳號隔離、離線辨識及整批搜尋，再以 `bot_sidebar_entry.py` 核對同名任務的病歷號。辨識文字僅供目前帳號的活動頁顯示，不回寫任務、DEBUG 或效能紀錄。
 - 檢閱 TAG 以 `test_keywords.py`、`test_review_activity.py` 驗證辨識、設定升級與舊任務，以 `test_surgery_timing.py`、`test_sheet_sync_core.py` 核對刀日、時間與自動寫入範圍。以 `test_sheet_sync_core.SchedulerTests` 驗證當日門診排程和立即同步，使用合成 SDK 及記憶體刀表檢查兩種 OP 寫法、舊標記略過、報到時間和 FU 綁定。以 `SyncCoreTests` 驗證舊排程改用 OP 與改期衝突。`test_review_contacts.py` 核對 A+P 電話不寫回基本資料。`bot_soap_entry.py` 以 Edge 及 Playwright 驗證桌面鍵盤、窄版觸控、完整原文與結構化欄位定位、同份病歷兩筆手術的分別跳轉，可用 `--browser-python` 指定環境。
@@ -148,12 +150,6 @@ py -3.11 -m venv .venv
 
 `TEXT_DECODE_INCOMPLETE` 可核對 HTTP／meta charset、SDK 編碼及替代字元證據。成功時的造字摘要另記私用區碼位與 Windows CP950 對應。兩者均不含原文、鄰近位元組與位置。用相同 SDK 版本的純解析函式定位。
 
-### 眼科數值診斷 EXE
-
-執行 `python tools/build_ophthalmic_numeric_probe.py` 產出 `dist/VGHKS-Ophthalmic-Numeric-Diagnostic.exe`。在授權電腦輸入單一病歷號和 Portal 帳密，以 `--visit-date YYYY-MM-DD` 指定已知有資料的就診日。比對 SDK 3650 天歷年、最近 10 次眼科門診及白內障數值整理，`--max-cases` 最多 30 筆。
-
-`VGHKS-Ophthalmic-Numeric-*.json` 只留計數、結構與錯誤碼。優先核對 `PRQ_HISTORY_LABELS_MISSING_FROM_SDK_TABLES`（SDK 解析）、`BOT_CATARACT_PROJECTION_GAP`（專案整理）或 `HISTORY_QUERY_OR_RESPONSE_GAP`（查詢條件）。v2 的 `measurement_comparison` 以日期、檢查、眼別和欄位比對。查看 `missing_eye`、`missing_field`、`value_not_found` 及 `context_unresolved`，無就診識別的同日重複資料只計一次。
-
 ## 建置、CI 與發布
 
 ### 自動升版
@@ -176,7 +172,7 @@ py -3.11 -m venv .venv
 - 完整建置使用 `./build.ps1`。已有固定依賴與 actionlint 時可用 `python tools/run_checks.py --build`。依序執行工作流程、來源版本、依賴、Ruff、JS、GAS、合成測試、來源自測、PyInstaller、EXE 自測、封裝、ZIP 與 SHA-256 核對。
 - 僅打包用 `python tools/build_exe.py --variant lite` 或 `--variant full`，同時建置兩版用 `--variant all`。標準版驗證文字層，OCR 版另以空白模型快取測影像 PDF。
 - `tools/verify_repository.py` 的靜態資源來自 Git 索引及 `UNSTAGED_PUBLIC_ASSETS` 明列的公開檔。`tools/package_release.py` 只包入根目錄 README、CHANGELOG 及 Git 索引中的 `docs/*.md`。核對新增檔案、連結、第三方授權、空白憑證、自測檔名與雜湊。
-- actionlint 1.7.12 會核對壓縮檔及工具 SHA-256，快取於 `.build/`，報告在 `.build/ci/actionlint.json`。CI 四組測試依 `tools/test-timings-baseline.json` 分配，保留同類別的 setup／teardown。彙總時重算分組，要求完整探索清單中每項恰好成功一次。
+- actionlint 1.7.12 會核對壓縮檔及工具 SHA-256，快取於 `.build/`，報告在 `.build/ci/actionlint.json`。CI 四組測試依 `tools/test-timings-baseline.json` 分配，同一類別留在同組。6.46.3 依三次 Windows CI 的各類別每案耗時中位數和現有案例數估算，改用模擬等待的 Google 測試另取本機三次實測中位數。彙總時重算分組，要求完整探索清單中每項恰好成功一次。
 
 | 觸發 | 結果 |
 | --- | --- |

@@ -118,6 +118,8 @@ def check_review(page, preview):
     marker = dialog.locator(".cataract-biometry-highlight")
     copy = dialog.get_by_role("button", name="複製 JSON", exact=True)
     expect(field).to_have_value("23.62", timeout=15000)
+    mismatch = dialog.locator(".cataract-biometry-identity")
+    expect(mismatch).to_contain_text(re.compile("病歷號不符.*SYNTHETIC.*TEST001"))
     expect(image).to_be_visible()
     field.click()
     expect(marker).to_be_visible()
@@ -135,6 +137,8 @@ def check_review(page, preview):
     exported = dialog.evaluate("() => window.copiedJson")
     assert exported["schema_version"] == 1 and len(exported["documents"]) == 1
     document = exported["documents"][0]
+    assert document["data"]["patient_id"]["candidate_value"] == "TEST001"
+    assert document["parsed_data"]["patient_id"]["candidate_value"] == "SYNTHETIC"
     assert document["data"]["eyes"]["OD"]["al"]["candidate_value"] == 23.65
     assert document["parsed_data"]["eyes"]["OD"]["al"]["candidate_value"] == 23.62
     assert document["data"]["iol_calculations"][0]["lens_model"] == "SYNTHETIC-LENS"
@@ -180,6 +184,10 @@ def check_review(page, preview):
     expect(field).to_have_value("23.65")
     dialog.get_by_role("button", name="下一份", exact=True).click()
     expect(field).to_have_value("24.52")
+    expect(mismatch).to_contain_text("第 2 份病歷號不符")
+    copy.click()
+    batch = dialog.evaluate("() => window.copiedJson.documents")
+    assert [row["data"]["patient_id"]["candidate_value"] for row in batch] == ["TEST001", "TEST001"]
     expect(image).to_be_visible()
     for width, height in ((1440, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
@@ -188,6 +196,7 @@ def check_review(page, preview):
         expect(marker).to_be_in_viewport(ratio=.95)
         expect(field).to_be_in_viewport(ratio=.95)
         expect(copy).to_be_in_viewport(ratio=.95)
+        expect(mismatch).to_be_in_viewport(ratio=.95)
         if preview:
             page.screenshot(path=preview / f"biometry-{width}.png", animations="disabled")
         assert dialog.evaluate("""el => el.scrollWidth <= el.clientWidth + 1 &&
@@ -225,6 +234,8 @@ def check_review(page, preview):
         page.screenshot(path=preview / "biometry-progress-390.png", animations="disabled")
     page.set_viewport_size({"width": 1440, "height": 900})
     expect(field).to_have_value("25.72")
+    copy.click()
+    assert dialog.evaluate("() => window.copiedJson.documents[0].data.patient_id.candidate_value") == "TEST001"
     field.click()
     expect(source_page).to_have_value("2")
     expect(marker).to_be_visible()

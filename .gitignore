@@ -18,6 +18,8 @@ VGHKS-bot-data/
 **/VGHKS-OPD-data/
 **/VGHKS-calendar-data/
 **/VGHKS-calendar-monitor-data/
+VGHKS-Ophthalmic-Numeric-Diagnostic.exe
+VGHKS-Ophthalmic-Numeric-*.json
 **/Retina-data/
 **/Retina-demo/
 **/Retina-workspace/

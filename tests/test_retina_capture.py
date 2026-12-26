@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from async_helpers import wait_event, wait_until
-from test_retina_workspace import _bundle
+from retina_demo import legacy_bundle
 
 from vghks_bot.bot import BotApplication
 from vghks_bot.retina_case import all_images
@@ -25,7 +25,7 @@ class RetinaCaptureTests(TestCase):
         key = self.app.login({"username": "TEST", "password": "synthetic"})["account"]["id"]
         self.work = self.app.workspace(key)
         self.tool = self.work.retina
-        self.tool.library.import_zip(_bundle(self.root / "demo"))
+        self.tool.library.import_zip(legacy_bundle(self.root / "demo"))
         self.members("DEMO1", "DEMO2")
         self.scope = {"cohort": COHORT, "mrn": "DEMO1"}
 

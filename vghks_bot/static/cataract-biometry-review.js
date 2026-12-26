@@ -123,11 +123,22 @@ window.CataractBiometryReview = (() => {
     return data;
   }
 
-  function create({result, draft = new Map(), documentIndex = 0, onPageChange = () => {}, current = () => true,
+  function identityIssue(data, mrn) {
+    const field = data?.patient_id;
+    if (field?.status === "conflict" || field?.data_status === "conflict" ||
+        data?.issues?.some(issue => issue.code === "multiple_sessions")) {
+      return "報告中的病歷號或量測日期有衝突";
+    }
+    const reported = String(field?.value ?? field?.candidate_value ?? "").trim();
+    return reported && reported !== mrn ? `病歷號不符（報告 ${reported}）` : "";
+  }
+
+  function create({result, mrn, draft = new Map(), documentIndex = 0, onPageChange = () => {}, current = () => true,
     readonly = false, onDraftChange, retryDraft, useSavedDraft}) {
     const capture = ["biometry", "iol"].includes(result.category) ? result.category : "all";
     const kinds = ["biometry", "iol"].filter(kind => has(capture, kind));
     const records = (result.documents || []).map(doc => model(doc, capture));
+    const identityIssues = records.map(record => identityIssue(record.doc.data, mrn));
     const states = records.map((_, index) => {
       if (!draft.has(index)) draft.set(index, {edits: new Map(), confirmed: false});
       return draft.get(index);
@@ -157,13 +168,15 @@ window.CataractBiometryReview = (() => {
     const save = button("下載 JSON", () => void exportResult(false), "quiet-button");
     const controls = el("div", undefined, "cataract-biometry-review-actions");
     controls.append(options, copy, save);
+    const identity = el("p", undefined, "cataract-biometry-identity");
+    identity.setAttribute("role", "alert");
     const status = el("p", undefined, "small muted");
     status.setAttribute("role", "status");
     const storage = el("p", undefined, "small muted");
     storage.setAttribute("role", "status");
     const recovery = button("重試儲存", recoverDraft, "quiet-button");
     recovery.hidden = storage.hidden = true;
-    footer.append(controls, status, storage, recovery);
+    footer.append(identity, controls, status, storage, recovery);
     element.append(tabs, body, footer);
 
     const available = (record, category = capture) => !!record?.items.some(item =>
@@ -175,16 +188,32 @@ window.CataractBiometryReview = (() => {
     const pageLabel = page => `第 ${page} 頁`;
     const blocked = state => ["changed", "conflict"].includes(state?.storage);
 
+    function identityWarning() {
+      // Batch export does not require opening every report.
+      const flagged = identityIssues.flatMap((issue, i) =>
+        issue && (i === index || included(records[i], i)) ? [i] : []);
+      if (!mrn || !flagged.length) return "";
+      const focus = identityIssues[index] ? index : flagged[0];
+      const prefix = records.length > 1 ? `第 ${focus + 1} 份` : "";
+      const others = flagged.filter(i => i !== focus).map(i => i + 1);
+      const more = others.length > 3 ? `另有 ${others.length} 份待核對。` :
+        others.length ? `另請核對第 ${others.join("、")} 份。` : "";
+      return `${prefix}${identityIssues[focus]}。請核對原圖，JSON 採用主程式病歷號 ${mrn}。${more}`;
+    }
+
     function updateFooter() {
       const invalid = states.findIndex(state => [...state.edits.values()].some(edit => edit.value === undefined));
       const count = records.filter(included).length;
       options.disabled = options.options.length <= 1;
       const unsaved = states.findIndex(state => state.storage && state.storage !== "saved");
-      copy.disabled = save.disabled = !count || invalid >= 0 || unsaved >= 0;
-      const message = invalid >= 0 ? `請修正第 ${invalid + 1} 份文件的數值格式。` : count
+      copy.disabled = save.disabled = !mrn || !count || invalid >= 0 || unsaved >= 0;
+      const message = !mrn ? "請重新選取病人。" : invalid >= 0 ? `請修正第 ${invalid + 1} 份文件的數值格式。` : count
         ? `輸出 ${count} 份${count < records.length ? `，略過 ${records.length - count} 份無此資料的文件` : ""}`
         : "所選範圍沒有可輸出的資料。";
       if (status.textContent !== message) status.textContent = message;
+      const alert = identityWarning();
+      if (identity.textContent !== alert) identity.textContent = alert;
+      identity.hidden = !alert;
       recoveryIndex = unsaved >= 0 ? unsaved : index;
       const pending = states[recoveryIndex];
       const label = pending?.storage === "saving" ? "正在儲存核對資料…" : pending?.storage === "error"
@@ -417,7 +446,8 @@ window.CataractBiometryReview = (() => {
       }));
       const documents = records.flatMap((record, position) => included(record, position)
         ? [reviewedDocument(record, position, category)] : []);
-      const json = JSON.stringify(window.CataractBiometryExchange.exportResult(result, documents, category, omitted), null, 2);
+      const scope = {source: result.source, mrn};
+      const json = JSON.stringify(window.CataractBiometryExchange.exportResult(scope, documents, category, omitted), null, 2);
       if (!toClipboard) {
         download(`vghks-biometry-${result.source}-${category}.json`, json, "application/json;charset=utf-8");
         status.textContent = "已下載 JSON。";

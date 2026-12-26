@@ -1,10 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import requests
 from google.auth.exceptions import TransportError
+from sheet_fixtures import sheets_client
 
 from vghks_bot.google_sheets import (
     GoogleSettings,
@@ -48,22 +49,25 @@ class GoogleTests(unittest.TestCase):
             self.assertNotIn("private_key", google.public())
 
     def test_google_errors_distinguish_uncertain_write_from_rejected_write(self):
-        session = Mock()
-        client = SheetsClient("synthetic", session)
-        for status in (401, 403, 404, 400):
-            session.request.return_value = Mock(status_code=status, ok=False)
-            with self.assertRaises(SheetError) as cm:
-                client.write([])
-            self.assertNotIsInstance(cm.exception, SheetUncertain)
-        for status in (429, 500, 503):
-            session.request.return_value = Mock(status_code=status, ok=False)
-            with self.assertRaises(SheetUncertain):
-                client.write([])
+        for status in (401, 403, 404, 400, 429, 500, 503):
+            with self.subTest(status=status):
+                client, session, sleep = sheets_client()
+                session.request.return_value = Mock(status_code=status, ok=False)
+                with self.assertRaises(SheetError) as cm:
+                    client.write([])
+                if status in (429, 500, 503):
+                    self.assertIsInstance(cm.exception, SheetUncertain)
+                else:
+                    self.assertNotIsInstance(cm.exception, SheetUncertain)
+                self.assertEqual(sleep.call_args_list, [call(0.3), call(0.6)] if status == 429 else [])
+        client, session, sleep = sheets_client()
         session.request.side_effect = requests.Timeout()
         with self.assertRaises(SheetUncertain):
             client.write([])
+        sleep.assert_not_called()
         with self.assertRaises(SheetError):
             client.read()
+        self.assertEqual(sleep.call_args_list, [call(0.3), call(0.6)])
 
     def test_month_reads_include_columns_beyond_az_and_ignore_other_tabs(self):
         session = Mock()
@@ -83,23 +87,30 @@ class GoogleTests(unittest.TestCase):
         self.assertIn("effectiveValue", fields)
 
     def test_temporary_read_failure_is_retryable_but_write_remains_uncertain(self):
-        session = Mock()
-        client = SheetsClient("synthetic", session)
         for error in (requests.Timeout(), requests.ConnectionError(), TransportError("synthetic")):
-            session.request.side_effect = error
-            with self.assertRaises(SheetUnavailable):
-                client.read_all()
-            with self.assertRaises(SheetUncertain):
-                client.write([])
-        session.request.side_effect = None
+            with self.subTest(error=type(error).__name__):
+                client, session, sleep = sheets_client()
+                session.request.side_effect = error
+                with self.assertRaises(SheetUnavailable):
+                    client.read_all()
+                self.assertEqual(sleep.call_args_list, [call(0.3), call(0.6)])
+                session.request.reset_mock()
+                with self.assertRaises(SheetUncertain):
+                    client.write([])
+                session.request.assert_called_once()
         for status in (429, 500, 503):
-            session.request.return_value = Mock(status_code=status, ok=False)
-            with self.assertRaises(SheetUnavailable):
-                client.read_all()
+            with self.subTest(status=status):
+                client, session, sleep = sheets_client()
+                session.request.return_value = Mock(status_code=status, ok=False)
+                with self.assertRaises(SheetUnavailable):
+                    client.read_all()
+                self.assertEqual(sleep.call_args_list, [call(0.3), call(0.6)])
+        client, session, sleep = sheets_client()
         session.request.return_value = Mock(status_code=403, ok=False)
         with self.assertRaises(SheetError) as result:
             client.read_all()
         self.assertNotIsInstance(result.exception, SheetUnavailable)
+        sleep.assert_not_called()
 
     def test_archive_reads_non_schedule_formula_dependencies_and_escapes_sheet_titles(self):
         session = Mock()

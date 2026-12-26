@@ -2,15 +2,56 @@
   "schema": 1,
   "source": {
     "repository": "eyeduck-ai/vghks-bot",
-    "run_id": 39810766750,
-    "commit": "310d5bc0aafa9c22983a6e942bf9420f84ef7d29",
-    "artifact_id": 12440102450,
-    "artifact_sha256": "99c64c5724e811f4653c44704eef953f296a4db01f135cb100a491ca33d7d791"
+    "method": "median_per_test_ms_scaled_by_class_size",
+    "runs": [
+      {
+        "commit": "262cbbee1dd9f394291ea560baa14f4005098b35",
+        "run_id": 51917019279,
+        "artifact_id": 17899494630,
+        "artifact_sha256": "82599a9368e864b373d202e05b119661ba45583448bc7c807ac59eb7ad8462b2"
+      },
+      {
+        "commit": "1e7d2b28a0d24239d337687e9158764d6c85d53b",
+        "run_id": 51914645960,
+        "artifact_id": 17899241961,
+        "artifact_sha256": "59162c10e711b04bbaabd3816f715b0df3b150f5e044343f8e22c0f1537866dc"
+      },
+      {
+        "commit": "9bf824721e5df28f6e5e5f8817411fcbba29b56c",
+        "run_id": 51911164222,
+        "artifact_id": 17897718113,
+        "artifact_sha256": "307fb5c8f99fd62e97d43b5521ea7cedb720f5dc8cab4094773e8f4a7dd8ad9f"
+      }
+    ],
+    "local_milliseconds_with_mock_sleep": {
+      "test_google_http.GoogleHTTPTests": [
+        2,
+        2,
+        2
+      ],
+      "test_google_sheets.GoogleTests": [
+        123,
+        122,
+        105
+      ]
+    }
   },
   "classes": {
+    "test_account_switcher_ui.AccountSwitcherUITests": {
+      "tests": 1,
+      "milliseconds": 125
+    },
+    "test_actionlint.ActionlintTests": {
+      "tests": 12,
+      "milliseconds": 32
+    },
+    "test_activity.ActivityTests": {
+      "tests": 7,
+      "milliseconds": 1000
+    },
     "test_analysis.AnalysisTests": {
       "tests": 23,
-      "milliseconds": 69750
+      "milliseconds": 3937
     },
     "test_analysis.NumericTests": {
       "tests": 4,
@@ -18,126 +59,178 @@
     },
     "test_analysis.SheetPlannerTests": {
       "tests": 8,
-      "milliseconds": 63
+      "milliseconds": 47
     },
     "test_analysis_export.ExportTests": {
       "tests": 6,
-      "milliseconds": 11734
+      "milliseconds": 1609
     },
     "test_approval_activation.ApprovalActivationTests": {
       "tests": 7,
-      "milliseconds": 10000
+      "milliseconds": 1219
+    },
+    "test_approval_scrolling_ui.ApprovalScrollingUITests": {
+      "tests": 1,
+      "milliseconds": 172
     },
     "test_approvals.ApprovalTests": {
       "tests": 12,
-      "milliseconds": 30594
+      "milliseconds": 3844
     },
     "test_architecture_efficiency.EfficiencyTests": {
       "tests": 8,
-      "milliseconds": 74297
+      "milliseconds": 2563
     },
     "test_architecture_efficiency.MigrationTests": {
       "tests": 1,
-      "milliseconds": 250
+      "milliseconds": 16
     },
-    "test_bot.BotTests": {
-      "tests": 23,
-      "milliseconds": 42844
-    },
-    "test_bot.GatewayTests": {
-      "tests": 6,
+    "test_async_helpers.AsyncWaitTests": {
+      "tests": 10,
       "milliseconds": 0
     },
-    "test_cataract_order_scope.CataractOrderScopeTests": {
+    "test_biometry.BiometryParserTests": {
+      "tests": 14,
+      "milliseconds": 984
+    },
+    "test_bot.BotTests": {
+      "tests": 24,
+      "milliseconds": 11125
+    },
+    "test_bot.GatewayTests": {
       "tests": 7,
-      "milliseconds": 20922
+      "milliseconds": 16
+    },
+    "test_cataract_biometry.CataractBiometryTests": {
+      "tests": 16,
+      "milliseconds": 4625
+    },
+    "test_cataract_order_scope.CataractOrderScopeTests": {
+      "tests": 13,
+      "milliseconds": 5562
     },
     "test_cataract_queue.CataractQueueTests": {
-      "tests": 11,
-      "milliseconds": 23703
+      "tests": 13,
+      "milliseconds": 5594
     },
     "test_cataract_reads.CataractReadTests": {
-      "tests": 8,
-      "milliseconds": 31468
+      "tests": 13,
+      "milliseconds": 5344
     },
     "test_ci_artifacts.ArtifactTests": {
-      "tests": 7,
-      "milliseconds": 47
+      "tests": 16,
+      "milliseconds": 78
     },
     "test_cleanup.CleanupTests": {
       "tests": 2,
-      "milliseconds": 1265
+      "milliseconds": 1906
+    },
+    "test_clinical_resources.ClinicalResourceTests": {
+      "tests": 39,
+      "milliseconds": 8360
     },
     "test_connection_state.ConnectionIntegrationTests": {
       "tests": 12,
-      "milliseconds": 8797
+      "milliseconds": 1031
     },
     "test_connection_state.FailureClassificationTests": {
       "tests": 7,
       "milliseconds": 0
     },
     "test_databases.DatabaseTests": {
-      "tests": 9,
-      "milliseconds": 10719
+      "tests": 11,
+      "milliseconds": 2469
     },
     "test_debug_trace.DebugIntegrationTests": {
       "tests": 2,
-      "milliseconds": 1453
+      "milliseconds": 188
     },
     "test_debug_trace.DebugTraceTests": {
       "tests": 15,
-      "milliseconds": 469
+      "milliseconds": 437
     },
     "test_demographics.BirthdayTests": {
       "tests": 4,
-      "milliseconds": 719
+      "milliseconds": 625
     },
     "test_demographics.DemographicFlowTests": {
-      "tests": 11,
-      "milliseconds": 17390
+      "tests": 13,
+      "milliseconds": 3813
     },
     "test_diagnostics.DiagnosticTests": {
-      "tests": 12,
-      "milliseconds": 26625
+      "tests": 14,
+      "milliseconds": 5187
+    },
+    "test_earnings_export_ui.EarningsExportUITests": {
+      "tests": 1,
+      "milliseconds": 94
+    },
+    "test_encoding.AttachmentTransportTests": {
+      "tests": 6,
+      "milliseconds": 0
+    },
+    "test_encoding.DecodeEvidenceTests": {
+      "tests": 5,
+      "milliseconds": 16
     },
     "test_encoding.EncodingTests": {
-      "tests": 4,
-      "milliseconds": 63
+      "tests": 5,
+      "milliseconds": 31
     },
     "test_followup_earnings.EarningsArchiveTests": {
-      "tests": 18,
-      "milliseconds": 40828
+      "tests": 25,
+      "milliseconds": 12063
     },
     "test_followup_earnings.FollowUpTests": {
       "tests": 8,
-      "milliseconds": 19063
+      "milliseconds": 2203
     },
     "test_followup_earnings.TimeTests": {
       "tests": 1,
       "milliseconds": 0
     },
+    "test_glaucoma.GlaucomaTests": {
+      "tests": 21,
+      "milliseconds": 4671
+    },
+    "test_glaucoma_archive.ArchiveTests": {
+      "tests": 15,
+      "milliseconds": 1297
+    },
+    "test_glaucoma_drugs.GlaucomaDrugTests": {
+      "tests": 15,
+      "milliseconds": 16
+    },
+    "test_glaucoma_queue.GlaucomaQueueTests": {
+      "tests": 14,
+      "milliseconds": 7735
+    },
+    "test_glaucoma_vision.GlaucomaVisionTests": {
+      "tests": 12,
+      "milliseconds": 484
+    },
     "test_google_http.GoogleHTTPTests": {
       "tests": 6,
-      "milliseconds": 0
+      "milliseconds": 2
     },
     "test_google_sheets.GoogleTests": {
       "tests": 8,
-      "milliseconds": 9062
+      "milliseconds": 122
     },
     "test_handoff_selection_ui.HandoffSelectionUITests": {
       "tests": 1,
       "milliseconds": 47
     },
     "test_jobs.JobTests": {
-      "tests": 9,
-      "milliseconds": 9625
+      "tests": 10,
+      "milliseconds": 718
     },
     "test_jobs.RecoveryTests": {
       "tests": 2,
-      "milliseconds": 312
+      "milliseconds": 31
     },
     "test_keywords.KeywordTests": {
-      "tests": 7,
+      "tests": 11,
       "milliseconds": 0
     },
     "test_keywords.SurgeryTests": {
@@ -145,100 +238,248 @@
       "milliseconds": 0
     },
     "test_launcher.LauncherTests": {
-      "tests": 7,
-      "milliseconds": 922
+      "tests": 9,
+      "milliseconds": 344
     },
     "test_launcher.StartupTests": {
       "tests": 6,
-      "milliseconds": 672
+      "milliseconds": 125
     },
     "test_library_data.LibraryDataTests": {
       "tests": 9,
-      "milliseconds": 11485
+      "milliseconds": 1359
     },
     "test_monitor_audit.MonitorAuditTests": {
       "tests": 6,
-      "milliseconds": 12969
+      "milliseconds": 2484
+    },
+    "test_name_display_profile.NameDisplayProfileTests": {
+      "tests": 3,
+      "milliseconds": 78
     },
     "test_numeric_structure.NumericStructureTests": {
-      "tests": 7,
-      "milliseconds": 3718
+      "tests": 8,
+      "milliseconds": 1078
+    },
+    "test_order_display.OrderDisplayTests": {
+      "tests": 3,
+      "milliseconds": 0
+    },
+    "test_order_index_reuse.OrderReuseTests": {
+      "tests": 11,
+      "milliseconds": 3187
     },
     "test_pacing.PacingTests": {
       "tests": 3,
       "milliseconds": 47
     },
+    "test_pacs.PacsTests": {
+      "tests": 18,
+      "milliseconds": 11844
+    },
     "test_patient_lookup.PatientLookupTests": {
-      "tests": 17,
-      "milliseconds": 19328
+      "tests": 18,
+      "milliseconds": 3734
     },
     "test_patient_lookup.ReadinessTests": {
       "tests": 3,
-      "milliseconds": 31
+      "milliseconds": 47
+    },
+    "test_patient_name_ui.PatientNameUITests": {
+      "tests": 1,
+      "milliseconds": 62
     },
     "test_patient_tags.PatientTagTests": {
       "tests": 8,
-      "milliseconds": 5766
+      "milliseconds": 703
+    },
+    "test_performance_export.PerformanceTests": {
+      "tests": 7,
+      "milliseconds": 359
     },
     "test_portable_credentials.PortableCredentialTests": {
       "tests": 4,
-      "milliseconds": 1032
+      "milliseconds": 296
     },
     "test_registration_history.RegistrationHistoryTests": {
       "tests": 7,
-      "milliseconds": 22000
+      "milliseconds": 1485
     },
     "test_release_checks.ReleaseBoundaryTests": {
+      "tests": 12,
+      "milliseconds": 359
+    },
+    "test_release_notes.ReleaseNotesTests": {
       "tests": 6,
-      "milliseconds": 203
+      "milliseconds": 1953
+    },
+    "test_release_notes.ReleaseSummaryTests": {
+      "tests": 2,
+      "milliseconds": 0
+    },
+    "test_report_gallery.ReportGalleryTests": {
+      "tests": 2,
+      "milliseconds": 563
+    },
+    "test_request_scheduler.RequestSchedulerTests": {
+      "tests": 10,
+      "milliseconds": 266
+    },
+    "test_request_scheduler.ToolFocusTests": {
+      "tests": 3,
+      "milliseconds": 0
+    },
+    "test_resource_policy.ResourcePolicyTests": {
+      "tests": 4,
+      "milliseconds": 157
+    },
+    "test_retina_acquisition.DownloadTests": {
+      "tests": 9,
+      "milliseconds": 1356
+    },
+    "test_retina_approval_cache.ApprovalCacheTests": {
+      "tests": 12,
+      "milliseconds": 2469
+    },
+    "test_retina_capture.RetinaCaptureTests": {
+      "tests": 4,
+      "milliseconds": 906
+    },
+    "test_retina_clinic.ClinicTests": {
+      "tests": 21,
+      "milliseconds": 10625
+    },
+    "test_retina_daily_orders.DailyOrderTests": {
+      "tests": 5,
+      "milliseconds": 625
+    },
+    "test_retina_databases.RetinaDatabaseTests": {
+      "tests": 4,
+      "milliseconds": 1359
+    },
+    "test_retina_ivi.IVITest": {
+      "tests": 26,
+      "milliseconds": 0
+    },
+    "test_retina_lazy.RetinaLazyTests": {
+      "tests": 3,
+      "milliseconds": 125
+    },
+    "test_retina_orders.RetinaOrdersTest": {
+      "tests": 9,
+      "milliseconds": 16
+    },
+    "test_retina_projection.ProjectionTests": {
+      "tests": 10,
+      "milliseconds": 109
+    },
+    "test_retina_publication.PublicationTests": {
+      "tests": 7,
+      "milliseconds": 187
+    },
+    "test_retina_queue.IntakeTests": {
+      "tests": 16,
+      "milliseconds": 9937
+    },
+    "test_retina_shared.LiveReuseTests": {
+      "tests": 5,
+      "milliseconds": 2188
+    },
+    "test_retina_shared_orders.SharedOrdersTest": {
+      "tests": 7,
+      "milliseconds": 834
+    },
+    "test_retina_special.ReviewTests": {
+      "tests": 3,
+      "milliseconds": 0
+    },
+    "test_retina_special.SurgeryTests": {
+      "tests": 3,
+      "milliseconds": 16
+    },
+    "test_retina_vision.RetinaVisionTests": {
+      "tests": 8,
+      "milliseconds": 94
+    },
+    "test_retina_workspace.RetinaWorkspaceTests": {
+      "tests": 21,
+      "milliseconds": 1181
     },
     "test_review_activity.ReviewActivityTests": {
-      "tests": 7,
-      "milliseconds": 11625
+      "tests": 9,
+      "milliseconds": 3219
+    },
+    "test_review_contacts.ReviewContactScopeTests": {
+      "tests": 2,
+      "milliseconds": 328
+    },
+    "test_review_contacts.TelephoneLineTests": {
+      "tests": 3,
+      "milliseconds": 0
     },
     "test_review_history.ReviewHistoryTests": {
-      "tests": 29,
-      "milliseconds": 106578
+      "tests": 52,
+      "milliseconds": 24687
     },
     "test_review_incremental.IncrementalReviewTests": {
-      "tests": 14,
-      "milliseconds": 55578
+      "tests": 16,
+      "milliseconds": 12078
     },
     "test_review_notes.ReviewNoteTests": {
       "tests": 6,
-      "milliseconds": 6359
+      "milliseconds": 844
+    },
+    "test_review_pages.ReviewPageTests": {
+      "tests": 22,
+      "milliseconds": 4156
+    },
+    "test_review_paging_ui.ReviewPagingUITests": {
+      "tests": 1,
+      "milliseconds": 281
     },
     "test_review_scope.ReviewScopeTests": {
       "tests": 7,
-      "milliseconds": 39750
+      "milliseconds": 2313
+    },
+    "test_scan_pdf_reuse.ScanPdfReuseTests": {
+      "tests": 8,
+      "milliseconds": 781
     },
     "test_scanner.ScanTests": {
-      "tests": 13,
-      "milliseconds": 31
+      "tests": 14,
+      "milliseconds": 46
+    },
+    "test_scanner_clinical_reuse.RegistrationReuseTests": {
+      "tests": 3,
+      "milliseconds": 78
     },
     "test_sdk_binary.CataractBinaryCacheTests": {
       "tests": 2,
-      "milliseconds": 2875
+      "milliseconds": 391
     },
     "test_sdk_binary.SDKBinaryTests": {
       "tests": 6,
-      "milliseconds": 1078
+      "milliseconds": 156
     },
     "test_sdk_orders.OrderCompatibilityTests": {
       "tests": 13,
-      "milliseconds": 62
+      "milliseconds": 47
     },
     "test_sdk_session.NativeSDKSessionTests": {
-      "tests": 8,
-      "milliseconds": 9344
+      "tests": 11,
+      "milliseconds": 1234
     },
     "test_sdk_session.SDKIdentityBridgeTests": {
       "tests": 2,
       "milliseconds": 15
     },
+    "test_sdk_session.WebmaasJSONTimeoutGuardTests": {
+      "tests": 5,
+      "milliseconds": 0
+    },
     "test_server.ServerTests": {
-      "tests": 8,
-      "milliseconds": 5485
+      "tests": 9,
+      "milliseconds": 1037
     },
     "test_settings.SettingsTests": {
       "tests": 5,
@@ -250,31 +491,31 @@
     },
     "test_sheet_accounts.SheetAccountTests": {
       "tests": 12,
-      "milliseconds": 27422
+      "milliseconds": 4187
     },
     "test_sheet_archive.ArchiveTests": {
-      "tests": 29,
-      "milliseconds": 1125
+      "tests": 30,
+      "milliseconds": 1406
     },
     "test_sheet_archive_lock.ArchiveLockTests": {
       "tests": 3,
       "milliseconds": 0
     },
     "test_sheet_contract_check.SheetContractTests": {
-      "tests": 8,
+      "tests": 9,
       "milliseconds": 16
     },
     "test_sheet_identity_protection.IdentityProtectionTests": {
       "tests": 8,
-      "milliseconds": 31
+      "milliseconds": 15
     },
     "test_sheet_journal.SheetJournalTests": {
       "tests": 7,
-      "milliseconds": 2829
+      "milliseconds": 297
     },
     "test_sheet_management.SheetManagementTests": {
       "tests": 32,
-      "milliseconds": 1796
+      "milliseconds": 1735
     },
     "test_sheet_management_ui.SheetManagementUITests": {
       "tests": 2,
@@ -282,7 +523,7 @@
     },
     "test_sheet_schema.BlockContractTests": {
       "tests": 14,
-      "milliseconds": 94
+      "milliseconds": 63
     },
     "test_sheet_schema.DateContractTests": {
       "tests": 2,
@@ -290,51 +531,51 @@
     },
     "test_sheet_schema.HeaderContractTests": {
       "tests": 4,
-      "milliseconds": 31
+      "milliseconds": 16
     },
     "test_sheet_schema_contract.ThreeProgramContractTests": {
-      "tests": 3,
+      "tests": 5,
       "milliseconds": 16
     },
     "test_sheet_service.SheetServiceTests": {
       "tests": 2,
-      "milliseconds": 94
+      "milliseconds": 0
     },
     "test_sheet_statistics.StatisticsTests": {
       "tests": 7,
-      "milliseconds": 328
+      "milliseconds": 281
     },
     "test_sheet_sync_core.SchedulerTests": {
-      "tests": 7,
-      "milliseconds": 11344
+      "tests": 10,
+      "milliseconds": 3750
     },
     "test_sheet_sync_core.SyncCoreTests": {
-      "tests": 11,
-      "milliseconds": 282
+      "tests": 17,
+      "milliseconds": 375
     },
     "test_sheet_sync_manual_fu.ManualFUTests": {
       "tests": 14,
-      "milliseconds": 156
+      "milliseconds": 187
     },
     "test_sheet_sync_plan.FUDraftTests": {
       "tests": 2,
-      "milliseconds": 16
+      "milliseconds": 15
     },
     "test_sheet_sync_plan.IdentityTests": {
       "tests": 4,
-      "milliseconds": 0
+      "milliseconds": 16
     },
     "test_sheet_sync_plan.SharedStateTests": {
       "tests": 7,
       "milliseconds": 0
     },
     "test_sheet_sync_plan.StablePlannerTests": {
-      "tests": 8,
-      "milliseconds": 78
+      "tests": 11,
+      "milliseconds": 140
     },
     "test_sheet_sync_plan.StrictCandidateTests": {
-      "tests": 2,
-      "milliseconds": 0
+      "tests": 3,
+      "milliseconds": 15
     },
     "test_sheet_sync_protection.MainProtectionSurfaceTests": {
       "tests": 2,
@@ -342,27 +583,43 @@
     },
     "test_soap_preview.SoapPreviewTests": {
       "tests": 6,
-      "milliseconds": 172
+      "milliseconds": 16
+    },
+    "test_soap_view_ui.SoapViewUITests": {
+      "tests": 1,
+      "milliseconds": 47
     },
     "test_structured_soap.StructuredSoapTests": {
-      "tests": 12,
-      "milliseconds": 15
+      "tests": 13,
+      "milliseconds": 32
     },
     "test_structured_soap.StructuredSoapWorkflowTests": {
       "tests": 2,
-      "milliseconds": 6172
+      "milliseconds": 797
     },
     "test_surgery_schedule.SurgeryScheduleTests": {
       "tests": 11,
-      "milliseconds": 14468
+      "milliseconds": 2063
+    },
+    "test_surgery_timing.SurgeryTimingTests": {
+      "tests": 7,
+      "milliseconds": 0
+    },
+    "test_task_focus.AccountQueueTests": {
+      "tests": 5,
+      "milliseconds": 469
     },
     "test_tool_experience.ToolExperienceTests": {
       "tests": 10,
-      "milliseconds": 17547
+      "milliseconds": 2531
     },
     "test_tool_handoff.ToolHandoffTests": {
-      "tests": 9,
-      "milliseconds": 19063
+      "tests": 13,
+      "milliseconds": 5297
+    },
+    "test_utility_controls.UtilityControlsUITests": {
+      "tests": 1,
+      "milliseconds": 453
     },
     "test_v62_regressions.ContextTests": {
       "tests": 13,
@@ -370,19 +627,23 @@
     },
     "test_v62_regressions.WorkspaceRegressions": {
       "tests": 9,
-      "milliseconds": 14656
+      "milliseconds": 2890
+    },
+    "test_versioning.VersioningTests": {
+      "tests": 11,
+      "milliseconds": 8516
     },
     "test_workbench_optimization.GateWaitTests": {
       "tests": 3,
-      "milliseconds": 265
+      "milliseconds": 172
     },
     "test_workbench_optimization.WorkbenchOptimizationTests": {
       "tests": 11,
-      "milliseconds": 18485
+      "milliseconds": 3125
     },
     "test_workflow.WorkflowTests": {
       "tests": 23,
-      "milliseconds": 32312
+      "milliseconds": 2485
     }
   }
 }

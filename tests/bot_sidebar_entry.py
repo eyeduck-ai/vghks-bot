@@ -37,7 +37,7 @@ def check_activity(page):
 
 
 def check_navigation(page, active):
-    """The same navigation is rendered by the main and standalone workspaces."""
+    """Check the main sidebar across tools and viewport sizes."""
     from playwright.sync_api import expect
 
     sidebar = page.locator("#featureSidebar")

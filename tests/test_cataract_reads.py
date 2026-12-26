@@ -1,11 +1,11 @@
 """Local switching stays bounded, current and isolated without hospital requests."""
 import sqlite3
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from node_ui import run_node_ui
 from vghks_sdk.models import BinaryAsset
 
 from vghks_bot.bot import BotApplication
@@ -170,29 +170,19 @@ class CataractReadTests(unittest.TestCase):
         self.assertTrue(self.status()['ready'])
 
     def test_client_cache_coalescing_and_stale_context_responses(self):
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run(['node', 'tests/cataract_read_ui.js'], cwd=root, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        run_node_ui('cataract_read_ui.js', timeout=10)
 
     def test_selected_report_switching_keeps_header_controls_connected_after_render_failures(self):
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run(['node', 'tests/cataract_render_ui.js'], cwd=root, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        run_node_ui('cataract_render_ui.js', timeout=10)
 
     def test_biometry_pdf_page_selection_background_progress_and_json_copy(self):
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run(['node', 'tests/cataract_biometry_ui.js'], cwd=root, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        run_node_ui('cataract_biometry_ui.js', timeout=10)
 
     def test_biometry_review_page_evidence_edits_and_selective_export(self):
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run(['node', 'tests/cataract_biometry_review_ui.js'], cwd=root, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        run_node_ui('cataract_biometry_review_ui.js', timeout=10)
 
     def test_biometry_exchange_preserves_confirmed_values_and_parser_contract(self):
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run(['node', 'tests/cataract_biometry_exchange_ui.js'], cwd=root, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        run_node_ui('cataract_biometry_exchange_ui.js', timeout=10)
 
 
 if __name__ == '__main__':

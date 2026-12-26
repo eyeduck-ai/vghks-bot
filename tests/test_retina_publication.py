@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from test_retina_workspace import _bundle
+from retina_demo import legacy_bundle
 
 from vghks_bot.retina_case import all_images
 from vghks_bot.retina_download.archive import encoded
@@ -124,7 +124,7 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(self.read()["partial"])
 
     def test_image_revision_allows_unrelated_progress_but_rejects_stale_edits_and_predictions(self):
-        self.lib.import_zip(_bundle(self.path))
+        self.lib.import_zip(legacy_bundle(self.path))
         original = self.read()
         image = next(all_images(original))
         edit = {"kind": "image", "id": image["id"], "eye": "OS"}
@@ -147,7 +147,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(next(all_images(self.read()))["eye"], "OS")
 
     def test_independent_reviews_survive_timeline_refresh_and_are_reset_only_by_own_zip(self):
-        bundle = _bundle(self.path)
+        bundle = legacy_bundle(self.path)
         with ZipFile(bundle) as archive:
             original = json.loads(archive.read("patients/01/patient.json"))["reviews"]
         self.assertTrue(self.lib.save_reviews(MRN, original))

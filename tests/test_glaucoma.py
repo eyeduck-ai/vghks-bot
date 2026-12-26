@@ -5,7 +5,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
+from bot_http import serve_bot
 from vghks_sdk.models import (
     BinaryAsset,
     ClinicalOrder,
@@ -18,7 +20,7 @@ from vghks_sdk.models import (
 
 from vghks_bot.analysis_fetch import clean, order_identity
 from vghks_bot.bot import BotApplication
-from vghks_bot.glaucoma import asset, handle, preview_pdf
+from vghks_bot.glaucoma import asset, handle
 from vghks_bot.report_cache import order_revision
 from vghks_bot.review import case_key
 from vghks_bot.selftest_biometry import synthetic_biometry_pdf
@@ -363,10 +365,21 @@ class GlaucomaTests(unittest.TestCase):
         content = synthetic_biometry_pdf("23.01", "24.02")
         saved = self.store.save_asset(MRN, "history-asset:pdf", BinaryAsset(content, "application/pdf"),
                                       self.work.username)
-        path, mime = asset(self.work, self.report(self.order(VF), [saved]))
-        self.assertEqual(mime, "application/pdf")
-        self.assertTrue(preview_pdf(path).startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertEqual(path.read_bytes(), content)
+        params = self.report(self.order(VF), [saved])
+        endpoint = f"/api/accounts/{self.work.account_id}/analysis/asset?glaucoma=1&"
+        url = endpoint + urlencode(params)
+        with serve_bot(self.app, database_context=True) as client:
+            self.assertEqual(client.request(url + "&preview=1", auth=False)[0], 401)
+            foreign = endpoint + urlencode({**params, "mrn": OTHER, "preview": "1"})
+            self.assertEqual(client.request(foreign)[0], 404)
+            status, headers, preview = client.request(url + "&preview=1")
+            self.assertEqual((status, headers["Content-Type"]), (200, "image/png"))
+            self.assertTrue(preview.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(client.read(url + "&page=1"), (200, preview))
+            self.assertEqual(client.request(url + "&page=3")[0], 400)
+            status, headers, original = client.request(url)
+            self.assertEqual((status, headers["Content-Type"]), (200, "application/pdf"))
+            self.assertEqual(original, content)
 
     def test_attachment_requires_current_database_patient_report_and_content(self):
         valid = self.report(self.order(VF), [self.image("one")])

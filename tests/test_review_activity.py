@@ -1,16 +1,15 @@
 """Safe notes clearing, explicit task ancestry and forward-only default tags."""
-import http.client
 import json
-import subprocess
 import tempfile
-import threading
 import unittest
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
+from bot_http import serve_bot
+from node_ui import run_node_ui
+
 from vghks_bot.bot import BotApplication
-from vghks_bot.bot_server import BotServer
 from vghks_bot.selftest_bot import BotSyntheticSDK, wait_task
 from vghks_bot.selftest_soap import synthetic_soap
 from vghks_bot.settings import Settings
@@ -169,36 +168,19 @@ class ReviewActivityTests(unittest.TestCase):
         task = self.work.review.db.save("task", {"id": "api-notes", "kind": "review", "status": "completed",
             "members": [{"mrn": "TEST001"}]})
         self.work.review.save_note({"task_id": task["id"], "mrn": "TEST001", "text": "秘密備註"})
-        with BotServer(0, self.app) as server:
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-            thread.start()
-            def request(path, values=None, csrf=True):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
-                headers = {"Content-Type": "application/json", "X-VGHKS-Session": self.app.session_token}
-                if csrf:
-                    headers["X-CSRF-Token"] = self.app.csrf_token
-                connection.request("GET" if values is None else "POST", "/api/accounts/"+self.key+path,
-                                   None if values is None else json.dumps(values), headers)
-                response = connection.getresponse()
-                result = response.status, json.loads(response.read())
-                connection.close()
-                return result
-            try:
-                status, data = request("/workbench")
-                self.assertEqual(status, 200)
-                self.assertEqual(data["tasks"][0]["note_count"], 1)
-                self.assertNotIn("秘密備註", json.dumps(data, ensure_ascii=False))
-                self.assertEqual(request("/reviews/notes/clear", {"task_id": task["id"]}, csrf=False)[0], 403)
-                self.app.read_only = True
-                self.assertEqual(request("/reviews/notes/clear", {"task_id": task["id"]})[0], 400)
-                self.app.read_only = False
-                self.assertEqual(request("/reviews/notes/clear", {"task_id": task["id"]}),
-                                 (200, {"task_id": task["id"], "cleared_count": 1}))
-                self.assertEqual(request("/workbench")[1]["tasks"][0]["note_count"], 0)
-            finally:
-                server.shutdown()
-                thread.join(4)
+        with serve_bot(self.app) as client:
+            base = f"/api/accounts/{self.key}"
+            status, data = client.json(base + "/workbench")
+            self.assertEqual(status, 200)
+            self.assertEqual(data["tasks"][0]["note_count"], 1)
+            self.assertNotIn("秘密備註", json.dumps(data, ensure_ascii=False))
+            self.assertEqual(client.json(base + "/reviews/notes/clear", {"task_id": task["id"]}, csrf=False)[0], 403)
+            self.app.read_only = True
+            self.assertEqual(client.json(base + "/reviews/notes/clear", {"task_id": task["id"]})[0], 400)
+            self.app.read_only = False
+            self.assertEqual(client.json(base + "/reviews/notes/clear", {"task_id": task["id"]}),
+                             (200, {"task_id": task["id"], "cleared_count": 1}))
+            self.assertEqual(client.json(base + "/workbench")[1]["tasks"][0]["note_count"], 0)
 
     def test_javascript_task_hierarchy_and_pending_note_saves(self):
-        subprocess.run(["node", "tests/review_ui.js"], cwd=Path(__file__).resolve().parents[1], check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
+        run_node_ui("review_ui.js", timeout=20)

@@ -6,55 +6,27 @@ import json
 import subprocess
 import sys
 import threading
-from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import date
-from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 import retina_demo as demo
+from bot_http import serve_bot
 from vghks_sdk.models import PdfAttachmentRef
 
 from vghks_bot.bot import BotApplication
-from vghks_bot.bot_server import BotServer
 from vghks_bot.retina_case import EXAMS, all_images, default_period, project
-from vghks_bot.retina_download.archive import checkpoints, encoded
+from vghks_bot.retina_download.archive import encoded
 from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_library import RetinaLibrary
 from vghks_bot.retina_workbench import RetinaWorkbench
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings
-
-SUBJECTS = ("DEMO1", "DEMO2", "DEMO3", "DEMO4")
-
-
-def _bundle(folder):
-    """Construct the historical four-slot ZIP layout solely from test records."""
-    job = Job(folder, SUBJECTS)
-    path = folder / "legacy.zip"
-    files, patients = {}, []
-    with (demo.connect(None, job) as sdk, checkpoints(folder, "synthetic") as cache,
-          ZipFile(path, "w") as archive):
-        for slot, mrn in enumerate(SUBJECTS, 1):
-            row = demo.patient(job, sdk, cache, slot, mrn, selected=slot == 1, skipped=slot > 2)
-            name = f"patients/{slot:02}/patient.json"
-            payload = encoded(row)
-            archive.writestr(name, payload, compress_type=ZIP_DEFLATED)
-            files[name] = {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
-            summary = {k: row[k] for k in ("mrn", "status", "counts", "date_range", "issues")}
-            patients.append({"path": name, **summary})
-            for item in row["files"]:
-                archive.write(cache.root / item["path"], item["path"])
-                files[item["path"]] = {"size": item["size"], "sha256": item["sha256"]}
-        manifest = {"format": "retina-offline-v1", "demo": True, "selected": list(EXAMS),
-                    "patients": patients, "files": files}
-        archive.writestr("manifest.json", encoded(manifest), compress_type=ZIP_DEFLATED)
-    return path
 
 
 def _changed_zip(src, dest, modify):
@@ -74,41 +46,12 @@ def _changed_zip(src, dest, modify):
             output.writestr(name, data)
 
 
-@contextmanager
-def _serve(server):
-    with server:
-        thread = threading.Thread(target=server.serve_forever, args=(.01,), daemon=True)
-        thread.start()
-
-        def request(path, data=None, *, auth=True, csrf=True):
-            headers = {"X-Database-Context": server.application.context_token}
-            if auth:
-                headers["X-VGHKS-Session"] = server.application.session_token
-            if csrf:
-                headers["X-CSRF-Token"] = server.application.csrf_token
-            if isinstance(data, bytes):
-                headers["Content-Type"] = "application/zip"
-            elif data is not None:
-                headers["Content-Type"] = "application/json"
-                data = encoded(data)
-            with closing(HTTPConnection(*server.server_address, timeout=5)) as client:
-                client.request("GET" if data is None else "POST", path, data, headers)
-                response = client.getresponse()
-                return response.status, response.read()
-
-        try:
-            yield request
-        finally:
-            server.shutdown()
-            thread.join(5)
-
-
 class RetinaWorkspaceTests(TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.bundle = _bundle(Path(tmp.name))
+        cls.bundle = demo.legacy_bundle(Path(tmp.name))
 
     def setUp(self):
         temp = TemporaryDirectory()
@@ -650,7 +593,8 @@ class RetinaWorkspaceTests(TestCase):
         keys = [app.login({"username": name, "password": "synthetic"})["account"]["id"]
                 for name in ("FIRST", "SECOND")]
         own, other = [f"/api/accounts/{k}/analysis/" for k in keys]
-        with _serve(BotServer(0, app)) as request:
+        with serve_bot(app, database_context=True) as client:
+            request = client.read
             status, body = request(f"/tools?module=retina&account={keys[0]}")
             self.assertEqual(status, 200)
             self.assertIn(b"retina.js", body)

@@ -5,7 +5,9 @@ import threading
 import unittest
 from pathlib import Path
 
-from vghks_bot.selftest import SyntheticSDK
+from synthetic_sdk import SyntheticSDK
+from vghks_sdk.models import BinaryAsset
+
 from vghks_bot.server import Application, LocalServer, resource_token
 from vghks_bot.settings import Settings
 
@@ -61,7 +63,6 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("/api/start",{},auth=False)[0],401)
 
     def test_analysis_endpoints_and_attachments_require_session_and_csrf(self):
-        from vghks_sdk.models import BinaryAsset
         for path in ("cohorts", "cohorts/save", "cohorts/delete", "start", "results", "raw", "delete",
                      "google", "google/save", "google/remove", "google/test", "surgery/candidates",
                      "surgery/preview", "surgery/apply", "surgery/check", "surgery/history"):
@@ -86,8 +87,28 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(headers["Content-Range"], "bytes 0-7/" + str(len(content)))
         self.assertEqual(self.request(url, headers={"Range": "bytes=999-1000"})[0], 416)
         self.assertEqual(self.request("/api/analysis/asset?id=../settings.json")[0], 404)
-        self.app.analysis.store.delete_patients(["TEST"])
-        self.assertEqual(self.request(url)[0], 404)
+
+    def test_shared_attachment_is_available_until_the_last_reference_is_deleted(self):
+        shared = BinaryAsset(b"%PDF-1.4\nshared report", "application/pdf")
+        store = self.app.analysis.store
+        first = store.save_asset("TEST001", "history-asset:first", shared, "TEST")
+        store.save_asset("TEST002", "history-asset:second", shared, "TEST")
+        url = "/api/analysis/asset?id=" + first["digest"]
+        for mrn, freed in (("TEST001", 0), ("TEST002", 1)):
+            with self.subTest(mrn=mrn):
+                values = {"mrns": [mrn], "categories": ["orders"]}
+                code, _, body = self.request("/api/library/data/preview-delete", values)
+                self.assertEqual(code, 200)
+                preview = json.loads(body)
+                self.assertEqual(preview["attachments"], freed)
+                code, _, body = self.request("/api/library/data/delete", {**values, "fingerprint": preview["fingerprint"]})
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body)["attachments"], freed)
+                code, _, body = self.request(url)
+                if freed:
+                    self.assertEqual(code, 404)
+                else:
+                    self.assertEqual((code, body), (200, shared.content))
 
     def test_origin_session_csrf_host_and_fetch_site(self):
         self.assertEqual(self.request("/api/session",{"token":"wrong"},auth=False)[0],401)

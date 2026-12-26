@@ -459,7 +459,7 @@ window.CataractBiometry = (() => {
         return option;
       }));
       sourceTools.hidden = result.documents.length === 1;
-      editor = window.CataractBiometryReview.create({result, ...reviewOptions(result), documentIndex: shownDocument,
+      editor = window.CataractBiometryReview.create({result, mrn, ...reviewOptions(result), documentIndex: shownDocument,
         onPageChange: preview.show, current: () => !!detachWorkspace && attached() && !review.hidden && reviewedResult === result});
       reviewFields.replaceChildren(editor.element);
       selectDocument(shownDocument);

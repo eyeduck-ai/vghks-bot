@@ -6,11 +6,11 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from synthetic_sdk import SyntheticSDK
 from vghks_sdk import OutpatientPatient, SoapRecord
 
 from vghks_bot.jobs import Application, BusyError
 from vghks_bot.library import current_cache, registration_id
-from vghks_bot.selftest import SyntheticSDK
 from vghks_bot.settings import Settings, today
 from vghks_bot.storage import Journal, StorageError
 

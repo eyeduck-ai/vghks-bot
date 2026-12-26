@@ -11,7 +11,9 @@ function sample() {
     data_status: "present", verification_status: "cross_checked"});
   const table = {table_id: "synthetic-table", eye: "OD", page_number: 4, lens_model: "SYNTHETIC",
     constants: [{name: "A", value: "119.0"}], rows: [{iol_power: 19, predicted_refraction: 0.12, selection: "unknown"}]};
+  const mrn = "000042";
   const data = {schema_version: "1.2", source_sha256: "a".repeat(64), workflow: "synthetic-parser-test",
+    patient_id: verified("000043", null),
     verification_state: "verified", completeness: {present: 4}, issues: [], metadata: {selected_pages: [4]},
     eyes: {OD: {al: verified(23.62, "mm"), acd: verified(3.12, "mm"), k1: {power: verified(43.7, "D")}},
       OS: {al: verified(23.41, "mm")}}, iol_calculations: [table]};
@@ -22,13 +24,13 @@ function sample() {
     {id: "synthetic-1", digest: data.source_sha256, date: "2026-11-18", label: "合成 PDF 1", pages: [4], data, review: reviewed,
       review_revision: 5, mrn: "SYNTHETIC-LOCAL-MRN"},
     {id: "synthetic-2", digest: "b".repeat(64), date: "2026-11-17", label: "合成 PDF 2", pages: [2],
-      data: {...data, source_sha256: "b".repeat(64), metadata: {selected_pages: [2]},
+      data: {...data, patient_id: verified(mrn, null), source_sha256: "b".repeat(64), metadata: {selected_pages: [2]},
         eyes: {OD: {}, OS: {al: verified(25.11, "mm")}}, iol_calculations: []},
       review: {confirmed: true, eyes: {OS: {al: 25.11}}}}
   ];
   const failures = [{id: "synthetic-failed", pages: [1], error: "無擷取資料。"}];
   const original = JSON.stringify(records);
-  const payload = JSON.parse(JSON.stringify(exportResult({schema_version: 2, source: "orders", mrn: "SYNTHETIC-LOCAL-MRN"},
+  const payload = JSON.parse(JSON.stringify(exportResult({source: "orders", mrn},
     records, "all", failures)));
   assert.equal(JSON.stringify(records), original, "JSON export must not mutate parsed or reviewed data");
   assert.equal(payload.schema_version, 1);
@@ -36,8 +38,13 @@ function sample() {
   assert.equal(payload.category, "all");
   assert.deepEqual(payload.omitted_documents, failures);
   assert.equal(JSON.stringify(payload).includes("SYNTHETIC-LOCAL-MRN"), false);
+  assert.equal(payload.mrn, undefined);
   assert.equal(payload.documents[0].review_revision, undefined);
   const [first, second] = payload.documents;
+  assert.deepEqual(first.data.patient_id, {value: null, candidate_value: mrn, unit: null, status: "unverified",
+    data_status: "present", verification_status: "unverified"});
+  assert.deepEqual(second.data.patient_id, verified(mrn, null));
+  assert.equal(first.parsed_data.patient_id.value, "000043");
   assert.equal(first.data.eyes.OD.al.candidate_value, 24.07);
   assert.equal(first.data.eyes.OD.al.value, null);
   assert.equal(first.data.eyes.OD.al.verification_status, "unverified");

@@ -71,24 +71,33 @@ window.CataractBiometryExchange = (() => {
     return {...table, constants, rows, verification_status: "unverified"};
   }
 
-  function exportDocument({id, digest, date, label, pages, data, review}) {
+  function exportDocument({id, digest, date, label, pages, data, review}, mrn) {
     const document = {id, digest, date, label, pages, data, review};
-    if (!data || !review) return document;
-    const eyes = data.eyes && review.eyes ? transferEyes(data.eyes, review.eyes) : data.eyes;
-    const tables = transferList(data.iol_calculations, review.iol_calculations, transferTable);
-    if (eyes === data.eyes && tables === data.iol_calculations) return document;
+    if (!data) return document;
+    const eyes = data.eyes && review?.eyes ? transferEyes(data.eyes, review.eyes) : data.eyes;
+    const tables = transferList(data.iol_calculations, review?.iol_calculations, transferTable);
+    const replaceId = (data.patient_id?.value ?? data.patient_id?.candidate_value) !== mrn;
+    if (!replaceId && eyes === data.eyes && tables === data.iol_calculations) return document;
     const updated = {...data};
-    if (eyes !== data.eyes) {
-      updated.eyes = eyes;
-      updated.verification_state = "needs_review";
+    // Clip reads candidate_value for a value supplied by the workspace. Only
+    // the parser can claim independent verification of a matching printed ID.
+    if (replaceId) updated.patient_id = {value: null, candidate_value: mrn, unit: null,
+      status: "unverified", data_status: "present", verification_status: "unverified"};
+    if (replaceId || eyes !== data.eyes) {
+      if (data.verification_state && data.verification_state !== "error") updated.verification_state = "needs_review";
       delete updated.completeness;
+      if (data.metadata?.source_state_counts) {
+        updated.metadata = {...data.metadata};
+        delete updated.metadata.source_state_counts;
+      }
     }
+    if (eyes !== data.eyes) updated.eyes = eyes;
     if (tables !== data.iol_calculations) updated.iol_calculations = tables;
     return {...document, data: updated, parsed_data: data};
   }
 
-  function exportResult(result, documents, category, omitted = []) {
-    return {schema_version: 1, source: result.source, category, documents: documents.map(exportDocument),
+  function exportResult({source, mrn}, documents, category, omitted = []) {
+    return {schema_version: 1, source, category, documents: documents.map(doc => exportDocument(doc, mrn)),
       ...(omitted.length ? {omitted_documents: omitted} : {})};
   }
 
