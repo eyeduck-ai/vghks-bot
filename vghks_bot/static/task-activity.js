@@ -58,6 +58,7 @@ window.TaskActivityUI=(()=>{
   const box=node("span",undefined,"actions");
   const add=(label,run,key,cls="")=>{const button=btn(label,run,cls);button.dataset.activityFocus=taskKey(task)+":"+key;box.append(button);return button;};
   if(task.bot&&task.kind==="review")add("檢閱",()=>openReview(task.id),"view");
+  else if(task.bot&&task.kind==="eye_export")add("查看打包",async()=>{const source=await api("/eye-export/source",{task_id:task.id});await openModule(source.id,"eyeExport",{taskId:task.id});},"view");
   else if(task.bot&&task.kind==="surgery_schedule")add("查看排程",async()=>{showPage("surgery");await window.SurgerySystem.open(task.id);},"view");
   else if(task.bot&&task.kind==="history")add("查看",()=>window.ReviewHistoryUI.openTask(task),"view");
   else if(task.bot&&childKinds.has(task.kind))add("查看",()=>showExtensionTask(task.id,task.kind),"view");

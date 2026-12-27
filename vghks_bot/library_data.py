@@ -26,7 +26,7 @@ def step_category(key, kind=""):
         return "numeric"
     if key == "visits" or kind == "visits":
         return "visits"
-    if key.startswith(("orders-", "history-order:", "collected-order:", "history-asset:",
+    if key.startswith(("orders-", "history-order:", "history-order-text:", "collected-order:", "history-asset:",
                        "get_order_", "get_pacs_", "download_")) or kind in {
         "order", "order_index", "order_report", "report", "asset"
     }:

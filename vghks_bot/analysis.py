@@ -280,6 +280,8 @@ class Analysis:
             revoked = {mrn for mrn, account in previous.items() if mrn not in assignments or assignments[mrn] != account}
             if revoked:
                 self.glaucoma_queue.check_removal(cohort["id"], revoked)
+                if hasattr(self.app, "eye_export"):
+                    self.app.eye_export.check_removal(cohort_id=cohort["id"])
             saved = self.store.save_document("analysis_cohorts", cohort)
             if revoked:
                 self.biometry.invalidate(mrns=revoked, cohort=saved["id"])
@@ -288,6 +290,8 @@ class Analysis:
     def delete_cohort(self, values):
         key = identifier(values.get("id"))
         with self.cataract_queue.condition, self.glaucoma_queue.condition, self.app.lock:
+            if hasattr(self.app, "eye_export"):
+                self.app.eye_export.check_removal(cohort_id=key)
             if any(r.get("cohort_id") == key and r.get("status") in ACTIVE for r in self.store.documents("analysis_runs")):
                 raise ValueError("請先停止此清單的分析。")
             for queue in self.eye_queues:

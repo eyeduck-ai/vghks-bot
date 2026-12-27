@@ -36,7 +36,8 @@ from .tool_policy import CACHE
 
 FOREGROUND_KINDS = {"numeric", "registrations", "profile", "resolve", "history", "earnings_options"} | (APPROVAL_KINDS - {"approval_refresh", "approval_sync"})
 REGISTRATION_SCHEMA = 1  # Includes the explicit no_show icon, including null for unknown.
-HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "IVI 分析", "glaucoma": "青光眼分析", "surgery": "刀表更新"}
+HANDOFF_TOOLS = {"review": "病歷檢閱", "cataract": "白內障術前分析", "retina": "IVI 分析",
+                 "glaucoma": "青光眼分析", "surgery": "刀表更新", "eyeExport": "眼科資料打包"}
 
 
 def case_key(case):
@@ -225,7 +226,7 @@ class Review:
         if bool(review_task_id) == bool(source_cohort_id) or not isinstance(review_task_id or source_cohort_id, str):
             raise ValueError("請選擇有效的病人來源。")
         source_module = values.get("source_module") if source_cohort_id else "review"
-        if source_module == module or (source_cohort_id and source_module not in ("retina", "glaucoma", "cataract", "surgery")):
+        if source_module == module or (source_cohort_id and source_module not in ("retina", "glaucoma", "cataract", "surgery", "eyeExport")):
             raise ValueError("請選擇與來源不同的工具。")
         record_ids = values.get("record_ids")
         if record_ids is not None and (source_cohort_id or not isinstance(record_ids, list) or len(record_ids) > 20000
@@ -239,6 +240,8 @@ class Review:
             if review_task_id:
                 patients = self._review_handoff_patients(review_task_id, mrns, selected_records, handed_at)
             else:
+                if source_module == "eyeExport":
+                    self.app.eye_export.source({"cohort_id": source_cohort_id})
                 patients = self._cohort_handoff_patients(source_cohort_id, source_module, mrns, handed_at)
             pointer = self.db.get("draft", "handoff:" + module, required=False) or {}
             group = self.db.get("set", pointer.get("set_id", ""), required=False)
@@ -281,6 +284,8 @@ class Review:
 
         def update():
             with self.app.lock:
+                if hasattr(self.app, "eye_export"):
+                    self.app.eye_export.check_removal(cohort_id=pointer["cohort_id"])
                 with self.app.store.library.batch():
                     current = self.db.get("draft", "handoff:" + module)
                     if current["cohort_id"] != pointer["cohort_id"]:
@@ -397,16 +402,20 @@ class Review:
             "source_range": values.get("source_range", {}), "account_id": self.app.account_id}))
 
     def start(self, values, *, foreground=False):
-        from .task_manager import request_key
+        from .task_manager import bot_task_kind, request_key
 
         with self.app.root.lock:
             request = self.db.get("task", values["resume"]) if values.get("resume") else values
             kind = request.get("kind", "review")
-            foreground = foreground or kind in FOREGROUND_KINDS or (kind == "review" and "refresh_mrn" in request)
+            foreground = (bot_task_kind(request) not in {"eye_export", "eye_resolve"}
+                          and (foreground or kind in FOREGROUND_KINDS or kind == "review" and "refresh_mrn" in request))
             key = request_key(values) if foreground else ""
             if key and (existing := self.app.task_manager.existing(key)):
                 return {"task_id": existing}
             with self.app.lock, self.app.task_manager.admission(foreground=foreground):
+                if kind == "eye_export":
+                    if existing := self.app.eye_export.existing(request, resume=bool(values.get("resume"))):
+                        return {"task_id": existing}
                 return self._start(values, foreground=foreground, request_key=key)
 
     def _start(self, values, *, foreground=False, request_key=""):
@@ -430,8 +439,8 @@ class Review:
                 self.app.earnings.check_task_identity(task)
             elif task["kind"] == SURGERY_KIND:
                 self.app.surgery_schedule.require_idle()
-            if task["kind"] in FOREGROUND_KINDS:
-                foreground = True
+            elif task["kind"] == "eye_export":
+                self.app.eye_export.validate(task)
             task.pop("retry_only", None)
             if "retry_only" in values:
                 retry = values["retry_only"]
@@ -441,7 +450,7 @@ class Review:
                 task["retry_only"] = retry
         else:
             kind = values.get("kind", "review")
-            if kind not in {"review", "resolve", "numeric", "registrations", "profile", "history", SURGERY_KIND} | APPROVAL_KINDS | EARNINGS_KINDS:
+            if kind not in {"review", "resolve", "numeric", "registrations", "profile", "history", "eye_export", SURGERY_KIND} | APPROVAL_KINDS | EARNINGS_KINDS:
                 raise ValueError("工具類型不正確。")
             task = {"id": uuid.uuid4().hex, "kind": kind, "created_at": timestamp(), "account_id": self.app.account_id,
                     "force": values.get("force") is True, "refresh": values.get("refresh") is True}
@@ -471,6 +480,8 @@ class Review:
                 task.update(name=group["name"], members=[without_profile_contacts(self.member_demographics(m)) for m in group["members"]], set_id=group["id"],
                     **department, mode=mode, cutoff=cutoff,
                     categories=self.app.settings.public()["categories"])
+            elif kind == "eye_export":
+                task = self.app.eye_export.prepare(task, values)
             elif kind in APPROVAL_KINDS:
                 foreground = kind in FOREGROUND_KINDS
                 task = self.app.approvals.prepare(task, values)
@@ -480,7 +491,8 @@ class Review:
             elif kind == SURGERY_KIND:
                 task = self.app.surgery_schedule.prepare(task, values)
             elif kind == "resolve":
-                foreground = True
+                if values.get("batch_tool") == "eyeExport":
+                    task["batch_tool"] = "eyeExport"
                 input_kind = values.get("identifier_kind", "mrn")
                 if input_kind not in {"mrn", "national_id", "auto"}:
                     raise ValueError("請選擇病歷號或身分證字號。")
@@ -584,8 +596,8 @@ class Review:
         def count(field):
             return len(task[field]) if field in task else task.get(field + "_count", 0)
 
-        if kind in {"review", "resolve"}:
-            total, unit = count("members" if kind == "review" else "identifiers"), "位病人"
+        if kind in {"review", "resolve", "eye_export"}:
+            total, unit = count("identifiers" if kind == "resolve" else "members"), "位病人"
         elif kind == "approval_refresh":
             total, unit = count("references"), "件"
         elif kind == "approval_sync":
@@ -674,6 +686,8 @@ class Review:
                 if gaps:
                     pending.append((member, gaps))
                 self.report(state, task, stage="病歷已處理")
+        elif task["kind"] == "eye_export":
+            self.app.eye_export.execute(state, task)
         elif task["kind"] in APPROVAL_KINDS:
             self.app.approvals.execute(state, task)
         elif task["kind"] in EARNINGS_KINDS:
@@ -807,8 +821,8 @@ class Review:
         return {"id": record["id"], "mrn": mrn, "record_id": record["id"], "status": "ready",
                 "payload": cached.value, "updated_at": cached.saved_at, "cached": True}
 
-    def basic_info(self, task):
-        """QUY15 is fetched only by an explicitly requested profile task."""
+    def basic_info(self, task, *, checkpoint=None):
+        """Fetch QUY15 for explicit profile and eye archive requests."""
         mrn = task["mrn"]
         cached = self.db.get("profile", mrn, required=False)
         if not self.valid_profile(cached, mrn):
@@ -817,6 +831,8 @@ class Review:
             return {**merge_demographics(cached), "cached": True}
         with self.app.sdk_factory(self.app.settings) as sdk:
             value = clean(sdk.patients.get_basic_info(mrn))
+        if checkpoint:
+            checkpoint()
         validate_patient(value, mrn)
         if (not isinstance(value, dict) or value.get("mrn") != mrn
                 or not isinstance(value.get("name"), str) or not value["name"].strip()):
@@ -1223,7 +1239,10 @@ class Review:
 
     def cohort(self, values):
         group = self.db.get("set", values.get("set_id"))
-        for module in ("retina", "glaucoma", "cataract", "surgery"):
+        if values.get("module") == "eyeExport":
+            if existing := self.app.eye_export.for_set(group):
+                return public_document(existing)
+        for module in ("retina", "glaucoma", "cataract", "surgery", "eyeExport"):
             pointer = self.db.get("draft", "handoff:" + module, required=False) or {}
             if pointer.get("set_id") == group["id"]:
                 try:

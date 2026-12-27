@@ -54,10 +54,10 @@ window.PatientTokens = (() => {
   }
 
   function create({input, kind, request, canLookup, status, onResolved, onFailed, onStateChange,
-                   pendingContainer, scope, idleLookupMs = 0}) {
+                   pendingContainer, scope, idleLookupMs = 0, batchTool}) {
     const field = document.getElementById(input);
     const progress = document.getElementById(status);
-    let queue = [], busy = false, generation = 0, idleTimer = 0, composing = false;
+    let queue = [], busy = false, held = false, generation = 0, idleTimer = 0, composing = false;
     const pending = new Map(), resolved = new Map();
     const pendingId = pendingContainer || field.dataset?.pendingContainer;
     const pendingHost = pendingId ? document.getElementById(pendingId) : null;
@@ -67,13 +67,14 @@ window.PatientTokens = (() => {
 
     function state() {
       return {pending: [...pending.values()].map(({token, mode}) => ({token, mode})), pendingCount: pending.size,
-        draft: field.value, composing, blocked: !!pending.size || !!field.value.trim() || composing};
+        draft: field.value, composing, held, blocked: !!pending.size || !!field.value.trim() || composing};
     }
     function notify() {
+      if (!pending.size) held = false;
       if (pendingHost) pendingHost.replaceChildren(...[...pending].map(([key, row]) => {
         const item = document.createElement("div"), token = document.createElement("span"), label = document.createElement("span");
         item.className = "patient-lookup-pending";token.className = "patient-lookup-token";label.className = "patient-lookup-state";
-        token.textContent = row.token;label.textContent = "查核中";
+        token.textContent = row.token;label.textContent = held ? "待續查" : "查核中";
         const remove = document.createElement("button");remove.type = "button";remove.className = "quiet patient-lookup-remove";
         remove.textContent = "移除";remove.setAttribute("aria-label", "移除查核 " + row.token);
         remove.addEventListener("click", () => {
@@ -86,13 +87,14 @@ window.PatientTokens = (() => {
     }
 
     function enqueue(values, mode = kind()) {
+      const tool = values.length > 1 && batchTool?.();
       for (const raw of values) {
         const token = normalize(raw);
         if (!token) continue;
         if (token.length > 32) {onFailed(token, "識別號碼最多 32 字。", mode); continue;}
         const key = tokenKey(token, mode);
         if (pending.has(key) || resolved.has(key)) continue;
-        const row = {token, mode, key};
+        const row = {token, mode, key, tool};
         pending.set(key, row);
         queue.push(row);
       }
@@ -116,7 +118,7 @@ window.PatientTokens = (() => {
     }
 
     async function pump() {
-      if (busy || !queue.length) return;
+      if (busy || held || !queue.length) return;
       busy = true;
       const revision = generation, context = scope?.(), mode = queue[0].mode, batch = [];
       const current = () => revision === generation && (!scope || context === scope());
@@ -127,8 +129,10 @@ window.PatientTokens = (() => {
       JobProgress.pending(progress, "病人基本資料", "正在核對 " + batch.length + " 位病人…");
       try {
         if (!canLookup()) throw new Error("此帳號目前無法查詢，請連線後重試。");
+        const tool = batch[0].tool || (batch.length > 1 && batchTool?.());
         const started = await request("/tasks/start", {
           kind:"resolve", identifier_kind:mode, identifiers:batch.map(row => row.token).join("\n"),
+          ...(tool ? {batch_tool:tool} : {}),
         });
         taskId = started.task_id;
         if (!current()) return;
@@ -162,7 +166,15 @@ window.PatientTokens = (() => {
                 onFailed(item.input || item.mrn, item.message || task.message || "病人資料未取得。", mode, taskId);
               }
             }
-            for (const row of batch) if (pending.get(row.key) === row && !received.has(row.key)) onFailed(row.token, task.message || "病人資料未取得。", mode, taskId);
+            const remaining = batch.filter(row => pending.get(row.key) === row && !received.has(row.key));
+            if (batchTool?.() && ["paused","failed","interrupted","cancelled"].includes(task.status)) {
+              // A throttled or interrupted chunk must stop the whole pasted list.
+              // Keep only unattempted rows pending. Actual failures require an explicit retry.
+              queue.unshift(...remaining);
+              held = !!queue.length;
+            } else {
+              for (const row of remaining) onFailed(row.token, task.message || "病人資料未取得。", mode, taskId);
+            }
             if (task.status !== "completed") {
               const terminal = progress.firstElementChild;
               setTimeout(() => {if (progress.firstElementChild === terminal) progress.replaceChildren();}, 15000);
@@ -173,12 +185,13 @@ window.PatientTokens = (() => {
         }
       } catch (error) {
         if (current()) {
+          if (batchTool?.() && queue.length) held = true;
           progress.replaceChildren();
           for (const row of batch) if (pending.get(row.key) === row && !received.has(row.key)) onFailed(row.token, error.message || "查詢失敗。", mode, taskId);
         }
       } finally {
         if (revision === generation) {
-          for (const row of batch) if (pending.get(row.key) === row) pending.delete(row.key);
+          for (const row of batch) if (pending.get(row.key) === row && !(held && queue.includes(row))) pending.delete(row.key);
           busy = false;
           notify();
           if (queue.length) void pump();
@@ -206,6 +219,12 @@ window.PatientTokens = (() => {
 
     return {
       add: (values, mode) => enqueue(values, mode),
+      resume() {
+        if (!held || !canLookup()) return;
+        held = false;
+        notify();
+        void pump();
+      },
       state,
       hasBlockers: () => state().blocked,
       forget(mrn) {for (const [key, value] of resolved) if (value === mrn) resolved.delete(key);},
@@ -214,6 +233,7 @@ window.PatientTokens = (() => {
         clearTimeout(idleTimer);
         composing = false;
         queue = [];
+        held = false;
         pending.clear();
         resolved.clear();
         busy = false;

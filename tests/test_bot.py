@@ -349,18 +349,20 @@ class BotTests(unittest.TestCase):
                         self.assertEqual(request(path + suffix)[1]["Cache-Control"], "no-store")
             for path in ("/", "/bot.js", "/review-history.js", "/registration-history.js", "/review-handoff.js", "/sheet-sync-ui.js", "/sheet-management.js", "/sheet-connection.js", "/sheet-management.css", "/tools", "/favicon.svg",
                          "/palette.css", "/app-design.css", "/entry-layout.css", "/workspace-shell.css",
-                         "/workspace-content.css",
+                         "/workspace-content.css", "/eye-export.css", "/eye-export.js",
                          "/api/bootstrap", f"/api/accounts/{self.key}/workbench",
                          f"/api/accounts/{self.key}/analysis/asset?id={asset['digest']}"):
                 suffix = "&" if "?" in path else "?"
                 code, headers, _ = request(path + suffix + "v=" + __version__)
                 self.assertEqual(code, 200, path)
                 self.assertEqual(headers["Cache-Control"], "no-store", path)
-            for module in ("cataract", "retina", "glaucoma", "surgery"):
+            for module in ("cataract", "retina", "glaucoma", "eyeExport", "surgery"):
                 code, headers, body = request(f"/tools?account={self.key}&module={module}")
                 self.assertEqual(code, 200)
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertIn(b'<body class="tool-embedded tool-starting">', body)
+                if module == "eyeExport":
+                    self.assertIn(b'src="/eye-export.js"', body)
             self.assertIn(b"<body>", request("/tools")[2])
             for script in ("review-handoff.js", "sheet-sync-ui.js", "sheet-management.js"):
                 code, headers, body = request("/" + script)

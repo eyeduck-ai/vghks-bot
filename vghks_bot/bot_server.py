@@ -158,6 +158,8 @@ class BotHandler(Handler):
                         body = (STATIC / "retina.html").read_bytes()
                     elif parse_qs(url.query).get("module") == ["glaucoma"]:
                         body = (STATIC / "glaucoma.html").read_bytes()
+                    elif parse_qs(url.query).get("module") == ["eyeExport"]:
+                        body = (STATIC / "eye-export.html").read_bytes()
                     # Apply the embedded layout before deferred scripts or API reads.
                     body = body.replace(b"<body>", b'<body class="tool-embedded tool-starting">', 1)
             self.reply(200, body, mime=mime,
@@ -252,9 +254,24 @@ class BotHandler(Handler):
                     "/api/approvals/cases", "/api/approvals/sync-history", "/api/approvals/history",
                     "/api/reviews/diagnostics", "/api/performance", "/api/performance/export",
                     "/api/reviews/notes/search", "/api/activity", "/api/tools/state", "/api/surgery/overview",
+                    "/api/eye-export/source", "/api/eye-export/status", "/api/eye-export/download", "/api/eye-export/local",
                     "/api/sheet-sync/status", "/api/sheet-management/status"}
                 if root.read_only and local not in readonly_routes:
                     raise ValueError("目前是唯讀檢閱；請建立可編輯副本後操作。")
+                if local == "/api/eye-export/download":
+                    with workspace.eye_export.download(self.read_json()) as (file, name, missing):
+                        self.asset_reply(file, "application/zip", filename=name, download=True,
+                                         headers={"X-VGHKS-Archive-Missing": str(missing)})
+                    return
+                if local.startswith("/api/eye-export/"):
+                    routes = {"source": workspace.eye_export.source, "status": workspace.eye_export.status,
+                              "local": workspace.eye_export.local,
+                              "prioritize": workspace.eye_export.prioritize}
+                    action = routes.get(local.removeprefix("/api/eye-export/"))
+                    if not action:
+                        raise ValueError("眼科資料操作不正確。")
+                    self.reply(200, action(self.read_json()))
+                    return
                 if local in {"/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap",
                              "/api/analysis/glaucoma/source", "/api/analysis/glaucoma/save",
                              "/api/analysis/glaucoma/extract", "/api/analysis/glaucoma/verify"}:
@@ -359,7 +376,9 @@ class BotHandler(Handler):
                 elif local == "/api/sets/cohort":
                     result = review.cohort(values)
                 elif local == "/api/sets/delete":
-                    review.db.delete("set", values.get("id"))
+                    with workspace.lock:
+                        workspace.eye_export.check_removal(set_id=values.get("id"))
+                        review.db.delete("set", values.get("id"))
                     result = {"ok": True}
                 elif local == "/api/draft/save":
                     result = review.db.save("draft", {**values, "id": "current"})

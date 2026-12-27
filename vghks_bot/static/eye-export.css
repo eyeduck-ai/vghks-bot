@@ -1,0 +1,34 @@
+button.primary{background:var(--ui-accent);border-color:var(--ui-accent);color:white;font-weight:600}
+button.primary:hover:not(:disabled){background:var(--ui-accent-hover)}
+#r-layout.has-patients main{max-width:1080px;margin:0;padding:clamp(10px,1.7vw,24px)}
+main{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main p,main h2,main h3,dd,dl{margin:0}
+main h2{font-size:16px}
+main h3{font-size:14px}
+#batch,#patient{border:1px solid var(--ui-border);border-radius:7px;background:var(--ui-surface);margin-bottom:12px}
+#batch,#patient>.r-group,#gaps{padding:12px 16px}
+#batch progress{display:block;width:100%;height:9px;margin:8px 0;accent-color:var(--ui-accent)}
+#batch-state,#patient-stage,#download-status{color:var(--ui-accent)}
+#patient-time{font-size:12px;margin-left:auto}
+#batch-stage,#patient-time,#coverage,#breakdown dd span{color:var(--ui-muted)}
+#download-status:not(:empty){margin:0 0 12px}
+#batch-missing,#gaps,#patient-stage.problem{color:#824609}
+#gaps{background:#fff6e7;border-radius:0 0 7px 7px}
+#gaps ul{padding-left:20px;margin:4px 0}
+#breakdown{display:grid;grid-template-columns:max-content minmax(0,1fr)}
+#breakdown>*{padding:10px 16px;border-top:1px solid var(--ui-border)}
+#breakdown dt{font-weight:600;background:var(--ui-subtle)}
+#breakdown dd{display:flex;gap:2px 14px;align-items:baseline;flex-wrap:wrap}
+#breakdown dd span{font-size:13px}
+#coverage{font-size:13px}
+#coverage summary{cursor:pointer;font-weight:600;width:fit-content;padding-block:4px}
+#coverage p{max-width:75ch;margin-block:6px}
+#scope-info{font-weight:600}
+#download-dialog label{cursor:pointer}
+#download-dialog input{flex:none}
+@media(max-width:530px){
+ #batch,#patient>.r-group,#gaps,#breakdown>*{padding:10px}
+ #patient-time{width:100%}
+ #r-header .r-group{margin-left:0}
+ #breakdown dt{font-size:13px}
+}

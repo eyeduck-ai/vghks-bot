@@ -105,7 +105,7 @@ def _analysis_labels(db, runs, account, needle):
 def _task_labels(db, tasks, needle):
     # The small task headers deliberately omit identifiers, search inputs,
     # members and credentials. Project just the fields needed for display.
-    detail_kinds = {"review", "approval_search", "approval_case", "approval_refresh", "earnings_capture"}
+    detail_kinds = {"review", "eye_export", "approval_search", "approval_case", "approval_refresh", "earnings_capture"}
     ids = [task["id"] for task in tasks if task["kind"] in detail_kinds]
     details = {row["id"]: row for row in db.execute("""
         SELECT t.id, json_extract(t.payload,'$.cutoff') AS cutoff,
@@ -142,7 +142,7 @@ def _task_labels(db, tasks, needle):
     for task in tasks:
         kind, row = task["kind"], details.get(task["id"])
         trigger = "排程" if task.get("automatic") else "手動"
-        if kind == "review" and row:
+        if kind in {"review", "eye_export"} and row:
             preview = row["first_mrn"], row["second_mrn"], row["third_mrn"]
             group = _patients(task, task["member_count"], preview)
             if target := _mrn(row["refresh_mrn"]):

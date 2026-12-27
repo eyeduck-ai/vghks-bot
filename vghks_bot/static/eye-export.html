@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>眼科資料打包 · VGHKS</title>
+<link rel="stylesheet" href="/palette.css">
+<link rel="stylesheet" href="/clinical-ui.css">
+<link rel="stylesheet" href="/retina-shell.css">
+<link rel="stylesheet" href="/eye-export.css">
+<script defer src="/local-session.js"></script>
+<script defer src="/clinical-ui.js"></script>
+<script defer src="/eye-export.js"></script>
+</head>
+<body>
+<div id="r-layout" class="patient-workspace has-patients">
+ <aside id="r-patients" class="patient-rail" aria-label="病人清單">
+  <header class="patient-rail-header">
+   <div class="r-rail-title">
+    <h2 class="patient-rail-title">病人清單</h2>
+    <div class="patient-rail-summary"><span id="r-count"></span><span id="r-selection-count" role="status"></span></div>
+   </div>
+   <input id="r-search" type="search" autocomplete="off" placeholder="姓名或病歷號" aria-label="搜尋病人">
+   <div id="r-patient-actions" class="patient-rail-actions">
+    <button id="r-handoff" aria-haspopup="dialog" disabled>送至進階工具</button>
+    <button id="r-clear-selection" aria-label="清除選取" disabled>清除</button>
+   </div>
+  </header>
+  <div id="r-rows" class="patient-rail-rows" role="list" aria-label="病人"></div>
+ </aside>
+ <button id="r-toggle" class="patient-rail-toggle" aria-controls="r-patients" aria-expanded="true" aria-label="收合病人清單"><span class="sidebar-arrow" aria-hidden="true"></span></button>
+ <div class="patient-workspace-main">
+  <header id="r-header">
+   <h1>眼科資料打包</h1>
+   <div id="r-patient">
+    <button id="r-name" title="定位目前病人" aria-controls="r-patients" disabled>讀取中…</button>
+    <span id="r-facts"></span>
+   </div>
+   <div class="r-group">
+    <button id="batch-action" hidden></button>
+    <button id="download" class="primary" aria-haspopup="dialog" disabled>下載 ZIP</button>
+   </div>
+  </header>
+  <main>
+   <p id="r-alert" class="problem" role="alert" hidden></p>
+   <p id="download-status" role="status"></p>
+   <section id="batch" aria-labelledby="batch-title">
+    <div class="r-group">
+     <h2 id="batch-title">整批進度</h2>
+     <strong id="batch-state" role="status">正在讀取本機紀錄…</strong>
+     <span id="batch-missing"></span>
+    </div>
+    <progress aria-label="已處理病人數"></progress>
+    <p id="batch-stage"></p>
+   </section>
+   <section id="patient" aria-labelledby="patient-title" hidden>
+    <div class="r-group">
+     <h2 id="patient-title">目前病人</h2>
+     <strong id="patient-stage"></strong>
+     <span id="patient-time"></span>
+    </div>
+    <dl id="breakdown"></dl>
+    <section id="gaps" aria-labelledby="gaps-title" hidden>
+     <h3 id="gaps-title">需核對的項目</h3>
+     <ul></ul>
+    </section>
+   </section>
+   <details id="coverage">
+    <summary>抓取範圍與檔案內容</summary>
+    <p>逐次核對眼科門診的 SOAP 和數值。歷年數值包含全科資料。醫囑依病歷檢閱的「眼科檢查」分類，包含其他科別開立的符合項目。手術預設依名稱與標題篩出眼科紀錄，可在開始時勾選包含其他科別手術。</p>
+    <p>查詢範圍受院方索引與調閱權限限制。歷年查詢未涵蓋的早期門診會逐次補查醫囑。壓縮檔內的 manifest.json 列出查詢天數、病人檔案與缺漏，請先核對再使用。</p>
+   </details>
+  </main>
+ </div>
+</div>
+<dialog id="download-dialog" class="r-proof" aria-labelledby="download-title" aria-describedby="privacy" data-utility-dock="hide">
+ <form method="dialog">
+  <h2 id="download-title">確認下載眼科資料</h2>
+  <p id="privacy">ZIP 未加密，含姓名和病歷號。即使略過聯絡欄位，病歷原文和附件仍可能有電話等個資。請確認已獲授權，並在核准的環境保管與測試。</p>
+  <fieldset class="r-proof-views">
+   <legend>匯出病人</legend>
+   <label><input type="radio" name="scope" value="all" checked><span id="scope-all"></span></label>
+   <label><input type="radio" name="scope" value="selected"><span id="scope-checked"></span></label>
+  </fieldset>
+  <p id="scope-info" role="status"></p>
+  <label><input type="checkbox" id="contacts">基本資料另含身分證號與聯絡資訊</label>
+  <p class="r-proof-hint">只打包目前的本機資料，不會連線補查。搜尋條件不影響匯出範圍。</p>
+  <footer>
+   <button value="cancel" autofocus>取消</button>
+   <button value="download" class="primary" id="confirm-download">確認下載</button>
+  </footer>
+ </form>
+</dialog>
+</body>
+</html>

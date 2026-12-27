@@ -54,6 +54,9 @@ class Workspace(Application):
         from .clinical_resources import ClinicalResources
 
         self.resources = ClinicalResources(self)
+        from .eye_export import EyeExport
+
+        self.eye_export = EyeExport(self)
         self.diagnostics = Diagnostics(self)
         self.gateway.diagnostic = self.diagnostics.save
         self.gateway.event = self.review.db.sdk_event

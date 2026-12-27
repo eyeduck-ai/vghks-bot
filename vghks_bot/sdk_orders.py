@@ -42,6 +42,10 @@ _CASE_ORDERS_SELECT = operation_spec("prq.case_orders_select")
 _ORDER_HISTORY = operation_spec("prq.order_history")
 _ORDER_HISTORY_PAGE = operation_spec("prq.order_history_page")
 _ORDER_HISTORY_SELECT = operation_spec("prq.order_history_select")
+_TECHNICAL = re.compile(
+    r"^(?:password|passwd|username|user_id|cookie|authorization|hid|ssid|keyone|keytwo|"
+    r"keythree|session(?:_?id)?|(?:access_?)?token|href|(?:img_?)?url|file_?path)$", re.I
+)
 
 _LIGHT_PDF = re.compile(
     r"^(?://|\\\\)hfs01_1A0(?:\.vghks\.gov\.tw)?[/\\]SECTORD[/\\]lightrep[/\\]"
@@ -87,6 +91,23 @@ def assess_order_index(value):
 
 def order_index_complete(step):
     return bool(step is not None and step.get("assessment", {}).get("complete") is not False)
+
+
+def validated_report_fields(fields, mrn, case_no):
+    """Verify clinical identifiers in the human-readable report as well as its typed ref."""
+    result = {}
+    for label, value in fields.items():
+        key = label.strip(" \t:：")
+        if _TECHNICAL.fullmatch(key):
+            continue
+        if key.casefold() in {"mrn", "patient_mrn", "hhisnum", "病歷號", "病歷號碼"}:
+            if value and str(value).strip() != mrn:
+                raise ValueError("ORDER_FIELD_PATIENT_MISMATCH")
+        if key.casefold() in {"caseno", "case_no", "就診號"}:
+            if value and str(value).strip() != case_no:
+                raise ValueError("ORDER_FIELD_CASE_MISMATCH")
+        result[label] = value
+    return result
 
 
 def _source_mrn(source, mrn, contexts):

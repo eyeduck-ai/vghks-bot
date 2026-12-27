@@ -170,6 +170,8 @@ button.review-icon-button.icon-button{width:40px;min-width:40px;min-height:40px;
 .tool-launch{display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
 .tool-launch .actions{flex-shrink:0;order:-1}
 .tool-source #toolSettingsSummary{font-size:11px;color:var(--muted)}
+#eyeExportOptions{margin-top:12px;font-size:13px}
+#eyeFileOptions{margin-top:8px;gap:8px 22px}
 dialog.review-settings-dialog{width:min(640px,94vw);max-height:88dvh;padding:20px 22px}
 .review-settings-dialog .dialog-heading{margin-bottom:16px;align-items:center}
 .review-settings-dialog h2,.saved-sets-dialog h2{font-size:19px}

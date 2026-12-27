@@ -448,7 +448,7 @@ class AccountGateway:
                         # gate and account lock as the original SDK operation.
                         from .retina_download.special import surgery_index
 
-                        value = surgery_index(self.connection, args[0])
+                        value = surgery_index(self.connection, args[0], all_surgeries=kwargs.get("all_surgeries") is True)
                     else:
                         value = getattr(getattr(self.connection, service), method)(*args, **kwargs)
                     if self._failed_readiness(service, method, value, args, kwargs):

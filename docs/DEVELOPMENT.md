@@ -96,12 +96,14 @@ py -3.11 -m venv .venv
 # 青光眼和 IVI 擷取、授權、取消及人工修訂
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_glaucoma*.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_retina*.py"
+.venv/Scripts/python.exe -B -m unittest discover -s tests -p test_eye_export.py -v
 # 合成瀏覽器驗收及手動測試工作區
 .venv/Scripts/python.exe -B tests/bot_sidebar_entry.py
 .venv/Scripts/python.exe -B tests/bot_soap_entry.py
 .venv/Scripts/python.exe -B tests/bot_biometry_entry.py --preview-dir output
 .venv/Scripts/python.exe -B tests/bot_retina_entry.py
 .venv/Scripts/python.exe -B tests/bot_glaucoma_entry.py
+.venv/Scripts/python.exe -B tests/bot_eye_export_entry.py --preview-dir output/eye-export
 .venv/Scripts/python.exe -B tests/glaucoma_trend_ui.py
 .venv/Scripts/python.exe -B tools/retina_export_smoke.py
 .venv/Scripts/python.exe tools/browser_bot_fixture.py --review-patients 1000 --report-gallery --demographics --local-board
@@ -109,7 +111,8 @@ py -3.11 -m venv .venv
 ```
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
-- `bot_retina_entry.py` 和 `bot_glaucoma_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。後者以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
+- `bot_retina_entry.py`、`bot_glaucoma_entry.py` 和 `bot_eye_export_entry.py` 需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。眼科打包案例以合成 SDK 驗收批次貼上、去重、前導零、暫停與續跑、勾選與搜尋分離、實際下載解壓、轉送返回、爬蟲紀錄入口、窄畫面和唯讀重開。只使用暫存資料庫，不需院內連線。
+- `bot_glaucoma_entry.py` 以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
 - 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查 IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、RNFL 同頁配對與單眼隱藏差值、Fovea 特殊值、圖表回看多頁 PDF 和列印。使用裝有 Playwright 的 Python 執行 `tools/retina_dialog_smoke.py`、`tools/retina_trend_smoke.py` 和 `tools/retina_export_smoke.py`，確認九區眼別方向、核對標記、預設 CST 及離線分區切換。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。以 `--library --ophthalmic` 驗收合成病歷與 PDF 比較，以 `--sheet-management` 驗收刀表管理。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。
 - HTTP 測試共用 `tests/bot_http.py`，每案各用暫存資料庫。Node 介面測試共用 `tests/node_ui.py`。Google 重試測試以 `tests/sheet_fixtures.py` 模擬等待，核對次數和退避秒數。

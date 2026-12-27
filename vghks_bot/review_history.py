@@ -749,7 +749,20 @@ class ReviewHistory:
         allowed = self._allowed_mrns(mrn, visits=visits)
         resources = getattr(self.app, "resources", None)
         proof = resources.prepare_cases(mrn, visits) if resources else None
-        steps = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference])
+        return self.collect_report(task, variants, allowed, proof, state=state)
+
+    def collect_report(self, task, variants, allowed, proof, *, state=None, checkpoint=None, attachments=True):
+        """Compose one confirmed order, optionally inside a larger background task.
+
+        The caller builds variants and the case proof from the same verified index.
+        Text-only reads must never retire a full manifest or certify its binaries.
+        """
+        mrn, reference = task["mrn"], task["reference"]
+        resources = getattr(self.app, "resources", None)
+        if not variants or any(order_identity(row) != reference for row in variants):
+            raise ValueError("醫囑與目前索引不符。")
+        steps = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference,
+                                           "history-order-text:" + reference])
         revision = order_revision(variants)
         boundary = obsolete_through(steps, variants, revision)
         previous, _ = self._saved_report(steps, reference, variants, revision=revision)
@@ -772,6 +785,8 @@ class ReviewHistory:
         def check_cancel():
             if state:
                 state.check_cancel()
+            if checkpoint:
+                checkpoint()
 
         def discover_attachments():
             known = {item["id"] for item in result["attachment_items"]}
@@ -787,6 +802,11 @@ class ReviewHistory:
                     known.add(identity)
 
         def publish(phase="discovery", *, start=False):
+            if not attachments:
+                if phase == "completed":
+                    self.store.save_step(mrn, "history-order-text:" + reference, "order_report",
+                                         result, self.app.username)
+                return
             discover_attachments()
             items = result["attachment_items"]
             completed = sum(item["status"] == "ready" for item in items)
@@ -805,6 +825,10 @@ class ReviewHistory:
             if source not in allowed:
                 raise ValueError("醫囑參照病歷號未經就診清單核對。")
             validate_patient(ref, source)
+            if checkpoint and method in {"get_order_detail", "get_order_report"}:
+                order = variants[0]
+                if any(ref.get(k) != order.get(k) for k in ("mrn", "case_type", "case_no")):
+                    raise ValueError("醫囑明細與就診識別不符。")
             branch = method + ":" + digest(ref)
             key = "history-asset:" + branch
             update = task.get("force", False) or (not binary and stale_metadata(self.store, mrn, branch, boundary))
@@ -823,7 +847,8 @@ class ReviewHistory:
                 publish("attachments")
             if resources:
                 return resources.branch(mrn, cls, method, ref, verified_cases=proof,
-                    force=update, fast_attachment=binary).value
+                    force=update, fast_attachment=binary and checkpoint is None,
+                    verify_asset=checkpoint is not None).value
             if binary:
                 with report_attachment_downloads(), self.app.sdk_factory(self.app.settings) as sdk:
                     value = getattr(sdk.orders, method)(model(cls, ref))
@@ -853,9 +878,13 @@ class ReviewHistory:
                     value = fetch(cls, method, ref, binary=binary, item=item)
                     if value:
                         if binary:
-                            asset = {**value, "ref_key": item["id"], "ordinal": item["ordinal"], "kind": item["kind"]}
+                            asset = {**value, "ref_key": item["id"], "ordinal": item["ordinal"], "kind": item["kind"],
+                                     "step_key": method + ":" + digest(ref)}
                             item.update(asset, status="ready")
                             result["assets"].append(asset)
+                        elif (checkpoint and method == "get_pacs_study" and not value.get("images")
+                              and value.get("data_status") != "EMPTY"):
+                            raise ValueError("影像清單尚未確認。")
                         else:
                             accept(value, identity)
                         if repair and self.store.library.performance:
@@ -863,7 +892,7 @@ class ReviewHistory:
                 except (Cancelled, AuthenticationError, StorageError):
                     raise
                 except Exception as exc:
-                    if should_pause(exc):
+                    if should_pause(exc) or checkpoint and error_info(exc).category == "AUTHORIZATION":
                         raise
                     if not repair and retryable(exc):
                         pending.append((ref, True))
@@ -905,11 +934,12 @@ class ReviewHistory:
         try:
             collect(OrderDetailRef, "get_order_detail", details, accept_detail)
             collect(OrderReportRef, "get_order_report", reports, accept_report)
-            collect(PacsStudyRef, "get_pacs_study", studies, lambda study, _: images.extend(study.get("images") or []))
-            discovered = True
-            publish("attachments")
-            collect(PdfAttachmentRef, "download_pdf", pdfs, None, binary=True)
-            collect(PacsImageRef, "download_pacs_image", images, None, binary=True)
+            if attachments:
+                collect(PacsStudyRef, "get_pacs_study", studies, lambda study, _: images.extend(study.get("images") or []))
+                discovered = True
+                publish("attachments")
+                collect(PdfAttachmentRef, "download_pdf", pdfs, None, binary=True)
+                collect(PacsImageRef, "download_pacs_image", images, None, binary=True)
         except StorageError:
             raise
         except Exception:

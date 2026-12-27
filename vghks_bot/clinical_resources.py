@@ -647,8 +647,22 @@ class ClinicalResources:
 
         return self.acquire(("numeric_history",), mrn, "numeric", load=load, fetch=fetch, save=save, force=force)
 
-    def surgery_index(self, mrn, *, force=False, readiness=None, dedicated=None):
-        """Share the same patient-scoped PRQ history between IVI and glaucoma."""
+    def cached_surgery_index(self, mrn, *, all_surgeries=False, allow_stale=False):
+        """An eye-only snapshot covers all specialties only if no rows were excluded."""
+        store = self.app.analysis.store
+        if not all_surgeries:
+            return store.step(mrn, "surgery-index")
+        steps = store.steps_for(mrn, ["surgery-index", "surgery-index:all"])
+        eye, full = steps.get("surgery-index"), steps.get("surgery-index:all")
+        if eye and eye["payload"].get("source_count") == len(eye["payload"]["records"]):
+            return eye
+        if (full and (allow_stale or not eye or full["saved_at"] >= eye["saved_at"])
+                and full["payload"].get("source_count") == len(full["payload"]["records"])):
+            return full
+        return None
+
+    def surgery_index(self, mrn, *, force=False, readiness=None, dedicated=None, all_surgeries=False):
+        """One patient-scoped PRQ history for IVI, glaucoma and batch downloads."""
         from .analysis_fetch import validate_patient
         from .bot_gateway import ServiceProxy
         from .retina_download.archive import filtered
@@ -657,11 +671,12 @@ class ClinicalResources:
         store = self.app.analysis.store
 
         def load():
-            step = store.step(mrn, "surgery-index")
+            step = self.cached_surgery_index(mrn, all_surgeries=all_surgeries)
             if not step or not fresh(step["saved_at"], CACHE.today_seconds):
                 return None
             value = step["payload"]
-            if value.get("mrn") != mrn or value.get("issues"):
+            if (value.get("mrn") != mrn or value.get("issues")
+                    or step["assessment"].get("complete") is False):
                 return None
             validate_patient(value, mrn)
             return value, step["saved_at"], step["assessment"]
@@ -670,18 +685,45 @@ class ClinicalResources:
             with self._sdk(dedicated) as sdk:
                 if readiness:
                     readiness.ensure(sdk, "prq")
-                index = (sdk.records.get_surgery_history(mrn, as_index=True)
-                         if isinstance(sdk.records, ServiceProxy) else surgery_index(sdk, mrn))
+                index = (sdk.records.get_surgery_history(mrn, as_index=True, all_surgeries=all_surgeries)
+                         if isinstance(sdk.records, ServiceProxy)
+                         else surgery_index(sdk, mrn, all_surgeries=all_surgeries))
                 value = filtered(index, export=False)
             issues = [{"code": code} for code in dict.fromkeys(value["issues"])]
             return Acquisition(value, "network", timestamp(), {"complete": not issues, "issues": issues})
 
         def save(value, saved, assessment):
-            store.save_step(mrn, "surgery-index", "surgery_index", value, self.app.username, assessment=assessment)
+            # One SDK response can cover both scopes. Other tools must only
+            # ever see the original eye-only projection and its own issues.
+            with store.library.batch():
+                other = all_surgeries and any(r["category"] == "other" for r in value["records"])
+                eye, info = value, assessment
+                if other:
+                    rows = [r for r in value["records"] if r["category"] != "other"]
+                    issues = [code for r in rows for code in r["issues"]]
+                    eye = {**value, "records": rows, "issues": issues}
+                    info = {**assessment, "complete": not issues,
+                            "issues": [{"code": code} for code in dict.fromkeys(issues)]}
+                store.save_step(mrn, "surgery-index", "surgery_index", eye, self.app.username, assessment=info)
+                if other:
+                    store.save_step(mrn, "surgery-index:all", "surgery_index", value, self.app.username,
+                                    assessment=assessment)
             return value, saved
 
-        return self.acquire(("surgery_index",), mrn, "analysis", load=load, fetch=fetch, save=save,
+        resource = ("surgery_index", "all") if all_surgeries else ("surgery_index",)
+        return self.acquire(resource, mrn, "analysis", load=load, fetch=fetch, save=save,
                             force=force, dedicated=dedicated)
+
+    def surgery_record(self, mrn, index, reference, *, dedicated=None):
+        """The SDK's surgery and order PDF readers share the same validated PRQ file."""
+        from vghks_sdk.models import PdfAttachmentRef
+
+        if (index.get("mrn") != mrn or reference.get("mrn") != mrn
+                or not any(reference in row.get("refs", ()) for row in index["records"])):
+            raise ValueError("手術紀錄不在此病人的手術清單。")
+        PdfAttachmentRef(**reference)
+        return self.branch(mrn, PdfAttachmentRef, "download_pdf", reference,
+                           dedicated=dedicated, surgery=True, verify_asset=True)
 
     def case_numeric(self, mrn, case, *, force=False, readiness=None, dedicated=None):
         from .analysis_fetch import clean, validate_case_report
@@ -897,7 +939,7 @@ class ClinicalResources:
         return _ReportCases(self, mrn, epoch, _case_proof(mrn, cases))
 
     def branch(self, mrn, cls, method, reference, *, verified_cases=(), force=False, fast_attachment=False,
-               readiness=None, dedicated=None):
+               readiness=None, dedicated=None, surgery=False, verify_asset=False):
         """Share only reviewed report units; keep pacing and alias proofs distinct."""
         from vghks_sdk import assess_data
 
@@ -908,6 +950,8 @@ class ClinicalResources:
         allowed_methods = {"get_order_detail", "get_order_report", "get_pacs_study", "download_pdf", "download_pacs_image"}
         if method not in allowed_methods:
             raise ValueError("此查詢不支援共用取得。")
+        if surgery and (method != "download_pdf" or reference.get("mrn") != mrn):
+            raise ValueError("手術紀錄參照不正確。")
         if isinstance(verified_cases, _ReportCases):
             with self.condition:
                 if (dedicated is not None or verified_cases.owner is not self or verified_cases.mrn != mrn
@@ -938,9 +982,19 @@ class ClinicalResources:
         def complete(value, assessment):
             if not branch_complete(value, assessment):
                 return False
-            if dedicated is not None and method == "get_pacs_study":
+            if (dedicated is not None or verify_asset) and method == "get_pacs_study":
                 return isinstance(value, dict) and (bool(value.get("images")) or value.get("data_status") == "EMPTY")
             return True
+
+        def check_identity(value):
+            if method in {"get_order_detail", "get_order_report"}:
+                from .sdk_orders import validated_report_fields
+
+                validated_report_fields(value.get("fields", {}), ref.mrn, ref.case_no)
+            elif method == "get_pacs_study" and any(
+                    image.get("mrn") != ref.mrn or image.get("request_no") != ref.request_no
+                    for image in value.get("images") or ()):
+                raise ValueError("影像與檢查單號不符。")
 
         def load():
             # Both views usually describe the same attachment. Validate the
@@ -972,6 +1026,7 @@ class ClinicalResources:
                         try:
                             if to_jsonable(model(cls, returned)) != to_jsonable(ref):
                                 continue
+                            check_identity(value)
                         except (SDKError, TypeError, ValueError, KeyError):
                             continue
                     return value, saved["saved_at"], assessment
@@ -981,11 +1036,12 @@ class ClinicalResources:
             with report_attachment_downloads() if fast_attachment else nullcontext(), self._sdk(dedicated) as sdk:
                 if readiness:
                     readiness.ensure(sdk, "prq")
-                value = getattr(sdk.orders, method)(ref)
+                value = (sdk.records.download_surgery_record(ref) if surgery else
+                         getattr(sdk.orders, method)(ref))
             returned = getattr(value, "reference", None)
             if (returned is not None or dedicated is not None and not binary) and to_jsonable(returned) != to_jsonable(ref):
                 raise ValueError("報告回傳完整參照不符。")
-            if dedicated is not None and binary:
+            if (dedicated is not None or surgery) and binary:
                 from vghks_sdk.parsing.assets import parse_binary_asset
 
                 if not isinstance(value, BinaryAsset) or value.media_type != mime:
@@ -998,7 +1054,8 @@ class ClinicalResources:
             if not binary:
                 value = clean(value)
                 validate_patient(value, source)
-                if dedicated is not None and not complete(value, assessment):
+                check_identity(value)
+                if (dedicated is not None or verify_asset) and not complete(value, assessment):
                     assessment["complete"] = False
             return Acquisition(value, "network", timestamp(), assessment)
         def save(value, saved, assessment):
@@ -1024,12 +1081,14 @@ class ClinicalResources:
                 result = read(False)
         else:
             result = read(force)
-        if dedicated is not None and binary and result.source == "cache":
+        if (dedicated is not None or verify_asset) and binary and result.source == "cache":
             # Hash outside the shared registry lock, then recheck cancellation.
             descriptor = result.value
             sha = descriptor["digest"]
-            valid = _intact(store.assets / sha, sha, descriptor.get("size"))
-            dedicated.check("orders")
+            valid = (not surgery or descriptor.get("mime") == mime) and _intact(
+                store.assets / sha, sha, descriptor.get("size"))
+            if dedicated is not None:
+                dedicated.check("orders")
             if not valid:
                 return read(True)
         return result

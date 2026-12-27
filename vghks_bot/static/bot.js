@@ -450,12 +450,12 @@ async function restoreCataract(){
  resumeCataractFrame(frame);
  return true;
 }
-async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false}={}){
+async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false,taskId=""}={}){
  const frame=module==="cataract"?$("#cataractFrame"):$("#moduleFrame");
  if(module==="cataract"&&frame.hasAttribute("src")&&(frame.dataset.account!==account||frame.dataset.cohort!==cohort))
    await flushCataractReviews("切換病人清單");
  window.ToolWorkspace?.activate(module);if(await window.ToolWorkspace?.adoptModule(cohort)===false)return;
- $("#moduleTitle").textContent={retina:"IVI 分析",glaucoma:"青光眼分析",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
+ $("#moduleTitle").textContent={retina:"IVI 分析",glaucoma:"青光眼分析",eyeExport:"眼科資料打包",cataract:"白內障術前分析",surgery:"刀表更新"}[module]||"檢查比較";
  if(module!=="cataract")captureCataractScroll();
  $("#modulePage").classList.toggle("cataract-active",module==="cataract");
  $("#cataractFrame").hidden=module!=="cataract";$("#moduleFrame").hidden=module==="cataract";
@@ -466,7 +466,12 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  }
  if(module==="cataract")cataractScroll=null;
  frame.dataset.account=account;frame.dataset.cohort=cohort;
- const query=new URLSearchParams({account,cohort,module});if(focusMrn)query.set("focus",focusMrn);if(selectedOnly)query.set("queue","selected");
+ const query=new URLSearchParams({account,cohort,module});
+ if(module==="eyeExport"){
+   if(taskId)query.set("task",taskId);
+   if(focusMrn)window.ToolWorkspace.eyeExportState(account,cohort).current=focusMrn;
+ }else if(focusMrn)query.set("focus",focusMrn);
+ if(selectedOnly)query.set("queue","selected");
  frame.src="/tools?"+query;
  showPage("module");
 }

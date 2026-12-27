@@ -141,6 +141,7 @@
        <button type="button" data-tool="glaucoma" class="workspace-nav-button">青光眼分析</button>
       </div>
      </div>
+     <button type="button" data-tool="eyeExport" class="workspace-nav-button">眼科資料打包</button>
      <button type="button" data-page="library" class="workspace-nav-button">病歷管理</button>
      <button type="button" data-page="tags" class="workspace-nav-button">管理 tag 群組</button>
      <button type="button" data-tool="surgery" class="workspace-nav-button">刀表更新</button>
@@ -185,6 +186,16 @@
    <div id="toolSetupBody">
    <div class="patient-source-row"><div class="patient-identity"><label for="toolIdentifier">病人來源</label><div class="patient-input"><input id="toolIdentifier" name="identifier" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="病歷號／身分證號" enterkeyhint="search" aria-describedby="toolIdentifierHelp toolLookupErrors"></div></div><button id="toolOpenSaved" type="button" data-icon="folder" data-icon-label="已保存清單" aria-haspopup="dialog">已保存清單</button><button id="toolGoList" type="button" data-icon="patients" data-icon-label="前往選擇病人">前往選擇病人</button><button id="toolClearPatients" type="button" class="quiet" data-icon="close" data-icon-label="清空清單" data-icon-text="true" aria-controls="toolSelectionSummary" disabled>清空清單</button></div>
    <p id="toolIdentifierHelp" class="caption">每筆輸入後按空白或 Enter 核對，也可貼上多筆；請完成查核或移除失敗項目後再開始。</p><div id="toolIdentifierPending" class="patient-lookup-pending-list" role="status" aria-live="polite" aria-label="正在查核的識別號碼"></div><div id="toolResolveResult" role="status"></div><div id="toolLookupErrors" role="status"></div><div id="toolSelectionSummary" class="patient-chip-list" aria-label="目前已選病人"></div>
+   <div id="eyeExportOptions" hidden>
+    <button type="button" id="eyeResumeLookup" hidden>繼續查核</button>
+    <p>抓取基本資料、歷次眼科門診 SOAP 與數值、全科歷年數值、歸類為眼科的醫囑及報告、眼科手術紀錄。</p>
+    <div class="actions" id="eyeFileOptions">
+     <label class="check"><input type="checkbox" id="eyeOrderFiles" checked>醫囑附件與影像</label>
+     <label class="check"><input type="checkbox" id="eyeSurgeryFiles" checked>手術紀錄 PDF</label>
+     <label class="check"><input type="checkbox" id="eyeAllSurgeries">包含其他科別手術</label>
+    </div>
+    <p class="caption">先沿用本機資料，再依 SDK 限速補查。附件較多時可取消勾選。ZIP 內含可識別病人資料，僅限授權環境使用。</p>
+   </div>
    <p id="toolLookupHint" class="caption" role="status" hidden></p><form id="toolStartForm"><input id="toolKind" type="hidden" value="review"><div class="tool-launch"><p id="toolSettingsSummary" class="caption"></p><div class="actions"><button id="toolFetchSoap" type="button" hidden>取得／更新此集合 SOAP</button><button id="toolStart" class="primary" disabled>開始檢閱</button></div></div></form><div id="toolLaunchProgress" role="status"></div></div><div id="toolSoapProgress" role="status" hidden></div>
   </section><section id="toolPage" class="page" hidden><p class="empty">選取病人後開始使用工具。</p></section>
 
@@ -209,7 +220,7 @@
     <div id="registrationGroups" class="registration-groups"></div>
    </div>
    <section id="manualMembersSection" class="subsection" hidden><div class="section-heading"><h2>手動加入</h2><span id="manualCount" class="muted"></span></div><div id="manualMembers"></div></section>
-   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="retina">IVI 分析</button><button data-use-tool="glaucoma">青光眼分析</button><button data-use-tool="surgery">刀表更新</button></div></div>
+   <div class="collection-bar"><div><strong id="selectionCount">尚未選擇病人</strong><span class="caption">相同病歷號合併，保留來源</span><p id="manualLookupHint" class="caption" role="status" hidden></p></div><div class="actions"><button id="saveCollection">保存集合</button><button id="selectedTags">加入／移除 tag</button><button id="useTools" class="primary">病歷檢閱</button><button data-use-tool="cataract">白內障術前分析</button><button data-use-tool="retina">IVI 分析</button><button data-use-tool="glaucoma">青光眼分析</button><button data-use-tool="eyeExport">眼科資料打包</button><button data-use-tool="surgery">刀表更新</button></div></div>
    <details class="saved-sets"><summary>已保存的病人集合</summary><div id="savedSets"></div></details>
   </section>
   <section id="tasksPage" class="page" hidden>

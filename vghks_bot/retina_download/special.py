@@ -85,7 +85,7 @@ class _SurgeryTitles:
             self.titles[key].append(list(dict.fromkeys(filter(None, labels))))
 
 
-def surgery_index(sdk, mrn):
+def surgery_index(sdk, mrn, *, all_surgeries=False):
     """Read the PRQ history and titles once. Record PDFs are a separate acquisition."""
     records = sdk.records
     adapter = getattr(records, "_adapter", None)
@@ -105,7 +105,7 @@ def surgery_index(sdk, mrn):
         queue = titles.titles.get((row.surgery_date, row.procedure)) if titles else None
         labels = queue.popleft() if queue else []
         category = _category(row.procedure, *labels)
-        if not category:
+        if not category and not all_surgeries:
             continue
         issues = list(row.surgery_record_issues)
         refs = []
@@ -118,13 +118,20 @@ def surgery_index(sdk, mrn):
         index["issues"].extend(issues)
         index["records"].append({
             "surgery_date": row.surgery_date, "procedure": row.procedure, "titles": labels,
-            "category": category, "surgery_record_available": row.surgery_record_available,
+            "category": category or "other", "surgery_record_available": row.surgery_record_available,
             "refs": refs, "issues": issues,
         })
     return index
 
 
-def _download_note(ctx, reference):
+def _download_note(ctx, index, reference):
+    if getattr(ctx, "dedicated", None) is not None:
+        from .shared_orders import _asset
+
+        acquired = ctx.resources.surgery_record(ctx.mrn, index, reference, dedicated=ctx.dedicated)
+        if acquired.source != "network":
+            ctx.controller.increment("cached")
+        return _asset(ctx, acquired.value, "application/pdf")
     ref = PdfAttachmentRef(**reference)
     if ref.mrn != ctx.mrn:
         raise ValueError("SURGERY_REF_MISMATCH")
@@ -162,7 +169,7 @@ def collect_surgery(ctx, *, in_range=lambda day: True):
         row = {k: v for k, v in item.items() if k != "refs"}
         row.update(issues=list(item["issues"]), attachments=[])
         for ref in item["refs"] if in_range(item["surgery_date"]) else ():
-            asset = ctx.asset("pdf", attachment_key(ref), lambda ref=ref: _download_note(ctx, ref))
+            asset = ctx.asset("pdf", attachment_key(ref), lambda ref=ref: _download_note(ctx, index, ref))
             if asset is None:
                 row["issues"].append("SURGERY_NOTE_DOWNLOAD_FAILED")
                 result["status"] = "partial"
