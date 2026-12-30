@@ -208,9 +208,40 @@ class OrderReuseTests(unittest.TestCase):
             orders = self.work.analysis.cataract_orders(MRN)
         lists = [call.args[1] for call in reads.call_args_list
                  if any(key.startswith("collected-order:") for key in call.args[1])]
-        self.assertEqual(len(orders), 2)
+        self.assertEqual({row["case_no"] for row in orders}, {"ONE", "LEGACY", "DERM"})
         self.assertEqual(len(lists), 1)
-        self.assertEqual(len(lists[0]), 4)
+        self.assertEqual(len(lists[0]), 2 * len(orders))
+
+    def test_recent_history_without_visit_is_patient_scoped_and_does_not_certify_history(self):
+        indexes = OrderIndexes(self.work, MRN, [])
+        day = today().isoformat()
+        ref = MixedOrdersSDK.order(MRN, "ER")
+        row = replace(ref, case_type="E", execution_date=day, detail_ref=replace(ref.detail_ref, case_type="E"))
+        indexes.save_recent("*", clean([row]), day, day, timestamp(), {})
+        self.assertEqual(indexes.current()[0], {"*": clean([row])})
+        self.assertFalse(any(indexes.required_steps()))
+        self.assertEqual(self.work.analysis.cataract_orders(MRN)[0]["case_type"], "E")
+        self.assertEqual(OrderIndexes(self.work, "OTHER", []).current()[0], {})
+        self.assertEqual(MixedOrdersSDK.calls, [])
+
+    def test_legacy_mrn_requires_its_own_case_and_mismatched_references_cannot_update_status(self):
+        cases = self.work.review.cases(MRN)[0]
+        indexes = OrderIndexes(self.work, MRN, cases)
+        alias = next(c.mrn for c in cases if c.case_no == "LEGACY")
+        order = MixedOrdersSDK.order(MRN, "ER")
+        foreign_ref = replace(order.detail_ref, case_no="OTHER")
+        saved = [order, replace(order, detail_ref=foreign_ref, status="未執行"),
+                 MixedOrdersSDK.order(alias, "UNVERIFIED"), MixedOrdersSDK.order(alias, "LEGACY")]
+        self.store.save_step(MRN, "orders-history:*", "order_index", clean(saved), self.work.username)
+        self.assertEqual(indexes.current()[0], {"*": clean([order, saved[-1]])})
+        for row in saved[1:3]:
+            with self.assertRaises(ValueError):
+                indexes.validate(clean([row]), None)
+        direct = clean(replace(order, case_no="", detail_ref=None))
+        invalid = [{**direct, "pacs_ref": {"request_no": "OTHER"}},
+                   {**direct, "pdf_refs": [{"mrn": MRN}]}]
+        self.store.save_step(MRN, "orders-history:*", "order_index", invalid + [direct], self.work.username)
+        self.assertEqual(indexes.current()[0], {"*": [direct]})
 
     def test_new_execution_reuses_only_newer_metadata_and_does_not_download_the_same_pdf(self):
         original = MixedOrdersSDK.order(MRN, "ONE")

@@ -20,7 +20,7 @@ from .analysis_numeric import iso_day
 from .analysis_store import digest
 from .clinical_resources import Acquisition
 from .connection_state import should_pause
-from .ophthalmic_orders import order_in_eye_context
+from .ophthalmic_orders import order_in_context
 from .request_scheduler import AcquisitionDeferred
 from .resource_gaps import retryable
 from .scanner import Cancelled
@@ -80,9 +80,12 @@ class OrderIndexes:
         return {key: proof for key, proof in contexts.items() if proof}
 
     def _proof(self, row):
-        if order_in_eye_context(row, self.contexts):
-            return self.contexts[row["mrn"], row["case_type"], row["case_no"]]
-        return None
+        if not order_in_context(row, self.contexts, history_mrn=self.mrn):
+            return None
+        key = row["mrn"], row["case_type"], row["case_no"]
+        # Never downgrade an existing encounter proof when its selectors
+        # change. History-only observations have a distinct provenance.
+        return self.contexts.get(key) or digest(["patient_history", *key])
 
     def _recent(self, step):
         if not step:
@@ -152,9 +155,9 @@ class OrderIndexes:
         def include(source, row, at, complete=True):
             nonlocal latest
             if single is not None:
-                if not order_in_eye_context(row, {(single.mrn, single.case_type, single.case_no)}):
+                if not order_in_context(row, {(single.mrn, single.case_type, single.case_no)}):
                     return
-                if source in {"*", "OR"} and not self._proof(row):
+                if source in {"*", "OR"} and (single.mrn, single.case_type, single.case_no) not in self.contexts:
                     return
             status = classify_order_execution(row.get("status", ""))
             dated = bool(row.get("execution_date"))
@@ -170,6 +173,12 @@ class OrderIndexes:
             if proof and proof != self.selector:
                 continue
             for row in step["payload"]:
+                # Old snapshots may predate validation of nested references.
+                # Reject before ranking so a bad row cannot change a valid one.
+                try:
+                    self.validate([row], None)
+                except (TypeError, ValueError):
+                    continue
                 include(source, row, step["saved_at"], order_index_complete(step))
         for key, source in recent.items():
             for _, row, observation in self._recent(steps.get(key)):
@@ -254,6 +263,9 @@ class OrderIndexes:
             validate_case_orders(rows, case)
         else:
             validate_order_index(rows, self.allowed)
+            if any(not order_in_context(row, self.contexts if row["mrn"] != self.mrn else (),
+                                        history_mrn=self.mrn) for row in rows):
+                raise ValueError("歷年醫囑的病人或報告參照不符。")
 
     def _save(self, key, case, rows, saved, assessment):
         if assessment["issues"]:

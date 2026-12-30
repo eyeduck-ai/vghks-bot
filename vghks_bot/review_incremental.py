@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import copy
 import json
-from datetime import datetime
 
 from vghks_sdk.identifiers import normalize_mrn
 
 from .library import registration_id
-from .settings import TAIPEI, today
 from .tags import classification
+from .tool_policy import checked_today
 
 
 def source_task(review, values):
@@ -43,14 +42,6 @@ def scope(task):
     return [task["mode"], task["cutoff"], department]
 
 
-def same_day(value):
-    try:
-        parsed = datetime.fromisoformat(value)
-        return parsed.tzinfo is not None and parsed.astimezone(TAIPEI).date() == today()
-    except (ValueError, TypeError):
-        return False
-
-
 def registrations(member):
     return sorted({registration_id(row) for row in member.get("registrations", [])})
 
@@ -73,7 +64,8 @@ def inherit(review, task, source):
     for mrn, member in members.items():
         old = saved.get(mrn)
         checked = ((old or {}).get("checked_at") or (old or {}).get("index_checked_at", ""))
-        if mrn in originals and not same_day(checked):
+        current = checked_today(checked)
+        if mrn in originals and not current:
             task["recheck_mrns"].append(mrn)
         if not old or mrn == target:
             continue
@@ -82,7 +74,7 @@ def inherit(review, task, source):
                      old["status"] == "ready" and bool(old.get("records"))))
         available = all(review.app.store.library.get_record(record["id"]) is not None
                         for record in old.get("records", []))
-        reusable = (matching and same_day(checked) and complete and available and
+        reusable = (matching and current and complete and available and
                     not task["force"] and not task["refresh"] and
                     (task["mode"] != "registration" or
                      registrations(member) == registrations(originals[mrn])))
@@ -90,7 +82,7 @@ def inherit(review, task, source):
             continue
         value = copy.deepcopy(old)
         value.update(member, checked_at=checked, reused=True, reused_from_task_id=source["id"],
-                     reuse_label="沿用今日結果" if same_day(checked) else "沿用原檢閱結果")
+                     reuse_label="沿用今日結果" if current else "沿用原檢閱結果")
         for record in value.get("records", []):
             record.update(cached=True, **classification(record, settings))
         review.db.item(task["id"], mrn, value)

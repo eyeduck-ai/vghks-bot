@@ -201,7 +201,9 @@ class IncrementalReviewTests(unittest.TestCase):
         old = self.run_review("TEST001", "TEST002")
         CurrentSoapSDK.calls.clear()
         tomorrow = today() + timedelta(days=1)
-        with patch("vghks_bot.review.today", return_value=tomorrow), patch("vghks_bot.review_incremental.today", return_value=tomorrow), patch("vghks_bot.settings.today", return_value=tomorrow):
+        with (patch("vghks_bot.review.today", return_value=tomorrow),
+              patch("vghks_bot.tool_policy.timestamp", return_value=tomorrow.isoformat() + "T00:00:01+08:00"),
+              patch("vghks_bot.settings.today", return_value=tomorrow)):
             new = self.run_review("TEST001", "TEST002", base=old)
         self.assertEqual(new["reused_count"], 0)
         self.assertEqual({call[2] for call in CurrentSoapSDK.calls if call[1] == "index"}, {"TEST001", "TEST002"})

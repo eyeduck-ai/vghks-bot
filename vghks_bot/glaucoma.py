@@ -25,12 +25,7 @@ from .analysis_numeric import (
 from .analysis_store import digest
 from .clinical_resources import ClinicalResources
 from .glaucoma_drugs import drug_options, medications
-from .ophthalmic_orders import (
-    eye_order_contexts,
-    is_eye_visit,
-    order_in_eye_context,
-    patient_visits,
-)
+from .ophthalmic_orders import is_eye_visit, patient_visits
 from .report_cache import current_reports, result_complete
 from .review import case_key
 from .settings import today
@@ -106,7 +101,7 @@ def _procedure_day(value):
 
 
 def project_iridotomy(row, days, issues):
-    """Only verified outpatient orders are passed in. Never infer completion from a report link."""
+    """Only verified patient orders are passed in. Never infer completion from a report link."""
     name, status = norm(row["name"]), norm(row.get("status", ""))
     if (not term_match(name, "Iridotomy") or _NOT_PROCEDURE.search(name) or _NOT_PROCEDURE.search(status)
             or row.get("report_status") == "not_executed"
@@ -272,11 +267,9 @@ def project_measurements(sources, days, issues):
 
 def _groups(app, mrn, visits):
     history = app.review.history
-    contexts = eye_order_contexts(visits, mrn)
     sources = history._order_sources(mrn, visits=visits, categories=("*",))
-    return history._groups(mrn, (row for row in sources if order_in_eye_context(row, contexts)
-                            and row.get("case_type") == "O" and (glaucoma_exam(row.get("name"))
-                            or term_match(row.get("name"), "Iridotomy"))), visits=visits)
+    return history._groups(mrn, (row for row in sources if glaucoma_exam(row.get("name"))
+                            or term_match(row.get("name"), "Iridotomy")), visits=visits)
 
 
 def _images(store, payload, owned):

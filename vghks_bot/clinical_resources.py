@@ -66,6 +66,24 @@ def _case_proof(mrn, visits):
     return _CaseProof(frozenset({mrn, *(c["mrn"] for c in cases)}), digest(cases))
 
 
+def _child_reference_error(method, ref, payload):
+    # A detail may point to several report sequences for the same encounter.
+    # Compare with the requested parent, independent of the visit index.
+    if method == "get_order_detail":
+        field, keys, code = "report_refs", ("mrn", "case_type", "case_no"), "ORDER_REF_CASE_MISMATCH"
+    elif method == "get_pacs_study":
+        field, keys, code = "images", ("mrn", "request_no"), "PACS_REF_REQUEST_MISMATCH"
+    else:
+        return ""
+    children = payload.get(field) if isinstance(payload, dict) else None
+    if not isinstance(children, list) or any(
+        not isinstance(child, dict) or any(child.get(key) != getattr(ref, key) for key in keys)
+        for child in children
+    ):
+        return code
+    return ""
+
+
 class _Dedicated:
     """Reuse the account's verified snapshots, never its SDK or background worker."""
 
@@ -962,7 +980,7 @@ class ClinicalResources:
                                 continue
                         except (KeyError, ValueError, TypeError):
                             continue
-                    elif not complete(value, assessment):
+                    elif not complete(value, assessment) or _child_reference_error(method, ref, value):
                         continue
                     else:
                         validate_patient(value, source)
@@ -998,7 +1016,12 @@ class ClinicalResources:
             if not binary:
                 value = clean(value)
                 validate_patient(value, source)
-                if dedicated is not None and not complete(value, assessment):
+                error = _child_reference_error(method, ref, value)
+                if error and dedicated is None:
+                    raise ParseError("報告或影像參照與來源不符。", code=error)
+                # IVI checks links individually and can retain valid siblings.
+                # Keep a mixed response out of the shared cache.
+                if dedicated is not None and (error or not complete(value, assessment)):
                     assessment["complete"] = False
             return Acquisition(value, "network", timestamp(), assessment)
         def save(value, saved, assessment):

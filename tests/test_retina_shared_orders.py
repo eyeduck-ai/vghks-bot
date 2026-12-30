@@ -4,10 +4,12 @@ import tempfile
 import unittest
 from dataclasses import replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, Mock
 
+from vghks_sdk import ParseError
 from vghks_sdk.models import (
     BinaryAsset,
     OrderDetail,
@@ -148,6 +150,58 @@ class SharedOrdersTest(unittest.TestCase):
         self.orders.get_order_detail.assert_called_once_with(DETAIL)
         self.assertEqual(len(row["attachments"]), 2)
         self.assertEqual(self.store.step(MRN, key)["payload"]["report_refs"], [clean(REPORT)])
+
+    def test_shared_branch_checks_nested_references_against_parent_on_read_and_reuse(self):
+        self.work.gateway.connection.orders = self.orders
+        other_sequence = replace(REPORT, sequence_no="2")
+        cases = (
+            ("get_order_detail", "report_refs", other_sequence, replace(REPORT, case_no="OTHER"),
+             "ORDER_REF_CASE_MISMATCH"),
+            ("get_order_detail", "report_refs", other_sequence, replace(REPORT, case_type="E"),
+             "ORDER_REF_CASE_MISMATCH"),
+            ("get_pacs_study", "images", IMAGE, replace(IMAGE, request_no="OTHER"),
+             "PACS_REF_REQUEST_MISMATCH"),
+        )
+        for method, field, valid, unrelated, code in cases:
+            with self.subTest(method=method, unrelated=unrelated):
+                ref = BRANCHES[method]
+                key = method + ":" + digest(clean(ref))
+                read = getattr(self.orders, method)
+                good = replace(read.return_value, **{field: (valid,)})
+                bad = replace(good, **{field: (unrelated,)})
+                read.reset_mock()
+                read.return_value = bad
+
+                branch = partial(self.work.resources.branch, MRN, type(ref), method, clean(ref), verified_cases=[CASE])
+                previous = self.store.step(MRN, key)
+                with self.assertRaises(ParseError) as error:
+                    branch(force=True)
+                self.assertEqual(error.exception.info.code, code)
+                self.assertEqual(self.store.step(MRN, key), previous)
+                for prefix in ("", "history-asset:"):
+                    self.store.save_step(MRN, prefix + key, "report", clean(bad), self.work.username,
+                                         assessment={"complete": True})
+                read.return_value = good
+                self.assertEqual(branch().value, clean(good))
+                self.assertEqual(branch().source, "cache")
+                self.assertEqual(read.call_count, 2)
+
+    def test_ivi_keeps_valid_siblings_without_publishing_mixed_references(self):
+        self.orders.get_order_detail.return_value = replace(
+            self.orders.get_order_detail.return_value, report_refs=(replace(REPORT, case_no="OTHER"), REPORT))
+        self.orders.get_pacs_study.return_value = replace(
+            self.orders.get_pacs_study.return_value, images=(IMAGE, replace(IMAGE, request_no="OTHER")))
+        row, = collect_orders(self.patient("mixed"), [ORDER], {EXAM})
+        self.assertEqual(row["report_status"], "partial")
+        self.assertIn("ORDER_REF_CASE_MISMATCH", row["issues"])
+        self.assertIn("PACS_REF_REQUEST_MISMATCH", row["issues"])
+        self.orders.get_order_report.assert_called_once_with(REPORT)
+        self.orders.download_pacs_image.assert_called_once_with(IMAGE)
+        self.assertEqual([a["kind"] for a in row["attachments"]], ["image", "pdf"])
+        for method in ("get_order_detail", "get_pacs_study"):
+            key = method + ":" + digest(clean(BRANCHES[method]))
+            self.assertIsNone(self.store.step(MRN, key))
+            self.assertIsNone(self.store.step(MRN, "history-asset:" + key))
 
     def test_main_report_supersedes_legacy_ivi_checkpoint_but_reuses_its_valid_files(self):
         ctx = self.patient("existing")

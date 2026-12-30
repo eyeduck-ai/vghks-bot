@@ -9,10 +9,13 @@ from vghks_sdk.models import NumericHistoryFilter, to_jsonable
 
 from ..analysis_numeric import has_measurement_history, iso_day
 from ..resource_gaps import GapReport, retryable
+from ..retina_case import default_period
 from ..settings import today
+from ..tool_policy import ORDER_SCOPE
 from .archive import digest, filtered, visit_key
 from .collect import Patient, _case_payload, _eye_cases, _history
 from .orders import (
+    _row_identity,
     automatic,
     collect_orders,
     collect_soap_scans,
@@ -77,6 +80,7 @@ class ClinicPatient(Patient):
         # Rebuild references only from this authorized session. No saved URL
         # or stale visit link is used for a repair.
         seen, reports = set(), set()
+        history = False
         for (kind, token), scope in targets.items():
             if kind == "history":
                 before = len(self.issues)
@@ -102,9 +106,12 @@ class ClinicPatient(Patient):
                     self.gaps.note(kind, token)
             elif scope.get("order"):
                 reports.add(scope["order"])
-                seen.add(scope["date"])
+                if scope.get("history"):
+                    history = True
+                else:
+                    seen.add(scope["date"])
         if reports:
-            rows = scan_orders(self, self.visits, self.cases, in_range=seen.__contains__, history=False)
+            rows = scan_orders(self, self.visits, self.cases, in_range=seen.__contains__, history=history)
             selected = [row for row in rows if row["id"] in reports]
             self._reports(selected)
         self.progress(status="已補查缺漏")
@@ -133,14 +140,11 @@ class ClinicPatient(Patient):
         self.first_image = True
         self.new_coverage = None
         self.progress(visits=len(self.cases))
-        if not self.cases:
-            self.issue("visits", "eyes", "NO_EYE_OUTPATIENT")
         if mode == "repair":
             self.recent_only = self.latest_first = False
             self.gap_after, self.previous_reports = "", {}
             self.publish = None
-            if self.cases:
-                self._repair(self.repair_targets)
+            self._repair(self.repair_targets)
             return
         groups = defaultdict(list)
         for case in self.cases:
@@ -156,7 +160,8 @@ class ClinicPatient(Patient):
         def previous(keys):
             return [item for item in keys if item[0] != self.day]
 
-        covered = (coverage and coverage.get("schema") == 1 and coverage["start"] <= start
+        covered = (coverage and coverage.get("schema") == 1 and coverage.get("order_scope") == ORDER_SCOPE
+                   and coverage["start"] <= start
                    and coverage["end"] <= self.day and previous(coverage["cases"]) == previous(keys))
         self.recent_only = mode == "today" or bool(mode == "auto" and covered)
         self.latest_first = today_first
@@ -176,15 +181,23 @@ class ClinicPatient(Patient):
             # verified eye visit, including work completed after that visit.
             if self.latest_day:
                 self._latest(self.latest_day, groups[self.latest_day], recent=True)
-            elif self.cases:
-                self.issue("visits", "eyes", "NO_DATED_EYE_OUTPATIENT")
+            else:
+                if self.cases:
+                    self.issue("visits", "eyes", "NO_DATED_EYE_OUTPATIENT")
+                # The patient history is available even without an eye clinic
+                # visit. Bound manual checks by the request, automatic ones by
+                # the last completed download.
+                since = start if mode == "today" and start else default_period()["start"]
+                if covered and mode == "auto" and not today_first:
+                    since = coverage["end"]
+                self._exams(since, (), recent=True)
         if not self.recent_only:
             days = [day for day in groups if self.in_range(day)]
             if today_first:
                 # Finish the interrupted history request. Do not read the
                 # priority visit, its order index or its attachments twice.
                 self._surgery_titles()
-                self._backfill([day for day in days if day != self.latest_day], groups)
+                self._backfill([day for day in days if day != self.latest_day], groups, refresh_history=mode == "full")
             else:
                 if mode == "auto" and self.day not in groups and self.cases and self.in_range(self.day):
                     # An earlier order may be available before today's visit
@@ -195,12 +208,12 @@ class ClinicPatient(Patient):
                 else:
                     self._surgery_titles()
                     self._emit(force=True)
-                self._backfill(days[1:], groups)
+                self._backfill(days[1:], groups, refresh_history=mode == "full")
         if not self.issues and mode != "today" and start <= self.day <= end:
             # A shorter manual retry still leaves the previously verified history intact.
             reports = {key: self.seen_orders[key] for key, row in self.reports.items()
                        if row.get("report_status") == "ready" and _day(row) >= self.latest_day}
-            self.new_coverage = {"schema": 1, "start": coverage["start"] if covered else start,
+            self.new_coverage = {"schema": 1, "order_scope": ORDER_SCOPE, "start": coverage["start"] if covered else start,
                                  "end": self.day, "cases": keys, "reports": reports}
         self.progress(status="有缺漏" if self.issues else "已讀取")
 
@@ -336,7 +349,7 @@ class ClinicPatient(Patient):
                 self.issue("missing_attachment", row["id"], "NO_DOWNLOADABLE_ATTACHMENT")
             self.reports[row["id"]] = row
 
-    def _backfill(self, days, groups):
+    def _backfill(self, days, groups, *, refresh_history=False):
         # Keep the independent eye index for delayed and non-visit readings.
         self.progress(status="補齊歷年視力")
         self.payload["numeric_history"] = self.read("history", "70", lambda: _history(self))
@@ -350,19 +363,20 @@ class ClinicPatient(Patient):
             self._emit()
         # Enrich once, after the visit-level pass. The two full indexes can
         # contribute extra links and historical IVI evidence, never duplicate images.
-        rows = scan_orders(self, self.visits, self.cases, in_range=lambda _: False, prior=self.orders)
+        rows = scan_orders(self, self.visits, self.cases, in_range=lambda _: False, prior=self.orders,
+                           refresh_history=refresh_history)
         self.progress(orders=len(rows))
         self._reports(rows)
         operations = self.payload["surgery"]["records"]
         injection_days = {iso_day(r["surgery_date"]) for r in operations if r["category"] == "ivi_candidate"}
-        candidates = {o["case_no"] for o in rows if automatic(o["name"])}
+        candidates = {_row_identity(o) for o in rows if automatic(o["name"])}
         for index, case in enumerate(self.cases):
             day = case.identity[3]
             if self.in_range(day):
                 soap = self.notes[case.identity].get("soap")
                 if soap and soap["soap_structure"].get("scanned_pdf_refs"):
                     collect_soap_scans(self, case, soap)
-            elif not index or day in injection_days or case.case_no in candidates:
+            elif not index or day in injection_days or case.identity in candidates:
                 self._read_visit(case, "soap")
             self._emit()
         if any(row.get("surgery_record_available") for row in operations):

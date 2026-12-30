@@ -17,7 +17,7 @@
   const state = embedded ? parent.ToolWorkspace?.glaucomaState(account, cohort) || {} : {};
   const checked = state.checked ??= new Set();
   const views = state.views ??= new Map();
-  let config, queue, online = false, timer, loading = false, retry = false, commandSeq = 0;
+  let config, queue, online = false, timer, loading = false, retry = false, commandSeq = 0, statusDay = "";
   let people = new Map(), current = "", generation = 0, revision, course, view, trend, gallery;
   let picks, editor, exporting = false;
   let modalTicket = 0, pending = false, preferred = query.get("focus") || state.current;
@@ -186,8 +186,9 @@
     clearTimeout(timer);
     const seq = ++commandSeq;
     try {
-      const next = await api("status");
+      const day = ClinicalUI.taipeiDay(), next = await api("status");
       if (seq !== commandSeq) return;
+      statusDay = day;
       people = new Map(next.members.map(row => [row.mrn,row]));
       online = next.online && !config.read_only;
       queue = next.queue;
@@ -264,7 +265,12 @@
       filters.elements.start.value = view.start; filters.elements.end.value = view.end;
       progress(); load(true);
     }
-    if (prioritize && online && mrn && queue.pending.includes(mrn)) command("prioritize",mrn);
+    if (prioritize && online && mrn && queue.state !== "paused") {
+      const day = ClinicalUI.taipeiDay(), member = people.get(mrn);
+      if (queue.pending.includes(mrn)) command("prioritize",mrn);
+      else if (day !== config.today && member && !member.cache_cleared && !member.active_run_id &&
+               (statusDay !== day || !member.ready && !member.attempted)) command("selected",mrn);
+    }
     if (prioritize && compact.matches) collapse(true);
   }
   async function load(first=false) {
@@ -347,8 +353,8 @@
       $("#g-filter").focus();
     }
   });
-  function monthsBefore(count) {
-    const date = new Date(config.today), day = date.getUTCDate();
+  function monthsBefore(count, today) {
+    const date = new Date(today), day = date.getUTCDate();
     date.setUTCMonth(date.getUTCMonth()-count+1,0);
     date.setUTCDate(Math.min(day,date.getUTCDate()));
     return date.toISOString().slice(0,10);
@@ -369,7 +375,10 @@
   filters.onsubmit = event => {event.preventDefault(); applyRange();};
   filters.elements.start.onchange = filters.elements.end.onchange = applyRange;
   $("#g-reset").onclick = $("#g-limited button").onclick = () => setRange("","");
-  $("#g-recent").onclick = () => setRange(monthsBefore(18),config.today);
+  $("#g-recent").onclick = () => {
+    const today = ClinicalUI.taipeiDay();
+    setRange(monthsBefore(18,today),today);
+  };
   $("#g-dates").onclick = () => {
     settings(false);
     openSource("顯示日期");
@@ -503,7 +512,8 @@
     limited.hidden = !view.start && !view.end;
     limited.querySelector("span").textContent = "已篩選 "+(view.start||"最早")+" 至 "+(view.end||"最新");
     $("#g-reset").setAttribute("aria-pressed",String(limited.hidden));
-    $("#g-recent").setAttribute("aria-pressed",String(view.start===monthsBefore(18) && view.end===config.today));
+    const today = ClinicalUI.taipeiDay();
+    $("#g-recent").setAttribute("aria-pressed",String(view.start===monthsBefore(18,today) && view.end===today));
     $("#g-sort").textContent = view.ascending ? "舊到新" : "新到舊";
     $("#g-kinds").hidden = timeline.hidden = chart;
     graph.hidden = !chart;
@@ -849,7 +859,7 @@
     const valid = ()=>source.open && ticket===modalTicket && mrn===current && people.has(mrn) &&
       snapshot===course && (!embedded || window.frameElement?.isConnected);
     editor = GlaucomaEvents.editor(body,{
-      item,course,today:config.today,drafts:view.eventDrafts,
+      item,course,today:ClinicalUI.taipeiDay(),drafts:view.eventDrafts,
       close:()=>source.close(),
       async submit(change,version) {
         if (!valid()) throw new Error("病人或病程已切換，請重新核對。");
@@ -1021,9 +1031,10 @@
   let months;
   function preset(count) {
     months = count;
-    from.max = to.max = config.today;
-    from.value = count ? monthsBefore(count) : "";
-    to.value = count ? config.today : "";
+    const today = ClinicalUI.taipeiDay();
+    from.max = to.max = today;
+    from.value = count ? monthsBefore(count,today) : "";
+    to.value = count ? today : "";
     from.disabled = to.disabled = !count;
     $("#r-range-warning").hidden = !!count;
     $("#r-range-error").textContent = "";

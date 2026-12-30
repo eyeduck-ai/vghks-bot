@@ -2,6 +2,36 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+
+from .settings import TAIPEI, timestamp
+
+# Earlier eye-only coverage did not include the patient's full order history.
+ORDER_SCOPE = "patient_history"
+
+
+def covers_period(marker, period):
+    """An empty bound on an explicit history request means no limit."""
+    return (marker.get("order_scope") == ORDER_SCOPE and marker["requested_start"] <= period["start"]
+            and (marker["requested_end"] or period["end"]) >= period["end"])
+
+
+def checked_today(saved, *, now=None):
+    """Daily batch admission, independent of the freshness of individual SDK reads."""
+    def local(value):
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value, TAIPEI)
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            raise ValueError
+        return parsed.astimezone(TAIPEI)
+
+    try:
+        checked = local(saved)
+        current = local(timestamp() if now is None else now)
+        return checked.date() == current.date() and checked <= current
+    except (ValueError, TypeError, OverflowError, OSError):
+        return False
 
 
 @dataclass(frozen=True)

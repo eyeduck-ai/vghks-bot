@@ -203,6 +203,13 @@ class AnalysisStore:
             return {**dict(row), "payload": json.loads(row["payload"]), "assessment": json.loads(row["assessment"])}
         return None
 
+    def step_times(self, mrn, keys):
+        """Read freshness without loading historical numeric tables and orders."""
+        with self.library.connect() as db:
+            return dict(db.execute("SELECT key,saved_at FROM analysis_step_metadata "
+                                   "WHERE mrn=? AND key IN (SELECT value FROM json_each(?))",
+                                   (mrn, encoded(keys))))
+
     def steps_for(self, mrn, keys):
         """Read only the requested keys, preserving the cohort status snapshot."""
         keys = list(dict.fromkeys(keys))

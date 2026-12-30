@@ -22,14 +22,14 @@ const $ = selector => {
 };
 const deferred = () => {let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 const calls = [], updates = [], surgeryFocus = [], posted = [];
-let respond, pending = 0;
+let respond, pending = 0, day="2026-02-01";
 const context = {
   $, $$:()=>[], el:(tag,text,className)=>{const node=new Node();node.tagName=tag.toUpperCase();node.textContent=text;node.className=className||"";return node;}, button:(text,run)=>{const node=new Node();node.click=run;return node;}, embeddedAccount:"b".repeat(32),
   currentCohort:{id:"a".repeat(32),members:[{mrn:"TEST001",account_id:"b".repeat(32)},{mrn:"TEST002",account_id:"b".repeat(32)}]},
-  config:{read_only:false}, sharedStatus:null, performance, location:{origin:"http://synthetic.invalid"}, resultRequest:0,
+  config:{read_only:false}, sharedStatus:null, workspaceVisible:true, performance, location:{origin:"http://synthetic.invalid"}, resultRequest:0,
   document:{createComment:()=>new Node(),activeElement:null,addEventListener(){}},
-  window:{addEventListener:(name,callback)=>messages.set(name,[...(messages.get(name)||[]),callback]),CataractNumeric:{exams:[]}},
-  ClinicalUI:{mrnBadge:()=>new Node(),ageBadge:()=>new Node(),patientAge:()=>"未提供",pacsControl:()=>new Node()},
+  window:{addEventListener:(name,callback)=>messages.set(name,[...(messages.get(name)||[]),callback]),CataractNumeric:{exams:[]},FileCompare:{context(){}}},
+  ClinicalUI:{taipeiDay:()=>day,mrnBadge:()=>new Node(),ageBadge:()=>new Node(),patientAge:()=>"未提供",pacsControl:()=>new Node()},
   JobProgress:{pending:()=>{pending++;return {remove(){pending--;}};}},
   loadAnalysisResult:async options=>updates.push(options), notify(){}, action:run=>run(),
   focusSurgeryPatient:mrn=>surgeryFocus.push(mrn),
@@ -64,6 +64,43 @@ async function main() {
   await patientButton("TEST002").click();
   assert.equal(calls.filter(call=>call.path==="cataract/queue").length,0,"switching a completed patient sent prioritize");
   $("#analysisPatient").value="TEST001";updates.length=0;
+
+  const resume=(recheck=true)=>Promise.all(messages.get("message").map(cb=>cb({
+    origin:context.location.origin,source:context.parent,data:{type:"bot:workspace-resumed",
+      account:context.embeddedAccount,cohort:context.currentCohort.id,recheck}})));
+  const enqueued=()=>calls.filter(call=>call.path==="cataract/queue").map(c=>[c.values.action,c.values.mrn]);
+  let phase="completed";
+  respond=async path=>path==="cataract/status"?{
+    members:summary().members.map(item=>({...item,ready:false,attempted:false})),
+    queue:{state:phase,pending:[]}}:{};
+  await resume();
+  assert.deepEqual(enqueued(),[],"returning the same day queued the entire list");
+  day="2026-02-02";
+  await resume(false);
+  assert.deepEqual(enqueued(),[],"restoring for a handoff scheduled the previous list");
+  await resume();
+  assert.deepEqual(enqueued(),[["start","TEST001"]]);
+  respond=async()=>summary();
+  await ui.refreshStatus({force:true});await ui.autoStart({selectedOnly:true});
+  day="2026-02-03";
+  respond=async path=>path==="cataract/status"?{
+    members:summary().members.map(item=>({...item,ready:false,attempted:false})),
+    queue:{state:phase,pending:[]}}:{};
+  await resume();
+  assert.deepEqual(enqueued(),[["start","TEST001"],["selected","TEST001"]]);
+  phase="paused";day="2026-02-04";await resume();
+  phase="completed";day="2026-02-05";context.sharedStatus={online:false};await resume();
+  context.sharedStatus=null;context.config.read_only=true;await resume();
+  context.config.read_only=false;
+  assert.equal(enqueued().length,2,"paused, offline or read-only re-entry queued work");
+  context.workspaceVisible=false;await resume();
+  context.workspaceVisible=true;
+  assert.equal(enqueued().length,2,"hidden frame queued work");
+  await patientButton("TEST002").click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(enqueued().at(-1),["selected","TEST002"]);
+  $("#analysisPatient").value="TEST001";
+  updates.length=0;
 
   respond=async()=>({members:[{mrn:"TEST001",ready:true,data_revision:"r2"},{mrn:"TEST002",ready:true,data_revision:"r1"}],queue:{state:"completed",pending:[]}});
   await ui.refreshStatus({force:true});

@@ -181,6 +181,12 @@ def _parse_order_source(source, *, mrn, case, contexts, allow_partial):
     return OrderIndex(output, issues=issues)
 
 
+def direct_order_key(request_no, paths):
+    """Distinguish same-day orders without an encounter or sequence number."""
+    files = tuple(sorted(set(paths)))
+    return (request_no or "", files) if request_no or files else ()
+
+
 def parse_order_index(html_text, *, mrn, case=None, verified_cases=(), allow_partial=False):
     contexts = {(item.mrn, item.case_type, item.case_no) for item in verified_cases if item.patient_mrn == mrn}
     output, seen, issues = [], set(), []
@@ -199,8 +205,12 @@ def parse_order_index(html_text, *, mrn, case=None, verified_cases=(), allow_par
             continue
         issues.extend(orders.issues)
         for order in orders:
-            if order.name and order.identity not in seen:
-                seen.add(order.identity)
+            key = order.identity
+            if not order.case_no:
+                key += direct_order_key(order.pacs_ref.request_no if order.pacs_ref else "",
+                                        (ref.file_path for ref in order.pdf_refs))
+            if order.name and key not in seen:
+                seen.add(key)
                 output.append(order)
     return OrderIndex(sorted(output, key=_order_sort_key, reverse=True), issues=issues)
 

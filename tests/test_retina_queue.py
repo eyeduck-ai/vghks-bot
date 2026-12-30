@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from time import time
@@ -19,7 +19,7 @@ from vghks_bot.retina_download.portal import SkipPatient
 from vghks_bot.retina_queue import Batch, Item
 from vghks_bot.retina_workbench import RetinaWorkbench
 from vghks_bot.selftest_bot import BotSyntheticSDK
-from vghks_bot.settings import Settings, timestamp, today
+from vghks_bot.settings import TAIPEI, Settings, timestamp, today
 
 A, B, C = ("900001", "900002", "900003")
 COHORT, OTHER = "a" * 32, "b" * 32
@@ -81,6 +81,12 @@ class IntakeTests(unittest.TestCase):
 
     def completed_publications(self):
         return [c.args[0]["mrn"] for c in self.saved.call_args_list if not c.kwargs.get("partial")]
+
+    def expire(self, *mrns):
+        batch = self.tool.queue.batches[COHORT]
+        for mrn in mrns:
+            batch.items[mrn].checked_at -= 86400
+            self.tool.queue._save(batch, mrn)
 
     def hold_first(self):
         def delay(ref):
@@ -304,9 +310,7 @@ class IntakeTests(unittest.TestCase):
         self.wait()
         self.visits.reset_mock()
         self.image.reset_mock()
-        batch = self.tool.queue.batches[COHORT]
-        batch.items[B].checked_at -= 65
-        batch.items[C].checked_at -= 65
+        self.expire(B, C)
         later = (today() - timedelta(days=1)).isoformat()
         def updated(case):
             rows = demo._orders(case)
@@ -339,7 +343,7 @@ class IntakeTests(unittest.TestCase):
         self.cmd("pause")
         self.visits.reset_mock()
         self.tool = RetinaWorkbench(self.tool.library.folder, self.work)
-        with patch("vghks_bot.retina_queue.time", return_value=time() + 65):
+        with patch("vghks_bot.retina_queue.time", return_value=time() + 86400):
             state = self.cmd("start")
             self.assertTrue(state["queue"]["paused"])
             self.assertFalse(state["active"])
@@ -354,7 +358,7 @@ class IntakeTests(unittest.TestCase):
         self.group(OTHER, [A, B])
         self.cmd("start")
         self.wait()
-        self.tool.queue.batches[COHORT].items[B].checked_at -= 65
+        self.expire(B)
         self.visits.reset_mock()
         self.saved.reset_mock()
         def block(mrn):
@@ -371,6 +375,81 @@ class IntakeTests(unittest.TestCase):
         self.visits.assert_called_once_with(B)
         self.assertEqual(self.completed_publications(), [B])
         self.assertFalse(self.cmd("start", cohort=OTHER)["active"])
+
+    def test_same_day_addition_reuses_completed_members_across_restart_and_manual_updates(self):
+        self.group(COHORT, [A, B])
+        self.group(OTHER, [A, B, C])
+        morning = datetime(2025, 7, 1, 8, tzinfo=TAIPEI).timestamp()
+        with patch("vghks_bot.retina_queue.time", return_value=morning):
+            self.cmd("start")
+            self.wait()
+        self.visits.reset_mock()
+        self.image.reset_mock()
+        self.tool = RetinaWorkbench(self.tool.library.folder, self.work)
+        with patch("vghks_bot.retina_queue.time", return_value=morning + 3600):
+            self.cmd("start", cohort=OTHER)
+            self.assertEqual(self.wait(OTHER)["done"], 3)
+            self.visits.assert_called_once_with(C)
+            self.assertEqual(self.image.call_count, 12)
+            self.visits.reset_mock()
+            self.assertFalse(self.cmd("select", A, cohort=OTHER)["active"])
+            self.cmd("pause", cohort=OTHER)
+            self.assertFalse(self.cmd("resume", cohort=OTHER)["active"])
+            self.visits.assert_not_called()
+            self.cmd("today", A, cohort=OTHER)
+            self.wait(OTHER)
+            self.visits.assert_called_once_with(A)
+            self.visits.reset_mock()
+            self.assertFalse(self.cmd("start")["active"])
+            self.assertEqual(self.tool.queue.batches[COHORT].items[A].checked_at, morning + 3600)
+            self.refresh(B, "", "")
+            self.wait()
+            self.visits.assert_called_once_with(B)
+            self.assertFalse(self.cmd("start", cohort=OTHER)["active"])
+            self.visits.assert_called_once_with(B)
+
+    def test_old_order_scope_or_missing_chart_cannot_suppress_intake(self):
+        self.group(COHORT, [A, B])
+        self.group(OTHER, [A, B])
+        self.cmd("start")
+        self.wait()
+        batch = self.tool.queue.batches[COHORT]
+        batch.items[A].order_scope = ""
+        self.tool.queue._save(batch, A)
+        with self.tool.library.db(write=True) as db:
+            db.execute("DELETE FROM subjects WHERE mrn=?", (B,))
+        self.visits.reset_mock()
+        self.cmd("start", cohort=OTHER)
+        self.wait(OTHER)
+        self.assertEqual([c.args[0] for c in self.visits.call_args_list], [A, B])
+
+    def test_selection_over_midnight_checks_only_that_patient_once_then_resume_checks_rest(self):
+        self.group(COHORT, [A, B])
+        midnight = datetime(2025, 7, 2, tzinfo=TAIPEI).timestamp()
+        with patch("vghks_bot.retina_queue.time", return_value=midnight - 10):
+            self.cmd("start")
+            self.wait()
+        self.visits.reset_mock()
+        with (patch("vghks_bot.retina_queue.time", return_value=midnight + 10),
+              patch("vghks_bot.retina_queue.default_period",
+                    return_value={"start": "2024-01-02", "end": "2025-07-02"})):
+            self.cmd("select", B)
+            self.wait()
+            self.assertFalse(self.cmd("select", B)["active"])
+            self.visits.assert_called_once_with(B)
+            self.cmd("pause")
+            self.cmd("resume")
+            self.wait()
+            self.assertEqual([c.args[0] for c in self.visits.call_args_list], [B, A])
+            self.assertFalse(self.cmd("start")["active"])
+
+    def test_manual_shortcut_or_disjoint_ranges_do_not_establish_full_coverage(self):
+        default = ("2024-01-01", "2025-07-01")
+        for item in (Item(default, mode="today", state="done"),
+                     Item(("2025-07-01", "2025-07-01"), mode="full", state="done",
+                          extra_periods=(("2024-01-01", "2025-05-31"),))):
+            item.record_check(default[1], item.state)
+            self.assertFalse(item.fresh(time(), default))
 
     def test_expired_partial_all_history_rechecks_only_latest_and_keeps_incomplete_status(self):
         self.group(COHORT, [A])

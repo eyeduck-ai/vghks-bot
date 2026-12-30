@@ -34,6 +34,7 @@ from vghks_sdk.parsing.assets import parse_binary_asset
 from ..analysis_numeric import iso_day
 from ..sdk_orders import pdf_reference
 from ..settings import today
+from ..tool_policy import ORDER_SCOPE
 from . import shared_orders
 from .archive import digest, visit_key
 
@@ -45,10 +46,11 @@ _IVI = re.compile(
     r"|vabysmo|faricimab|eylea|aflibercept|lucentis|ranibizumab|ozurdex)(?![a-z])"
     r"|玻璃體腔?內?(?:藥物)?(?:注射|植入)"
 )
+_EYE_SURGERY = re.compile(
+    r"眼科手術|玻璃體切除|鞏膜扣壓|\b(?:vitrectomy|phacoemulsification|scleral buckling)\b"
+)
 _SURGERY = re.compile(
-    r"手術(?:紀錄|記錄|報告)|眼科手術|玻璃體切除|鞏膜扣壓"
-    r"|\b(?:(?:op|operative|operation|surgical|surgery) (?:notes?|records?|reports?)"
-    r"|vitrectomy|phacoemulsification|scleral buckling)\b"
+    r"手術(?:紀錄|記錄|報告)|\b(?:op|operative|operation|surgical|surgery) (?:notes?|records?|reports?)\b"
 )
 _TECHNICAL = re.compile(
     r"^(?:password|passwd|username|user_id|cookie|authorization|hid|ssid|keyone|keytwo|"
@@ -68,7 +70,14 @@ def default_selected(name: str) -> bool:
 
 def automatic(name: str) -> bool:
     label = selection_key(name)
-    return bool(_IVI.search(label) or _SURGERY.search(label))
+    return bool(_IVI.search(label) or _EYE_SURGERY.search(label) or _SURGERY.search(label))
+
+
+def _patient_exam(name):
+    # A generic surgical report still requires eye provenance. Retinal exams
+    # and IVI orders identify their own specialty in a patient history.
+    label = selection_key(name)
+    return bool(_DEFAULT.search(label) or _IVI.search(label) or _EYE_SURGERY.search(label))
 
 
 def attachment_key(ref) -> str:
@@ -98,6 +107,8 @@ def _attachment_owners(groups):
     """An independent case-level attachment can identify a history row with no case number."""
     owners = {}
     for row in groups.values():
+        if row["case_type"] != "O" or not row["case_no"]:
+            continue
         owner = (row["id"], row["case_no"], selection_key(row["name"]), row["order_date"])
         for kind in ("pdf", "study"):
             for ref in row["_links"][kind]:
@@ -118,7 +129,7 @@ def _match_attachment(item, owners):
     return None
 
 
-def _index(fetch, source, contexts, eye_ids, case=None, owners=None):
+def _index(fetch, source, contexts, eye_ids, case=None, owners=None, *, mrn):
     result = fetch()
     if not isinstance(result, list):
         raise ValueError("ORDER_INDEX_INVALID")
@@ -142,12 +153,12 @@ def _index(fetch, source, contexts, eye_ids, case=None, owners=None):
                 if match:
                     matched_id, item = match
             matches = contexts.get(_context(item), {})
-            if len(matches) != 1:
+            visit = next(iter(matches.values())) if len(matches) == 1 else None
+            if visit is None and item.mrn != mrn:
                 if automatic(item.name) or default_selected(item.name):
                     issues.append("ORDER_CASE_UNVERIFIED")
                 continue
-            visit = next(iter(matches.values()))
-            if visit.identity not in eye_ids and not _IVI.search(selection_key(item.name)):
+            if (not visit or visit.identity not in eye_ids) and not _patient_exam(item.name):
                 continue
         if any(ref and _context(ref) != _context(item)
                for ref in (item.detail_ref, item.report_ref)):
@@ -161,13 +172,15 @@ def _index(fetch, source, contexts, eye_ids, case=None, owners=None):
         sequence = nav.sequence_no if nav else ""
         # Without a sequence number, distinct PACS studies on the same day
         # must not collapse into one order.
-        key = matched_id or digest([visit.identity, sequence or links,
+        # A patient-scoped history row need not have a corresponding visit.
+        # Preserve the SDK's own identifiers and never fabricate a visit date.
+        identity = visit.identity if visit else (*_context(item), "", "")
+        key = matched_id or digest([identity, sequence or links,
                                     selection_key(item.name), item.order_date])
         rows.append({
-            "id": key, "mrn": visit.patient_mrn, "source_mrn": visit.mrn,
-            "case_type": visit.case_type, "case_no": visit.case_no,
-            "visit_date": visit.visit_date.isoformat() if visit.visit_date else "",
-            "section_code": visit.section_code, "sequence_no": sequence,
+            "id": key, "mrn": mrn, "source_mrn": identity[0],
+            "case_type": identity[1], "case_no": identity[2],
+            "visit_date": identity[3], "section_code": identity[4], "sequence_no": sequence,
             "name": item.name, "order_date": item.order_date, "execution_date": item.execution_date,
             "status": item.status, "fee_code": item.report_ref.fee_code if item.report_ref else "",
             "sources": [source], "_links": links,
@@ -207,7 +220,7 @@ def _row_identity(row):
 
 
 def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=True,
-                refresh_day="", refresh_end="", visit_day="", prior=()) -> list[dict]:
+                refresh_day="", refresh_end="", visit_day="", prior=(), refresh_history=False) -> list[dict]:
     """Read case indexes in stages. A live refresh bypasses index caches.
 
     Supply all eye cases for cross-visit execution matching. A final history pass
@@ -239,8 +252,10 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
             ctx.issue("order_index", "prior", "ORDER_PATIENT_MISMATCH")
             continue
         identity = _row_identity(row)
-        if (identity not in contexts.get(identity[:3], {}) or
-                identity not in eyes and not _IVI.search(selection_key(row["name"]))):
+        history_only = (identity[0] == ctx.mrn and identity[3:] == ("", "")
+                        and set(row["sources"]) <= {"*", "OR"})
+        if ((identity not in contexts.get(identity[:3], {}) and not history_only)
+                or identity not in eyes and not _patient_exam(row["name"])):
             ctx.issue("order_index", "prior", "ORDER_CASE_UNVERIFIED")
             continue
         _merge(groups, deepcopy(row), keep_status=True)
@@ -261,17 +276,16 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
         options = {}
         if shared_scope is not None:
             operation = partial(shared_index, shared_scope, operation, source, case,
-                                refresh_day=refresh_day, refresh_end=refresh_end)
+                                refresh_day=refresh_day, refresh_end=refresh_end, refresh_history=refresh_history)
             options["shared"] = True
-        index = partial(_index, operation, source, contexts, eyes, case, owners)
+        index = partial(_index, operation, source, contexts, eyes, case, owners, mrn=ctx.mrn)
         data = ctx.read(kind, key, index, **options)
         if data is None:
             return
         for code in data["issues"]:
             ctx.issue(kind, key, code)
         for row in data["rows"]:
-            if refresh_day and (_row_identity(row) not in eyes or
-                                not refresh_day <= (_order_day(row) or "") <= refresh_end):
+            if refresh_day and not refresh_day <= (_order_day(row) or "") <= refresh_end:
                 continue
             _merge(groups, row, keep_status=row["id"] in refreshed_ids)
 
@@ -280,9 +294,9 @@ def scan_orders(ctx, visits, eye_cases, *, in_range=lambda day: True, history=Tr
             continue
         read("case_orders", visit_key(case), "case",
              partial(ctx.sdk.orders.get_case_orders, case), case)
-    if history and verified and (not refresh_day or refresh_end == current_day):
+    if history and (not refresh_day or refresh_end == current_day):
         owners = _attachment_owners(groups)
-        scope = digest([sorted(c.identity for c in verified), sorted(eyes), owners])
+        scope = digest([ORDER_SCOPE, sorted(c.identity for c in verified), sorted(eyes), owners])
         # The SDK's order_date is a local filter on the prescription date.
         # Bound the server request instead, retaining older orders executed since
         # the visit. Ask once for the inclusive period, within the SDK limit.
@@ -487,7 +501,8 @@ def collect_orders(ctx, orders, selected, *, refresh_day="", refresh_end="", unc
                    and refresh_day <= (_order_day(order) or "") <= (refresh_end or refresh_day))
         day_reads = refreshed if refresh else None
         if hasattr(ctx, "observe_read"):
-            ctx.report_target = {"order": order["id"], "date": order["visit_date"]}
+            ctx.report_target = {"order": order["id"], "date": order["visit_date"],
+                                 "history": "case" not in order["sources"]}
         try:
             output.append(_collect(ctx, order, names, day_reads))
         finally:

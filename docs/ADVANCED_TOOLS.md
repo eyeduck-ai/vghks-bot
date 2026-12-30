@@ -26,7 +26,7 @@
 | 專用分析 | 以 `/tools?module=retina` 為例，在 `bot_server.py` 掛載專用頁。為頁面登錄靜態檔及帳號範圍 API，確認 `server.py` 與 EXE 封裝都能取得資源。 |
 | 跨工具轉送 | 前端更新 `static/review-handoff.js` 的目標與 `receiveAnalysis`。後端核對 `HANDOFF_TOOLS`、`Review.handoff`、`cohort`、`remove_handoff`。同時驗證送入和送出。 |
 
-**只登錄模組仍可能沒有資料。** 目前 `PatientCollector.run` 在有醫囑關鍵字時才進入 `examinations`。純數值工具需明確接入數值讀取，驗證沒有額外醫囑請求。白內障與青光眼都限定眼科範圍，但查詢的就診類型、數值來源與 SOAP 需求各異。擴充工具時依實際資料需求設定條件。
+**只登錄模組仍可能沒有資料。** 目前 `PatientCollector.run` 在有醫囑關鍵字時才進入 `examinations`。純數值工具需明確接入數值讀取，驗證沒有額外醫囑請求。白內障、青光眼和 IVI 從病人歷年醫囑辨識各自的檢查。單次數值、SOAP 的就診條件另行判定。擴充工具時依實際資料需求設定條件。
 
 ## 資料共用
 
@@ -42,6 +42,10 @@
 | 影像辨識 | `ImageAnalysis`、`Processor.identity` | 依內容雜湊、處理器版本、頁面與適用範圍重算。分開保存原始資料、候選與人工值，失敗或未執行保留未知。 |
 
 主程式 IVI 與青光眼分析依時間由新到舊查單次數值。`analysis_numeric.has_measurement_history` 只採表內可確認日期與眼別的非空值。視力（VA、VAcC）須有至少兩個量測日且包含較早日期，青光眼另需眼壓（含複測）符合相同條件，才停止後續單次數值查詢。未量測的門診日不視為缺頁。這項判斷只節省本次讀取，不保證表格完整。只在實際查詢的就診下保存原表，不代填舊門診快取、改寫解析狀態或省略 SOAP。IVI 保留眼科歷年索引、近期補查及指定缺漏修補。
+
+歷年醫囑以 SDK 查詢的病人為範圍。就診清單成功回傳空集合仍可查詢。不以開立科別、就診類型或眼科門診是否存在篩除相關項目。舊病歷號須核對已授權的就診，單次醫囑和導覽連結仍須核對就診識別。沒有就診號和序號的直接附件以 PACS 申請號與 PDF 路徑區分。索引部分解析成功時可顯示已核對項目，逐次補查眼科門診仍無法證明全科歷年醫囑已齊。
+
+批次重用依 `tool_policy.checked_today` 判斷台灣日期，另核對帳號、病人、工具、完整性和涵蓋期間。醫囑以 `ORDER_SCOPE` 區分舊版眼科就診範圍。重開與追加時沿用同日已完成的結果，單人手動更新仍會重查指定範圍。進度與範圍都不能替代授權。操作見[追加病人和更新資料](USER_GUIDE.md#追加病人和更新資料)。
 
 白內障清單從 `analysis_step_metadata` 判定就緒，輪詢不載入數值表全文。共用快取仍保留來源的 `parsing_issues` 及嚴格的重用限制。歷年數值因表頭跨欄而標為未完成時，僅在 SDK 確認資料可用、`issues` 為空陣列，且 `warnings` 全部是已核對的 `NUMERIC_HEADER_SPAN_MISMATCH` 時放行。相同代碼出現在 `issues` 仍是缺漏。另核對單次數值、眼科 SOAP、醫囑索引與報告附件。最新單人任務可接續時才提供續跑識別碼。
 
@@ -122,9 +126,9 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 - `GlaucomaTrend.withDifferences` 只在同一份報告、附件、頁碼及 RNFL 項目內配對。兩眼各有一筆才計算 OD−OS。差值隨核對值重算，不另存為 OCR 讀值，禁止用同日跨頁或跨附件資料補足。
 - `glaucoma_capture.py` 依來源報告、附件雜湊、版本與類別重用結果。處理前重驗病人、執行日、附件歸屬與內容。推論時不占用資料庫交易，寫入前重驗清單、來源、清除與核對版次。帳號資料庫的 `analysis_steps` 分開存放原始讀值和逐頁修訂，清空整頁也保留修訂。OCT、VF 分開標記辨識版本。逐頁保存核對涵蓋的欄位，升版新加入的 RNFL 分區與 Fovea 仍須核對，舊有修訂與已清空欄位保持原狀。
 
-- `analysis_fetch.PatientCollector` 按眼科門診核對身分。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
+- `analysis_fetch.PatientCollector` 分別核對歷年醫囑的病人及單次讀取的眼科門診。使用共用就診清單、單次數值、完整 SOAP 和醫囑索引，缺藥囑結構時才補查原病歷。影像以執行日呈現。更新近期報告只補缺少的附件，更新失敗保留相同執行時間的已存圖並標出未齊。
 - `glaucoma.py` 以帳號、清單、病人和就診重建本機病程。文件讀取再驗證報告與附件關聯。OCT、VF、Color、Pachometry 各用單欄，同日 VF 依報告分卡，卡內依附件翻頁。無 Pachometry 時不預留空欄。眼別篩選限量測、處方及處置，不推論影像眼別。
-- 從已核對的眼科門診醫囑提取已執行且有實際日期的 Iridotomy。以共用的 `ClinicalResources.surgery_index` 取得 PRQ 手術清單，用手術日、手術名稱或標題辨識 Trabeculectomy。青光眼分析不需另抓手術 PDF。IVI 專屬連線和一般帳號讀取共用索引，背景作業仍由原佇列調度。
+- 從已核對的病人歷年醫囑提取已執行且有實際日期的 Iridotomy。以共用的 `ClinicalResources.surgery_index` 取得 PRQ 手術清單，用手術日、手術名稱或標題辨識 Trabeculectomy。青光眼分析不需另抓手術 PDF。IVI 專屬連線和一般帳號讀取共用索引，背景作業仍由原佇列調度。
 - `glaucoma_manual.py` 僅編修手動紀錄。主程式以帳號資料庫的 `bot_documents` 保存 `glaucoma_manual`，以病歷號跨清單重用。寫入交易內重驗病人和清單資格，檢查資料庫、帳號、清單本身的修訂、病人、清除與手動版次。背景佇列另存進度不會使表單失效。唯讀模式不接受寫入。顯示時才合併來源，手動項目各自勾選，研討報告不帶備註，預設隱藏自填品名和手術名稱。
 - `glaucoma_drugs.py` 只處理結構化藥囑，慢箋依 `chronic_period_index` 連回該列的期間。每列僅產生一筆處方，`mechanisms` 與 `ingredients` 按位置配對。複方可由任一成分篩出，不展開成兩筆事件。口服 Acetazolamide 同時核對藥名與途徑，不填眼別。高滲透壓藥物按高榮英文藥名一、中文品名及代碼辨識，名稱、代碼與已知途徑衝突時略過。Isobide 內用液只用有劑型的品名或對應代碼，以免混入近同名錠劑。這類藥物不分眼，Mannitol 不依相鄰日期推論連續用藥。就診、量測、報告和處方分別保留各自的日期。操作及品項見[依藥物機轉看處方](USER_GUIDE.md#依藥物機轉看處方)。
 - 慢箋期數保留明印與 SDK 推估的差異，雙倍包裝不能從單次用量猜測。同次同品同眼的明確補開另記期間，原始列全部保留。時間軸只列開立當日，趨勢圖僅在繪圖時連接同品同途徑且眼別明確或口服、重疊或相隔至多七天的已知期間。各次來源的點選範圍、實際處方起迄與當日涵蓋判斷獨立。
@@ -138,6 +142,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 | 情境 | 預期結果 | 參照 |
 | --- | --- | --- |
+| 急診、住院、無對應就診及舊病歷號 | 納入各工具指定項目，阻擋不符病人或就診的連結，保留同日不同附件。 | `test_cataract_order_scope.py`、`test_glaucoma.py`、`test_retina_orders.py` |
+| 同日追加、重開、跨日及手動更新 | 完成者無重複批次讀取，未完成或未涵蓋的範圍仍可補查。單人更新不重啟全批。 | `test_cataract_queue.py`、`test_glaucoma_queue.py`、`test_retina_queue.py`、`test_review_incremental.py` |
 | 病歷檢閱與進階工具雙向轉送，間隔超過 60 秒 | 已驗證的完整歷史 SOAP 與單次數值各新增 **0 次**院內讀取。允許身分及近期索引查詢。 | `test_retina_shared.py`、`test_order_index_reuse.py` |
 | 同資源多讀者、跨日補執行、照片更版 | 相同範圍可重用，不同帳號互不混用。缺一張只補該張，下載中斷仍保留可讀照片。 | `test_resource_policy.py`、`test_retina_projection.py` |
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |

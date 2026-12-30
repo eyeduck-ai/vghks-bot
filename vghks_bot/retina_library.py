@@ -288,6 +288,20 @@ class RetinaLibrary:
                     "SELECT mrn,progress FROM intake_rows WHERE cohort=?", (cohort,))}
             return snapshot
 
+    def intake_results(self, day, mrns):
+        """Latest check across today's lists, restricted to current members with a local chart."""
+        with self.db() as db:
+            if db is None or not db.execute("PRAGMA table_info(intake_rows)").fetchone():
+                return {}
+            # SQLite ties the ungrouped progress column to the row with MAX.
+            rows = db.execute("""
+                SELECT r.mrn,r.progress,MAX(json_extract(r.progress,'$.checked_at'))
+                FROM intake i JOIN intake_rows r ON r.cohort=i.cohort JOIN subjects s ON s.mrn=r.mrn
+                WHERE i.day=? AND r.mrn IN (SELECT value FROM json_each(?))
+                  AND json_extract(r.progress,'$.state') IN ('done','partial')
+                GROUP BY r.mrn""", (day, json.dumps(list(mrns))))
+            return {mrn: json.loads(progress) for mrn, progress, _ in rows}
+
     def save_intake(self, cohort, day, progress, *, changes=None):
         with self.db(write=True) as db:
             db.execute("DELETE FROM intake_rows WHERE cohort IN (SELECT cohort FROM intake WHERE day < ?)", (day,))
@@ -440,6 +454,9 @@ class RetinaLibrary:
         else:
             db.execute("DELETE FROM subject_state WHERE mrn=?", (mrn,))
             db.execute("DELETE FROM resource_gaps WHERE mrn=?", (mrn,))
+            # A replacement ZIP cannot inherit the preceding live chart's checks.
+            db.execute("DELETE FROM intake_rows WHERE mrn=? AND json_extract(progress,'$.state') IN ('done','partial')",
+                       (mrn,))
         if data is None:
             events = update_events(db, patient, saved)
             data = project(patient, previous=old if merge else None, saved=saved, events=events)

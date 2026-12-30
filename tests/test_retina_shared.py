@@ -113,7 +113,7 @@ class LiveReuseTests(unittest.TestCase):
         self.assertIsNone(other.resources.cached_numeric(other, self.mrn, self.follow))
         self.assertIsNone(other.analysis.store.step(self.mrn, case_key_main))
 
-    def test_repeat_and_date_expansion_only_read_new_resources(self):
+    def test_manual_range_rechecks_order_history_but_only_downloads_new_resources(self):
         day = self.follow.visit_date.isoformat()
         self.refresh((day, day))
         self.assertEqual(self.sdk.orders.download_pacs_image.call_count, 6)
@@ -121,16 +121,17 @@ class LiveReuseTests(unittest.TestCase):
         self.assertEqual(self.sdk.orders.download_pacs_image.call_count, 12)
         self.assertEqual(self.sdk.records.get_soap.call_count, 2)
         self.assertEqual(self.sdk.records.get_numeric_report.call_count, 2)
-        self.assertEqual(self.sdk.orders.get_order_history.call_count, 2)
+        self.assertEqual(self.sdk.orders.get_order_history.call_count, 4)
         self.assertEqual(self.sdk.orders.get_case_orders.call_count, 2)
         for service in (self.sdk.orders, self.sdk.records):
             for operation in vars(service).values():
                 operation.reset_mock()
         self.refresh()
         self.sdk.records.get_visit_cases.assert_called_once_with(self.mrn)
+        self.assertEqual([c.args[1].category for c in self.sdk.orders.get_order_history.call_args_list], ["*", "OR"])
         for service in (self.sdk.orders, self.sdk.records):
             for name, operation in vars(service).items():
-                if name != "get_visit_cases":
+                if name not in {"get_visit_cases", "get_order_history"}:
                     operation.assert_not_called()
 
     def test_newer_shared_note_wins_and_partial_or_changed_indexes_are_not_reused(self):
@@ -149,4 +150,4 @@ class LiveReuseTests(unittest.TestCase):
         self.assertEqual(self.sdk.orders.get_case_orders.call_count, 2)
         self.assertEqual(self.sdk.records.get_soap.call_count, 3)
         self.assertEqual(self.sdk.records.get_numeric_report.call_count, 3)
-        self.assertEqual(self.sdk.orders.get_order_history.call_count, 4)
+        self.assertEqual(self.sdk.orders.get_order_history.call_count, 6)

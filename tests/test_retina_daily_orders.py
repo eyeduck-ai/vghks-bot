@@ -84,7 +84,7 @@ class DailyOrderTests(unittest.TestCase):
         executed = replace(old, execution_date=f"{self.day.year - 1911}/{self.day:%m/%d} 14:50")
         self.histories[1, "*"] = [new, executed, self.order(self.older), self.order(self.visits[-1])]
         rows = scan_orders(ctx, self.visits, self.eyes, refresh_day=self.date)
-        self.assertEqual([row["case_no"] for row in rows], ["NEW", "OLD"])
+        self.assertEqual([row["case_no"] for row in rows], ["NEW", "OLD", "MED"])
         self.orders.get_case_orders.assert_called_once_with(self.recent)
         self.orders.get_order_history.assert_called_once()
         query = self.orders.get_order_history.call_args.args[1]
@@ -94,7 +94,7 @@ class DailyOrderTests(unittest.TestCase):
         self.assertEqual(store.step(MRN, "orders-case:" + digest(self.recent.identity))["payload"], clean([new]))
         self.orders.reset_mock()
         final = scan_orders(ctx, self.visits, self.eyes, in_range=lambda _: False, prior=rows)
-        self.assertEqual([row["execution_date"] for row in final], [self.date, executed.execution_date])
+        self.assertEqual([row["execution_date"] for row in final], [self.date, executed.execution_date, self.date])
         self.assertEqual(self.orders.mock_calls, [])
         self.assertFalse(ctx.issues)
 

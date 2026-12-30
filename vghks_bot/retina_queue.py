@@ -18,7 +18,7 @@ from .retina_download.job import Stopped
 from .retina_download.portal import SkipPatient
 from .scanner import Cancelled
 from .storage import StorageError
-from .tool_policy import CACHE
+from .tool_policy import CACHE, ORDER_SCOPE, checked_today
 
 
 class Reprioritized(Exception):
@@ -31,6 +31,8 @@ class Item:
     mode: str = "auto"
     extra_periods: tuple[tuple[str, str], ...] = ()
     checked_at: float = 0
+    order_scope: str = ""
+    covered_start: str = ""
     today_first: bool = False
     history_partial: bool = False
     state: str = "pending"
@@ -64,14 +66,39 @@ class Item:
                 spans.append((start, end))
         self.period, self.extra_periods = spans[-1], tuple(spans[:-1])
 
-    def fresh(self, now):
-        return self.checked_at > 0 and 0 <= now - self.checked_at < CACHE.today_seconds
+    @classmethod
+    def restore(cls, row):
+        return cls(**{**row, "period": tuple(row["period"]) if row["period"] else None,
+                      "extra_periods": tuple(tuple(p) for p in row.get("extra_periods", ()))})
+
+    def covers(self, period):
+        return self.period is None or (period is not None
+                                       and self.period[0] <= period[0] and self.period[1] >= period[1])
+
+    def fresh(self, now, period):
+        if self.order_scope != ORDER_SCOPE or not checked_today(self.checked_at, now=now):
+            return False
+        if self.state == "partial":
+            return self.covers(period) and now - self.checked_at < CACHE.today_seconds
+        return self.state == "done" and bool(self.covered_start) and self.covered_start <= period[0]
+
+    def record_check(self, day, state):
+        self.checked_at = time()
+        self.order_scope = ORDER_SCOPE
+        if state == "partial":
+            self.covered_start = ""
+        elif self.mode != "today":
+            # Only count a contiguous range through the batch date. A short
+            # manual update must not erase an earlier complete automatic pass.
+            for start, end in ((self.period or (date.min.isoformat(), day)), *self.extra_periods):
+                if start <= day <= end:
+                    self.covered_start = min(self.covered_start or start, start)
 
     def accepts(self, source):
         """Never discard an explicit range, shortcut or running collection."""
         return (self.state == "pending" and (self.mode == "auto" or self.history_partial)
-                and not self.today_first and not self.extra_periods and self.period == source.period
-                and (source.mode != "today" or source.history_partial))
+                and not self.today_first and not self.extra_periods
+                and (source.mode != "today" or source.history_partial) and source.covers(self.period))
 
     def progress(self, live):
         current = live["patients"][0]
@@ -220,10 +247,7 @@ class RetinaQueue:
             batch = Batch(cohort, default[1], priority=saved.get("priority", ""),
                           paused=saved.get("paused", False), reason=saved.get("reason", ""))
             for m, row in saved.get("items", {}).items():
-                if row["period"] is not None:
-                    row["period"] = tuple(row["period"])
-                row["extra_periods"] = tuple(tuple(p) for p in row.get("extra_periods", ()))
-                item = Item(**row)
+                item = Item.restore(row)
                 if item.mode == "repair":
                     item.mode, item.state, item.message = "auto", "partial", "歷史資料仍有缺漏"
                 if item.state == "running":
@@ -241,25 +265,28 @@ class RetinaQueue:
         dates = default_period()
         default = (dates["start"], dates["end"])
         now = time()
-        for mrn in (batch.items if target is None else (target,)):
+        members = batch.items if target is None else (target,)
+        # Check durable progress even after a restart or a manual update in a
+        # different list. Never use the journal itself to determine membership.
+        saved = self.work.library.intake_results(default[1], members)
+        for mrn in members:
             item = batch.items[mrn]
-            if item.state in {"done", "partial"} and not item.fresh(now):
-                # A partial chart may contain years of custom history. Recheck
-                # just the latest visit until an explicit request fills gaps.
-                partial = item.state == "partial"
-                item = batch.items[mrn] = Item(
-                    default, mode="today" if partial else "auto", history_partial=partial,
-                    revision=item.revision, images=item.images, soap=item.soap)
-            if item.state != "pending":
+            if item.state not in {"done", "partial"} and not (
+                    item.state == "pending" and item.mode == "auto" and not item.today_first):
                 continue
-            recent = (other.items[mrn] for other in self.batches.values()
-                      if other is not batch and other.day == batch.day and mrn in other.items)
-            source = max((s for s in recent if s.state in {"done", "partial"} and s.fresh(now)
-                          and item.accepts(s)), key=lambda s: s.checked_at, default=None)
-            if source:
-                batch.items[mrn] = replace(source, revision=max(item.revision + 1, source.revision))
+            source = Item.restore(saved[mrn]) if mrn in saved else None
+            if source and source.fresh(now, default):
+                if item.checked_at != source.checked_at or item.state != source.state:
+                    batch.items[mrn] = replace(source, revision=max(item.revision + 1, source.revision))
                 if batch.priority == mrn:
                     batch.priority = ""
+            elif item.state in {"done", "partial"}:
+                # A partial chart may contain years of custom history. Recheck
+                # just the latest visit until an explicit request fills gaps.
+                partial = item.state == "partial" and item.order_scope == ORDER_SCOPE
+                batch.items[mrn] = Item(
+                    default, mode="today" if partial else "auto", history_partial=partial,
+                    revision=item.revision, images=item.images, soap=item.soap)
 
     def _reuse(self, batch, mrn, item):
         for other in self.batches.values():
@@ -297,6 +324,16 @@ class RetinaQueue:
                 raise ValueError("請選取本次清單的病人。")
             if command == "today" and batch.paused:
                 raise ValueError("請先繼續下載。")
+            # The tab may stay open through midnight. Preserve paused/manual
+            # work and let a selection recheck just one member of the list.
+            dates = default_period()
+            new_day = batch.day != dates["end"]
+            if new_day:
+                batch.day = dates["end"]
+                for item in batch.items.values():
+                    item.covered_start = ""
+                    if item.state == "pending" and item.mode == "auto":
+                        item.period = (dates["start"], dates["end"])
             if command == "pause":
                 batch.paused, batch.reason = True, "已暫停，可繼續未完成的病人。"
                 work.capture.stop(cohort)
@@ -312,7 +349,8 @@ class RetinaQueue:
                     if item.state in {"pending", "running"}:
                         item.add_period(period)
                     else:
-                        batch.items[mrn] = Item(period, mode="full", revision=item.revision)
+                        batch.items[mrn] = Item(period, mode="full", revision=item.revision,
+                                                covered_start=item.covered_start)
                 if command in {"start", "resume", "select"} and not batch.paused:
                     self._schedule(batch, mrn if command == "select" else None)
                 if command == "today":
@@ -323,13 +361,13 @@ class RetinaQueue:
                         # Do not lose an outstanding history load.
                         item.today_first = item.mode != "today"
                     else:
-                        dates = default_period()
                         batch.items[mrn] = Item((dates["start"], dates["end"]), mode="today",
-                                                revision=item.revision, history_partial=item.state == "partial")
+                                                revision=item.revision, history_partial=item.state == "partial",
+                                                covered_start=item.covered_start)
                 self.current = cohort
                 if mrn and batch.items[mrn].state in {"pending", "running"}:
                     batch.priority = mrn
-            self._save(batch, mrn if command in {"select", "refresh", "today"} else None)
+            self._save(batch, mrn if not new_day and command in {"select", "refresh", "today"} else None)
             if not work.state["active"] and self._next()[0]:
                 self._start()
             elif not work.state["active"]:
@@ -437,8 +475,8 @@ class RetinaQueue:
                             item.history_partial = state != "done"
                             if state != "done":
                                 state, label = "partial", "歷史資料仍有缺漏"
-                        if not repair and state in {"done", "partial"}:
-                            item.checked_at = time()
+                        if state in {"done", "partial"} and (not repair or state == "done"):
+                            item.record_check(batch.day, state)
                         if state != "pending":
                             item.today_first = False
                         item.state, item.message = state, label

@@ -430,10 +430,11 @@ function captureCataractScroll(){
    parentX:window.scrollX,parentY:window.scrollY,regions,exams};
  }catch(_){cataractScroll=null;}
 }
-function resumeCataractFrame(frame){
+function resumeCataractFrame(frame,recheck=true){
  const scroll=cataractScroll?.account===account&&cataractScroll?.cohort===frame.dataset.cohort?cataractScroll:null;
  cataractScroll=null;
- frame.contentWindow?.postMessage({type:"bot:workspace-resumed",scroll},location.origin);
+ frame.contentWindow?.postMessage({type:"bot:workspace-resumed",scroll,account,cohort:frame.dataset.cohort,
+   recheck:recheck&&!!work?.online&&!root.read_only},location.origin);
  if(scroll)requestAnimationFrame(()=>window.scrollTo(scroll.parentX,scroll.parentY));
 }
 function activeModuleFrame(){return $("#cataractFrame").hidden?$("#moduleFrame"):$("#cataractFrame");}
@@ -460,7 +461,7 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  $("#modulePage").classList.toggle("cataract-active",module==="cataract");
  $("#cataractFrame").hidden=module!=="cataract";$("#moduleFrame").hidden=module==="cataract";
  if(module==="cataract"&&frame.dataset.account===account&&frame.dataset.cohort===cohort&&frame.hasAttribute("src")){
-   showPage("module");resumeCataractFrame(frame);
+   showPage("module");resumeCataractFrame(frame,!focusMrn);
    if(focusMrn)frame.contentWindow?.postMessage({type:"bot:tool-focus",account,cohort,mrn:focusMrn,selected_only:selectedOnly},location.origin);
    return;
  }

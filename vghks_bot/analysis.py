@@ -22,15 +22,11 @@ from .cataract_biometry import CataractBiometry
 from .connection_state import should_pause
 from .demographics import merge_demographics, without_profile_contacts
 from .google_sheets import SheetError, SheetUncertain
-from .ophthalmic_orders import (
-    SCOPE_KEY,
-    eye_order_contexts,
-    eye_visit_signature,
-    order_in_eye_context,
-)
+from .ophthalmic_orders import SCOPE_KEY, order_in_context
 from .patient_handoff import public_document
 from .report_cache import current_reports, result_complete
 from .scanner import Cancelled, ScanState, safe_failure
+from .sdk_orders import order_index_complete
 from .settings import parse_mrns, timestamp, today
 from .sheet_journal import OPD_KEY, confirm, reclaim
 from .sheet_plan import fingerprint, verify
@@ -38,6 +34,7 @@ from .sheet_schema import HOSPITALS
 from .sheet_service import SheetService, account_hospital
 from .storage import ACTIVE, StorageError
 from .surgery_candidates import FIELD_NAMES, candidates, enrich, followup_candidates
+from .tool_policy import ORDER_SCOPE, checked_today
 
 
 def _cataract_numeric_ready(step):
@@ -363,6 +360,7 @@ class Analysis:
             if options["modules"] == ["glaucoma"]:
                 if not self.glaucoma_queue.online() or not options.get("mrn"):
                     raise ValueError("請從目前帳號的青光眼分析清單指定病人。")
+            if options.get("mrn") and getattr(self.app, "account_id", None):
                 # A resumed task is never proof that a member is still assigned.
                 member = self.cohort_member({"cohort_id": cohort["id"], "mrn": options["mrn"]})
                 if member.get("account_id") != self.app.account_id:
@@ -479,6 +477,7 @@ class Analysis:
 
     def _cataract_members_status(self, cohort, runs, queue):
         members = []
+        online = self.cataract_queue.online() and not getattr(getattr(self.app, "root", None), "read_only", False)
         for member in cohort["members"]:
             mrn = member["mrn"]
             soap = self.store.step(mrn, "cataract-soap")
@@ -488,18 +487,21 @@ class Analysis:
                 soap_record = True if self.store.record_exists(mrn, soap["payload"].get("record_id")) else None
             visits = self.store.step(mrn, "visits")
             scope = self.store.step(mrn, SCOPE_KEY)
+            history = self.store.step(mrn, "orders-history:*")
+            legacy = bool(scope and scope["payload"].get("scope") != ORDER_SCOPE)
             if scope:
-                indexed = (visits is not None and scope["payload"].get("complete")
-                           and scope["payload"].get("visit_signature") == eye_visit_signature(visits["payload"], mrn))
+                indexed = (not legacy and order_index_complete(history) and visits is not None
+                           and scope["payload"].get("complete")
+                           and scope["payload"].get("visit_signature") == digest(visits["payload"]))
             else:
-                indexed = all(self.store.step(mrn, "orders-history:" + category) is not None for category in ("*", "OR"))
+                indexed = order_index_complete(history) and order_index_complete(self.store.step(mrn, "orders-history:OR"))
             numeric = self.store.step(mrn, "numeric-history")
             coverage = self.store.step(mrn, "coverage")
             pending = []
             if visits is None:
                 pending.append("就診清單")
             elif not indexed:
-                pending.append("眼科醫囑索引")
+                pending.append("歷年醫囑索引")
             if not _cataract_numeric_ready(numeric):
                 pending.append("歷年數值")
             if coverage and coverage["payload"].get("numeric_cases_complete") is False:
@@ -509,14 +511,17 @@ class Analysis:
             orders = self.cataract_orders(mrn) if not pending else []
             if any(not order["report_complete"] for order in orders):
                 pending.append("檢查報告或附件")
+            if not pending and online and not checked_today((scope or history)["saved_at"]):
+                pending.append("今日歷年資料")
             ready = not pending
             related = [run for run in runs if mrn in run["member_mrns"]]
             active = next((run for run in related if run["status"] in ACTIVE), None)
             cleared = self.store.cleared(mrn)
             latest = next((run for run in related if run["options"].get("mrn") == mrn), None)
+            attempted = bool(latest and not legacy and checked_today(latest.get("created_at")))
             resumable = (latest and not ready and not cleared and not active
                          and latest["status"] in {"paused", "partial", "failed", "cancelled", "interrupted"})
-            members.append({"mrn": mrn, "ready": ready, "attempted": cleared or latest is not None,
+            members.append({"mrn": mrn, "ready": ready, "attempted": cleared or attempted,
                             "pending_items": pending,
                             "cache_cleared": cleared and not ready,
                             "active_run_id": active["id"] if active else "",
@@ -541,22 +546,12 @@ class Analysis:
         scope = self.store.step(mrn, SCOPE_KEY)
         categories, case_keys = ("*", "OR"), None
         if scope:
-            # Partial indices still contain individually verified rows. The eye
-            # context checks below decide which rows belong in this view.
+            # A partial history can still supply individually verified reports.
             categories = ("*",)
             case_keys = set(scope["payload"]["case_keys"]) if "case_keys" in scope["payload"] else None
-        contexts = eye_order_contexts(visits, mrn)
-        sources = []
-        for order in history._order_sources(mrn, visits=visits, categories=categories, case_keys=case_keys):
-            if not order_in_eye_context(order, contexts) or not any(
-                    term_match(order.get("name", ""), term) for term in MODULES["cataract"]["orders"]):
-                continue
-            try:
-                validate_patient(order, order["mrn"])
-            except (TypeError, ValueError):
-                continue
-            sources.append(order)
-        return sources, visits
+        sources = history._order_sources(mrn, visits=visits, categories=categories, case_keys=case_keys)
+        return [order for order in sources if any(term_match(order.get("name", ""), term)
+                                                  for term in MODULES["cataract"]["orders"])], visits
 
     def _cataract_orders(self, mrn, start="", end=""):
         history = self.app.review.history
@@ -672,22 +667,29 @@ class Analysis:
                                        if m["exam"] in MODULES[module]["numeric"]]
                 numeric_rows.append(row)
             seen_counts |= local_counts
-        orders = []
-        visits = self.store.step(member["mrn"], "visits")
-        eye_contexts = eye_order_contexts(visits["payload"] if visits else [], member["mrn"])
-        for step in steps:
-            row = step["payload"]
-            if step["kind"] != "order" or not any(term_match(row["name"], t) for t in MODULES[module]["orders"]):
-                continue
-            if module == "cataract" and not order_in_eye_context(row.get("order"), eye_contexts):
-                continue
-            if row["date"] and ((start and row["date"] < start) or (end and row["date"] > end)):
-                continue
-            orders.append({**row, "saved_at": step["saved_at"],
-                           "exams": [t for t in MODULES[module]["orders"] if term_match(row["name"], t)]})
         coverage = next((s["payload"] for s in steps if s["kind"] == "coverage"), None)
-        if module == "cataract" and hasattr(self.app, "review"):
+        if module == "cataract" and history:
             orders = self.cataract_orders(member["mrn"], start, end)
+        else:
+            orders = []
+            visits = next((s["payload"] for s in steps if s["key"] == "visits"), [])
+            contexts = {(raw["mrn"], raw.get("case_type"), raw["case_no"]) for raw in visits if raw.get("case_no")
+                        and (raw.get("lookup_mrn") or raw.get("mrn")) == member["mrn"]}
+            for step in steps:
+                row = step["payload"]
+                if step["kind"] != "order" or not any(term_match(row["name"], t) for t in MODULES[module]["orders"]):
+                    continue
+                if row["date"] and ((start and row["date"] < start) or (end and row["date"] > end)):
+                    continue
+                order = row.get("order")
+                if not order_in_context(order, contexts, history_mrn=member["mrn"]):
+                    continue
+                try:
+                    validate_patient(order, order["mrn"])
+                except (TypeError, ValueError):
+                    continue
+                orders.append({**row, "saved_at": step["saved_at"],
+                               "exams": [t for t in MODULES[module]["orders"] if term_match(row["name"], t)]})
         return {"member": member, "module": module, "numeric": sorted(numeric_rows, key=lambda r: (r["date"], r["id"])),
                 "orders": sorted(orders, key=lambda r: (r["date"], r["id"]), reverse=module == "cataract"),
                 "latest_soap": self.cataract_soap(member["mrn"]) if module == "cataract" else None,

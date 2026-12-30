@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from async_helpers import HOLD_TIMEOUT, drain_workspace, wait_event, wait_until
+from node_ui import requires_node, run_node_ui
 from vghks_sdk import VisitCase
 from vghks_sdk.models import (
     BinaryAsset,
@@ -109,6 +110,10 @@ class GlaucomaQueueTests(unittest.TestCase):
 
     def reports(self):
         return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
+
+    @requires_node
+    def test_overnight_patient_selection_and_manual_range_controls(self):
+        run_node_ui("glaucoma_intake_ui.js", timeout=10)
 
     def test_latest_va_and_pressure_history_skips_duplicate_reads_but_preserves_all_soap(self):
         first, extra, latest = [(today() - timedelta(days=n)).isoformat() for n in (10, 6, 3)]
@@ -218,14 +223,15 @@ class GlaucomaQueueTests(unittest.TestCase):
             report, = self.reports()
             self.assertEqual((report["kind"], report["date"], len(report["images"])), ("pachometry", done, 2))
             events = [e for d in view["dates"] for e in d["events"]]
-            self.assertEqual([(e["kind"], e["eye"], e["date"]) for e in events],
-                             [("trabeculectomy", "OS", surgery), ("iridotomy", "OD", done)])
+            self.assertCountEqual([(e["kind"], e["eye"], e["date"]) for e in events],
+                                  [("trabeculectomy", "OS", surgery), ("iridotomy", "OD", done),
+                                   ("iridotomy", "", done)])
             self.assertTrue(all(e["label"] in e["detail"] for e in events))
-            self.assertEqual(len({e["id"] for e in events}), 2)
+            self.assertEqual(len({e["id"] for e in events}), 3)
             self.assertEqual(handle(self.work, "read", self.scope)["dates"], view["dates"])
             history.assert_called_once_with(MRN, SurgeryHistoryFilter(lookback_days="all"))
 
-    def test_only_eye_cases_in_range_and_requested_exams_with_bidirectional_reuse(self):
+    def test_eye_visits_and_requested_exams_from_all_departments_with_bidirectional_reuse(self):
         self.assertEqual(glaucoma_exam("Visual field octopus (Humphrey) OD"), "VF")
         self.assertEqual(glaucoma_exam("Fundus Colour Photo Picture, each"), "Color")
         self.assertEqual(glaucoma_exam("Visual field history"), "")
@@ -250,8 +256,9 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.assertEqual(self.calls("soap"), [(MRN, "ONE"), (MRN, "TWO")])
         self.assertEqual(len(self.calls("numeric")), 2)
         self.assertEqual(self.calls("orders"), [(MRN, "*")])
-        self.assertEqual(self.calls("study"), [(MRN, "OCT1"), (MRN, "VF1"), (MRN, "COLOR1")])
-        self.assertEqual(len(self.calls("image")), 6)
+        self.assertEqual(self.calls("study"), [(MRN, "OCT1"), (MRN, "VF1"), (MRN, "COLOR1"), (MRN, "OTHER1")])
+        self.assertEqual(len(self.calls("image")), 8)
+        self.assertEqual(sum(row["kind"] == "oct" for row in self.reports()), 2)
         self.assertEqual({row["kind"] for row in self.reports()}, {"oct", "vf", "color"})
         self.assertTrue(all(row["date"] == today().isoformat() and row["complete"] for row in self.reports()))
         self.assertTrue(self.analysis.handle("glaucoma/status", self.scope)["ready"])
@@ -278,7 +285,7 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.action("refresh")
         self.finish()
         old = {image["digest"] for report in self.reports() for image in report["images"]}
-        self.assertEqual(len(old), 6)
+        self.assertEqual(len(old), 8)
         self.sdk.revision_id = "2"
         with patch.object(self.sdk.orders, "download_pacs_image", side_effect=ValueError("unavailable")):
             self.action("refresh")
@@ -295,14 +302,14 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.sdk.executed += " 09:15"
         self.action()
         self.finish()
-        self.assertEqual(sum(len(row["images"]) for row in self.reports()), 6)
+        self.assertEqual(sum(len(row["images"]) for row in self.reports()), 8)
         self.sdk.executed = today().isoformat() + " 13:40"
         self.sdk.revision_id = "2"
         with patch.object(self.sdk.orders, "download_pacs_image", side_effect=ValueError("unavailable")):
             self.action("refresh")
             self.finish()
         reports = self.reports()
-        self.assertEqual(len(reports), 3)
+        self.assertEqual(len(reports), 4)
         self.assertTrue(all(row["time"] == "13:40" and not row["complete"] and not row["images"] for row in reports))
 
     def test_recent_partial_result_stays_partial_when_opened_in_another_cohort(self):
@@ -321,6 +328,58 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.action("refresh")
         self.finish()
         self.assertEqual(self.queue.status(first)["members"][0]["status"], "completed")
+
+    def test_same_day_addition_only_fetches_new_patient_and_manual_refresh_still_works(self):
+        self.action()
+        self.finish()
+        morning = datetime.fromisoformat(timestamp()).replace(hour=8, minute=0)
+        afternoon = morning + timedelta(hours=5)
+        store = self.analysis.store
+        marker = store.step(MRN, "glaucoma-coverage")
+        with patch("vghks_bot.analysis_store.timestamp", return_value=morning.isoformat()):
+            store.save_step(MRN, marker["key"], marker["kind"], marker["payload"], marker["account"], version=False)
+        self.group(f"{MRN} {OTHER}")
+        EyeSDK.calls.clear()
+        with (patch("vghks_bot.tool_policy.timestamp", return_value=afternoon.isoformat()),
+              patch("vghks_bot.bot_store.timestamp", return_value=afternoon.isoformat())):
+            self.action()
+            self.finish()
+            self.assertEqual(self.calls("index"), [(OTHER,)])
+            self.assertEqual(self.calls("orders"), [(OTHER, "*")])
+            self.assertFalse(any(event[2:3] == (MRN,) for event in EyeSDK.calls))
+        EyeSDK.calls.clear()
+        self.action("refresh")
+        self.finish()
+        self.assertEqual(self.calls("orders"), [(MRN, "*")])
+        self.assertFalse(self.calls("image"))
+
+    def test_manual_older_range_preserves_completed_default_intake_on_append(self):
+        self.action()
+        self.finish()
+        self.action("refresh", start=(today() - timedelta(days=900)).isoformat(),
+                    end=(today() - timedelta(days=700)).isoformat())
+        self.finish()
+        self.assertTrue(self.queue.status(self.scope)["ready"])
+        self.group(f"{MRN} {OTHER}")
+        EyeSDK.calls.clear()
+        self.action()
+        self.finish()
+        self.assertEqual(self.calls("orders"), [(OTHER, "*")])
+        self.assertFalse(any(event[2:3] == (MRN,) for event in EyeSDK.calls))
+
+    def test_yesterday_incomplete_scope_and_legacy_coverage_do_not_block_automatic_check(self):
+        self.action()
+        self.finish()
+        store = self.analysis.store
+        marker = store.step(MRN, "glaucoma-coverage")
+        yesterday = (datetime.fromisoformat(timestamp()) - timedelta(days=1)).isoformat()
+        for changes, stamp in [({}, yesterday), ({"order_scope": "ophthalmology"}, timestamp()),
+                               ({"requested_start": today().isoformat()}, timestamp())]:
+            with self.subTest(changes=changes), patch("vghks_bot.analysis_store.timestamp", return_value=stamp):
+                store.save_step(MRN, marker["key"], marker["kind"], {**marker["payload"], **changes},
+                                marker["account"], version=False)
+                status, = self.queue.status(self.scope)["members"]
+                self.assertFalse(status["ready"] or status["attempted"])
 
     def test_manual_recent_update_reads_only_the_appended_image(self):
         self.action()
@@ -342,6 +401,11 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.assertEqual(len(vf["images"]), 3)
         self.assertFalse(self.calls("soap"))
         self.assertFalse(self.calls("numeric"))
+        EyeSDK.calls.clear()
+        self.group(MRN)
+        self.action()
+        self.finish()
+        self.assertFalse(EyeSDK.calls)
 
     def test_first_image_pause_resume_and_member_removal_guard(self):
         entered, release = threading.Event(), threading.Event()
@@ -357,7 +421,7 @@ class GlaucomaQueueTests(unittest.TestCase):
             self.action()
             try:
                 wait_event(entered, label="second image started")
-                report = next(row for row in self.reports() if row["kind"] == "oct")
+                report, = [row for row in self.reports() if row["kind"] == "oct" and row["images"]]
                 self.assertFalse(report["complete"])
                 self.assertEqual(len(report["images"]), 1)
                 with self.assertRaises(ValueError):
@@ -369,7 +433,7 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.snapshot()["state"], "paused")
         self.action("resume")
         self.finish()
-        self.assertEqual(len(self.calls("image")), 6)
+        self.assertEqual(len(self.calls("image")), 8)
         self.assertTrue(all(report["complete"] for report in self.reports()))
 
     def test_priority_and_two_focus_owners_cooperate_at_read_boundaries(self):

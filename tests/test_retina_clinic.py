@@ -14,11 +14,14 @@ import retina_demo as demo
 from vghks_sdk import RequestError
 from vghks_sdk.models import (
     BinaryAsset,
+    ClinicalOrder,
     NumericHistoryFilter,
     NumericHistoryReport,
     NumericReport,
     NumericTable,
     OrderHistoryFilter,
+    OrderReportRef,
+    PacsStudyRef,
     SoapRecord,
 )
 
@@ -26,6 +29,7 @@ from vghks_bot.bot import BotApplication
 from vghks_bot.retina_case import all_images
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings, timestamp, today
+from vghks_bot.tool_policy import ORDER_SCOPE
 
 MRN, GROUP = "900057", "f" * 32
 
@@ -81,11 +85,17 @@ class ClinicTests(unittest.TestCase):
         self.assertEqual(item["state"], expected, item)
         return self.ivi.library.read(MRN)
 
-    def reopen_after_65s(self, expected="done"):
-        # Advance the queue and the shared encounter cache independently of wall time.
+    def expire_intake(self):
+        # Expire only the automatic check, keeping the clinic's dates and
+        # historical coverage fixed for the small-index assertions.
+        batch = self.ivi.queue.batches[GROUP]
+        batch.items[MRN].checked_at -= 86400
+        self.ivi.queue._save(batch, MRN)
+
+    def reopen_expired(self, expected="done"):
+        self.expire_intake()
         later = (datetime.fromisoformat(timestamp()) + timedelta(seconds=65)).isoformat()
-        with (patch("vghks_bot.retina_queue.time", return_value=time() + 65),
-              patch("vghks_bot.library.timestamp", return_value=later)):
+        with patch("vghks_bot.library.timestamp", return_value=later):
             self.assertTrue(self.do("start")["active"])
             return self.wait(expected)
 
@@ -118,6 +128,106 @@ class ClinicTests(unittest.TestCase):
         self.assertEqual((old["va"], old["vacc"]), ("0.3", "0.5"))
         self.assertIsNone(self.work.resources.cached_numeric(self.work, MRN, first))
         self.assertEqual(self.work.resources.case_numeric(MRN, latest).source, "cache")
+
+    def test_history_without_eye_visits_keeps_eligible_exams_across_departments_and_visit_types(self):
+        records, orders = self.sdk.records, self.sdk.orders
+        day = today().isoformat()
+        other = demo._visits(MRN)[-1]
+        emergency = replace(other, case_type="E", case_no="1", section_name="急診")
+        hospital = replace(other, case_type="A", case_no="2", section_name="住院")
+        records.get_visit_cases.return_value = [other, emergency, hospital]
+        rows = [ClinicalOrder(MRN, case.case_no, case.case_type, name, day, day,
+                              report_ref=OrderReportRef(MRN, case.case_no, case.case_type, "1"))
+                for case, name in zip((other, emergency, hospital), demo._EXAMS[:3], strict=True)]
+        orders.get_order_history.return_value = [
+            *rows, replace(rows[0], name="Unrelated", report_ref=replace(rows[0].report_ref, sequence_no="9")),
+            replace(rows[1], execution_date="2000-01-01", report_ref=replace(rows[1].report_ref, sequence_no="2"))]
+        self.do("start")
+        chart = self.wait()
+        self.assertEqual(len(list(all_images(chart))), 6)
+        self.assertEqual({call.args[0] for call in orders.get_order_report.call_args_list}, {o.report_ref for o in rows})
+        self.assertEqual(orders.get_order_report.call_count, 3)
+        self.assertEqual([c.args[1].category for c in orders.get_order_history.call_args_list], ["*", "OR"])
+        records.get_soap.assert_not_called()
+        records.get_numeric_report.assert_not_called()
+        orders.get_case_orders.assert_not_called()
+        self.assertEqual(self.ivi.library.coverage(MRN)["order_scope"], ORDER_SCOPE)
+
+    def test_empty_visit_list_still_reads_history_and_manual_checks_find_new_reports(self):
+        records, orders = self.sdk.records, self.sdk.orders
+        day = (today() - timedelta(days=3)).isoformat()
+        records.get_visit_cases.return_value = []
+        original = ClinicalOrder(MRN, "", "O", "Microsonography", day, day, pacs_ref=PacsStudyRef(MRN, "1"))
+        orders.get_order_history.return_value = [original]
+        self.do("start")
+        self.assertEqual(len(list(all_images(self.wait()))), 2)
+        self.assertEqual(orders.get_order_history.call_count, 2)
+        self.clear_calls()
+        recent = ClinicalOrder(MRN, "2", "E", "FAG", day, day, report_ref=OrderReportRef(MRN, "2", "E", "2"))
+        orders.get_order_history.return_value = [original, recent]
+        self.do("today")
+        self.assertEqual(len(list(all_images(self.wait()))), 4)
+        orders.get_order_history.assert_called_once()
+        self.assertEqual(orders.get_order_history.call_args.kwargs["verified_cases"], [])
+        orders.get_order_report.assert_called_once_with(recent.report_ref)
+        self.assertEqual(orders.download_pacs_image.call_count, 2)
+        self.clear_calls()
+        additional = replace(original, pacs_ref=PacsStudyRef(MRN, "3"))
+        orders.get_order_history.return_value = [original, recent, additional]
+        self.ivi.handle("refresh", {**self.values, "start": day, "end": day})
+        self.assertEqual(len(list(all_images(self.wait()))), 6)
+        self.assertEqual(orders.get_order_history.call_count, 2)
+        self.assertEqual(orders.download_pacs_image.call_count, 2)
+        records.get_soap.assert_not_called()
+        records.get_numeric_report.assert_not_called()
+        orders.get_case_orders.assert_not_called()
+
+    def test_old_coverage_rechecks_full_history_but_new_coverage_only_checks_recent_exams(self):
+        day = (today() - timedelta(days=10)).isoformat()
+        self.sdk.records.get_visit_cases.return_value = []
+        orders = self.sdk.orders
+        orders.get_order_history.return_value = [ClinicalOrder(
+            MRN, "1", "E", "Microsonography", day, day, report_ref=OrderReportRef(MRN, "1", "E", "1"))]
+        self.ivi.library.save_coverage(MRN, {"schema": 1, "start": "", "end": today().isoformat(), "cases": []})
+        self.do("start")
+        self.assertEqual(len(list(all_images(self.wait()))), 2)
+        self.assertEqual([c.args[1].category for c in orders.get_order_history.call_args_list], ["*", "OR"])
+        self.clear_calls()
+        self.assertEqual(len(list(all_images(self.reopen_expired()))), 2)
+        orders.get_order_history.assert_called_once_with(MRN, OrderHistoryFilter(lookback_days=1), verified_cases=[])
+        orders.get_order_report.assert_not_called()
+        orders.download_pacs_image.assert_not_called()
+
+    def test_untied_history_image_repair_revalidates_patient_and_reuses_the_full_index(self):
+        day = today().isoformat()
+        self.sdk.records.get_visit_cases.return_value = []
+        orders = self.sdk.orders
+        orders.get_order_history.return_value = [ClinicalOrder(
+            MRN, "", "O", "Microsonography", day, day, pacs_ref=PacsStudyRef(MRN, "1"))]
+
+        def temporary_error(ref):
+            if ref.uid == "1":
+                raise RequestError("synthetic timeout", category="HTTP", status_code=408, retry_safe=True)
+            return demo._image(ref)
+
+        orders.download_pacs_image.side_effect = temporary_error
+        self.do("start")
+        self.assertEqual(len(list(all_images(self.wait("partial")))), 1)
+        self.clear_calls()
+        orders.download_pacs_image.side_effect = None
+        with self.ivi.library.db(write=True) as db:
+            db.execute("UPDATE resource_gaps SET due=1")
+        with self.ivi.lock:
+            self.ivi.queue.idle()
+            timer = self.ivi.queue.timer
+        timer.join(5)
+        self.assertEqual(len(list(all_images(self.wait()))), 2)
+        self.sdk.records.get_visit_cases.assert_called_once_with(MRN)
+        orders.get_order_history.assert_not_called()
+        orders.get_case_orders.assert_not_called()
+        orders.download_pacs_image.assert_called_once()
+        self.assertEqual(orders.download_pacs_image.call_args.args[0].uid, "1")
+        self.assertIsNone(self.ivi.queue.gaps.earliest([MRN]))
 
     def test_numeric_timeout_does_not_fan_out_to_prior_visits(self):
         records = self.sdk.records
@@ -189,9 +299,8 @@ class ClinicTests(unittest.TestCase):
         self.assertEqual(orders.download_pacs_image.call_count, 6)
         self.clear_calls()
         self.assertFalse(self.do("select")["active"])
-        with patch("vghks_bot.retina_queue.time", return_value=time() + 65):
-            self.assertTrue(self.do("select")["active"])
-            self.wait()
+        self.assertTrue(self.do("today")["active"])
+        self.wait()
         orders.download_pacs_image.assert_not_called()
         orders.get_case_orders.assert_called_once_with(visits[1])
 
@@ -253,9 +362,11 @@ class ClinicTests(unittest.TestCase):
         self.assertEqual(len(list(all_images(chart))), 12)
         self.assertEqual(self.ivi.library.coverage(MRN), original)
         self.clear_calls()
-        with patch("vghks_bot.retina_queue.time", return_value=time() + 65):
-            self.do("select")
-            self.wait()
+        self.assertFalse(self.do("select")["active"])
+        self.sdk.records.get_visit_cases.assert_not_called()
+        self.expire_intake()
+        self.do("select")
+        self.wait()
         self.sdk.records.get_numeric_history.assert_not_called()
         self.sdk.records.get_surgery_history.assert_not_called()
         self.assertEqual(self.sdk.orders.get_order_history.call_args.args[1].lookback_days, 1)
@@ -267,9 +378,9 @@ class ClinicTests(unittest.TestCase):
         old, current, other = demo._visits(MRN)
         corrected = replace(old, detail_params={"dbSource": "updated"})
         self.sdk.records.get_visit_cases.return_value = [corrected, current, other]
-        with patch("vghks_bot.retina_queue.time", return_value=time() + 65):
-            self.do("select")
-            self.wait()
+        self.expire_intake()
+        self.do("select")
+        self.wait()
         self.sdk.records.get_soap.assert_any_call(corrected)
         self.sdk.records.get_numeric_report.assert_any_call(corrected)
         self.sdk.orders.get_case_orders.assert_any_call(corrected)
@@ -344,9 +455,11 @@ class ClinicTests(unittest.TestCase):
         self.assertEqual(va(first.visit_date.isoformat()), "0.3")
         self.assertEqual(len(dates[later.isoformat()]["reports"][0]["images"]), 3)
         self.assertEqual(len(dates[earlier_order_result]["reports"][0]["images"]), 2)
-        self.assertEqual(len(list(all_images(chart))), 13)
-        orders.download_pacs_image.assert_called_once()
-        self.assertEqual(orders.download_pacs_image.call_args.args[0].uid, "3")
+        # The other department's three matching exams also belong to this patient.
+        self.assertEqual(len(dates[today().isoformat()]["reports"]), 3)
+        self.assertEqual(len(list(all_images(chart))), 19)
+        self.assertEqual(orders.download_pacs_image.call_count, 7)
+        self.assertTrue(any(call.args[0].uid == "3" for call in orders.download_pacs_image.call_args_list))
         records.get_soap.assert_not_called()
         records.get_numeric_report.assert_not_called()
         orders.get_case_orders.assert_called_once_with(latest)
@@ -356,7 +469,7 @@ class ClinicTests(unittest.TestCase):
         records.get_surgery_history.assert_not_called()
         self.sdk.reviews.get_cases.assert_not_called()
 
-    def test_auto_recheck_after_previous_visit_reuses_case_after_65s_and_reads_later_executions(self):
+    def test_auto_recheck_after_previous_visit_reuses_case_and_reads_later_executions(self):
         _, latest, _ = self.earlier_visits(8)
         self.do("start")
         self.wait()
@@ -369,7 +482,7 @@ class ClinicTests(unittest.TestCase):
         orders.get_order_history.return_value = updated
         self.assertFalse(self.do("start")["active"])
         records.get_visit_cases.assert_not_called()
-        chart = self.reopen_after_65s()
+        chart = self.reopen_expired()
         day = next(d for d in chart["dates"] if d["date"] == when.isoformat())
         self.assertEqual(len(day["reports"][0]["images"]), 2)
         records.get_soap.assert_not_called()
@@ -389,7 +502,7 @@ class ClinicTests(unittest.TestCase):
         baseline = self.wait()
         self.clear_calls()
         orders = self.sdk.orders
-        self.reopen_after_65s()
+        self.reopen_expired()
         orders.get_case_orders.assert_called_once()
         orders.get_order_history.assert_called_once()
         orders.get_order_report.assert_not_called()
@@ -435,7 +548,12 @@ class ClinicTests(unittest.TestCase):
         self.do("start")
         self.wait()
         self.clear_calls()
-        self.reopen_after_65s()
+        later = (datetime.fromisoformat(timestamp()) + timedelta(seconds=65)).isoformat()
+        with patch("vghks_bot.library.timestamp", return_value=later):
+            self.assertFalse(self.do("start")["active"])
+            self.sdk.records.get_visit_cases.assert_not_called()
+            self.do("today")
+            self.wait()
         self.sdk.records.get_soap.assert_called_once_with(latest)
         self.sdk.records.get_numeric_report.assert_called_once_with(latest)
         self.sdk.records.get_numeric_history.assert_not_called()
@@ -468,7 +586,9 @@ class ClinicTests(unittest.TestCase):
         self.wait("partial")
         self.clear_calls()
         records.get_numeric_history.side_effect = None
-        self.reopen_after_65s("partial")
+        with patch("vghks_bot.retina_queue.time", return_value=time() + 65):
+            self.do("start")
+            self.wait("partial")
         self.assertTrue(self.ivi.status()["queue"]["items"][MRN]["history_partial"])
         records.get_soap.assert_not_called()
         records.get_numeric_report.assert_not_called()

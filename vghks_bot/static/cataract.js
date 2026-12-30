@@ -11,6 +11,7 @@ window.CataractUI = (() => {
   const patientStates = new Map();
   const resultCache = new Map(), resultReads = new Map();
   let cacheContext = "", statusRead = null, statusAt = 0;
+  let intakeDay = "", statusDay = "", singleIntake = false;
   const contextKey = () => [embeddedAccount, currentCohort?.id || ""].join(":");
   const resultKey = values => [embeddedAccount, values.cohort_id, values.mrn].join(":");
   const resultRange = values => JSON.stringify([values.start || "", values.end || ""]);
@@ -155,6 +156,7 @@ window.CataractUI = (() => {
       cacheContext = contextKey();
       resultCache.clear();resultReads.clear();patientStates.clear();
       status = null;statusRead = null;statusAt = 0;
+      intakeDay = statusDay = "";singleIntake = false;
       releasePreviews();
       currentKey = "";currentState = null;currentUI = null;orderSequence++;
     }
@@ -204,11 +206,12 @@ window.CataractUI = (() => {
     layout();
     if (!activeView() || !currentCohort) {status = null; renderPatients(); return null;}
     if (statusRead) return statusRead;
-    if (!force && status && performance.now() - statusAt < 1000) return status;
+    const day = ClinicalUI.taipeiDay();
+    if (!force && status && statusDay === day && performance.now() - statusAt < 1000) return status;
     const context = cacheContext, cohort = currentCohort.id;
     const read = ap("cataract/status", {cohort_id: cohort}).then(async value => {
       if (context !== cacheContext || cohort !== currentCohort?.id || !activeView()) return null;
-      status = value;statusAt = performance.now();
+      status = value;statusAt = performance.now();statusDay = day;
       let changed = false;
       for (const row of value.members || []) {
         const key = resultKey({cohort_id:cohort, mrn:row.mrn}), cached = resultCache.get(key);
@@ -225,12 +228,19 @@ window.CataractUI = (() => {
     return read;
   }
 
+  function autoStart({selectedOnly=false} = {}) {
+    singleIntake = selectedOnly;
+    intakeDay = ClinicalUI.taipeiDay();
+    return enqueue(selectedOnly ? "selected" : "start");
+  }
+
   async function enqueue(action = "start") {
     const member = currentCohort?.members.find(row => row.mrn === $("#analysisPatient").value);
     if (!member || config?.read_only || member.account_id !== embeddedAccount) return;
     const context = cacheContext;
-    if (!status) await refreshStatus();
-    if (context !== cacheContext || $("#analysisPatient").value !== member.mrn) return;
+    if (!status || statusRead || statusDay !== ClinicalUI.taipeiDay()) await refreshStatus();
+    if (context !== cacheContext || $("#analysisPatient").value !== member.mrn ||
+        (action !== "pause" && sharedStatus?.online === false)) return;
     const current = status?.members?.find(row => row.mrn === member.mrn), queue = status?.queue;
     if (action === "prioritize" && (!current || current.ready || current.cache_cleared || current.active_run_id ||
         queue?.state === "paused" || (current.attempted && !queue?.pending?.includes(member.mrn)))) return;
@@ -306,10 +316,16 @@ window.CataractUI = (() => {
           $("#analysisPatient").value = member.mrn;
           renderPatients();focusSurgeryPatient(member.mrn);return;
         }
-        if ($("#analysisPatient").value === member.mrn) return;
+        if ($("#analysisPatient").value === member.mrn) {
+          if (activeView() && intakeDay && intakeDay !== ClinicalUI.taipeiDay()) await enqueue("selected");
+          return;
+        }
         $("#analysisPatient").value = member.mrn;
         const displayed = loadAnalysisResult();
-        if (activeView()) void enqueue("prioritize").catch(error => notify(error.message, true));
+        if (activeView()) {
+          const selected = singleIntake || intakeDay !== ClinicalUI.taipeiDay();
+          void enqueue(selected ? "selected" : "prioritize").catch(error => notify(error.message, true));
+        }
         await displayed;
         if ($("#analysisPatient").value === member.mrn) $("#analysisResults").scrollTop = 0;
       }), "cataract-patient patient-rail-item");
@@ -955,12 +971,20 @@ window.CataractUI = (() => {
   });
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== parent ||
-        event.data?.type !== "bot:workspace-resumed" || !activeView()) return;
+        event.data?.type !== "bot:workspace-resumed" || !activeView() ||
+        event.data.account !== embeddedAccount || event.data.cohort !== currentCohort?.id) return;
     const member = currentCohort?.members.find(item => item.mrn === $("#analysisPatient").value);
     if (member) window.FileCompare.context(embeddedAccount, member.mrn, (window.ClinicalUI?.patientName?.(member.name) ?? member.name) || "");
     const scroll = event.data.scroll;
-    action(async () => {
+    return action(async () => {
       await loadAnalysisResult();
+      // A same-frame handoff supplies its own focus command. Never turn that
+      // single-patient request into a whole-list start while restoring scroll.
+      if (event.data.recheck && intakeDay && intakeDay !== ClinicalUI.taipeiDay() &&
+          event.data.cohort === currentCohort?.id && activeView() && workspaceVisible &&
+          sharedStatus?.online !== false && !config?.read_only) {
+        await autoStart({selectedOnly:singleIntake});
+      }
       if (!scroll || scroll.account !== embeddedAccount || scroll.cohort !== currentCohort?.id) return;
       requestAnimationFrame(() => {
         for (const selector of ["#analysisResults", ".cataract-numeric", ".cataract-orders", ".cataract-report-preview"])
@@ -980,5 +1004,5 @@ window.CataractUI = (() => {
     });
   });
   return {layout, refreshStatus, renderPatients, render, cachedResult, readResult, preparePatient, readFailure, createPdfExtraction,
-    autoStart: ({selectedOnly=false}={}) => enqueue(selectedOnly?"selected":"start")};
+    autoStart};
 })();

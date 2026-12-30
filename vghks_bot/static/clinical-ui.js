@@ -131,6 +131,12 @@ window.ClinicalUI = (() => {
   function mrnBadge(mrn, announce = () => {}) {
     return copyButton(mrn, {label:"病歷號", className:"patient-mrn-copy review-mrn-copy", announce});
   }
+  const taipeiCalendar = new Intl.DateTimeFormat("en", {timeZone:"Asia/Taipei", calendar:"gregory",
+    numberingSystem:"latn", year:"numeric", month:"2-digit", day:"2-digit"});
+  function taipeiDay(now = new Date()) {
+    const parts = Object.fromEntries(taipeiCalendar.formatToParts(now).map(part => [part.type, part.value]));
+    return [parts.year, parts.month, parts.day].join("-");
+  }
   function patientAge(patient, now = new Date()) {
     const records = (patient.records || []).filter(record => !record.mrn || record.mrn === patient.mrn);
     for (const source of [patient, ...records]) {
@@ -139,10 +145,8 @@ window.ClinicalUI = (() => {
       if (!parts) continue;
       const [year, month, day] = parts.slice(1).map(Number), born = new Date(Date.UTC(year, month - 1, day));
       if (born.toISOString().slice(0, 10) !== birthday) continue;
-      const current = Object.fromEntries(new Intl.DateTimeFormat("en", {timeZone:"Asia/Taipei", calendar:"gregory",
-        numberingSystem:"latn", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(now)
-        .map(part => [part.type, Number(part.value)]));
-      const age = current.year - year - (current.month < month || current.month === month && current.day < day ? 1 : 0);
+      const [thisYear, thisMonth, thisDay] = taipeiDay(now).split("-").map(Number);
+      const age = thisYear - year - (thisMonth < month || thisMonth === month && thisDay < day ? 1 : 0);
       return age >= 0 && age <= 130 ? age + " 歲" : "未提供";
     }
     const supplied = [patient, ...records].map(source => source.age)
@@ -412,5 +416,5 @@ window.ClinicalUI = (() => {
     return area;
   }
   window.addEventListener("filecomparechange", syncComparison);
-  return {renderVersion, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, patientAge, ageBadge, patientFacts, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
+  return {renderVersion, zoomInput, configurePatientNames, patientName, loading, elapsed, pdfURL, copyButton, mrnBadge, taipeiDay, patientAge, ageBadge, patientFacts, fileName, downloadLink, saveBlob, reportText, textDownload, assetTools, comparisonChoice, comparisonName, pacsControl};
 })();

@@ -1,6 +1,7 @@
-"""Cataract requests and cached results stay within verified eye encounters."""
+"""Cataract history is patient-wide. Single-visit reads remain encounter-specific."""
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,9 +18,11 @@ from vghks_sdk.models import (
     OrderDetailRef,
     OrderReport,
     OrderReportRef,
+    PacsStudyRef,
     PdfAttachmentRef,
 )
 
+from vghks_bot.analysis_export import listing
 from vghks_bot.analysis_fetch import clean, model, order_identity
 from vghks_bot.analysis_store import digest
 from vghks_bot.bot import BotApplication
@@ -27,6 +30,7 @@ from vghks_bot.ophthalmic_orders import SCOPE_KEY
 from vghks_bot.sdk_orders import OrderIndex, parse_order_index
 from vghks_bot.selftest_bot import BotSyntheticSDK
 from vghks_bot.settings import Settings, today
+from vghks_bot.tool_policy import ORDER_SCOPE
 
 MRN, ALIAS = "TEST001", "LEGACY001"
 
@@ -179,16 +183,16 @@ class CataractOrderScopeTests(unittest.TestCase):
         self.assertEqual(step["assessment"]["warnings"][0]["code"], "NUMERIC_HEADER_SPAN_MISMATCH")
         self.assertEqual(step["payload"]["tables"][0]["parsing_issues"], ["NUMERIC_HEADER_SPAN_MISMATCH"])
 
-    def test_partial_history_recovers_eye_scope_without_accepting_the_foreign_row(self):
+    def test_eye_case_backfill_cannot_certify_partial_history_or_accept_a_foreign_row(self):
         with patch.object(self.work.gateway.connection.orders, "get_order_history", side_effect=self.partial_history):
             run = self.run_analysis()
         self.assertEqual(run["status"], "partial")
         self.assertEqual({call[2] for call in MixedOrdersSDK.calls if call[1] == "case-orders"},
                          {"EMPTY", "ONE", "TWO", "OLD", "LEGACY"})
         scope = self.store.step(MRN, SCOPE_KEY)["payload"]
-        self.assertTrue(scope["complete"])
+        self.assertFalse(scope["complete"])
         self.assertFalse(scope["history_complete"])
-        self.assertTrue(self.analysis.cataract_status(self.values)["ready"])
+        self.assertFalse(self.analysis.cataract_status(self.values)["ready"])
         self.assertEqual({row["case_no"] for row in self.analysis.results(self.values)["orders"]}, {"ONE", "LEGACY"})
         index = self.store.step(MRN, "orders-history:*")
         self.assertFalse(index["assessment"]["complete"])
@@ -208,6 +212,8 @@ class CataractOrderScopeTests(unittest.TestCase):
             MixedOrdersSDK.calls.clear()
             self.run_analysis(resume=first["id"])
         self.assertEqual([call[2] for call in MixedOrdersSDK.calls if call[1] == "case-orders"], ["ONE"])
+        self.assertFalse(self.analysis.cataract_status(self.values)["ready"])
+        self.assertEqual(self.run_analysis(resume=first["id"])["status"], "completed")
         self.assertTrue(self.analysis.cataract_status(self.values)["ready"])
 
     def test_partial_case_index_cannot_mark_eye_scope_complete(self):
@@ -245,20 +251,20 @@ class CataractOrderScopeTests(unittest.TestCase):
         cases = {call[2] for call in MixedOrdersSDK.calls if call[1] == "case-orders"}
         self.assertEqual(cases, {"LEGACY"})
         self.assertEqual({call[2] for call in MixedOrdersSDK.calls if call[1] in {"order-detail", "order-report"}},
-                         {"ONE", "LEGACY"})
+                         {"ONE", "DERM", "LEGACY"})
         self.assertEqual({call[2] for call in MixedOrdersSDK.calls if call[1] == "pdf"}, {MRN, ALIAS})
         self.assertEqual([call[3] for call in MixedOrdersSDK.calls if call[1] == "orders-history"], ["*"])
         self.assertIsNotNone(self.store.step(MRN, "orders-history:*"))
         self.assertIsNone(self.store.step(MRN, "orders-history:OR"))
         self.assertTrue(self.analysis.cataract_status(self.values)["ready"])
         orders = self.analysis.results(self.values)["orders"]
-        self.assertEqual({order["case_no"] for order in orders}, {"ONE", "LEGACY"})
-        self.assertEqual(self.analysis.results(self.values)["coverage"]["order_scope"], "ophthalmology")
+        self.assertEqual({order["case_no"] for order in orders}, {"ONE", "DERM", "LEGACY"})
+        self.assertEqual(self.analysis.results(self.values)["coverage"]["order_scope"], ORDER_SCOPE)
         MixedOrdersSDK.calls.clear()
         self.assertEqual(self.run_analysis()["status"], "completed")
         self.assertFalse(any(call[1] in {"orders-history", "case-orders"} for call in MixedOrdersSDK.calls))
 
-    def test_shared_history_is_retained_but_other_departments_are_hidden(self):
+    def test_shared_history_includes_other_departments_and_unmatched_encounters(self):
         with self.work.sdk_factory(self.work.settings) as sdk:
             visits = clean(sdk.records.get_visit_cases(MRN))
         self.store.save_step(MRN, "visits", "visits", visits, self.work.username)
@@ -270,7 +276,9 @@ class CataractOrderScopeTests(unittest.TestCase):
         self.assertEqual(self.run_analysis()["status"], "completed")
         cases = [call[2] for call in MixedOrdersSDK.calls if call[1] == "case-orders"]
         self.assertEqual(cases, ["LEGACY"])
-        self.assertEqual({row["case_no"] for row in self.analysis.results(self.values)["orders"]}, {"ONE", "LEGACY"})
+        self.assertEqual({row["case_no"] for row in self.analysis.results(self.values)["orders"]},
+                         {"ONE", "DERM", "UNKNOWN", "LEGACY"})
+        self.assertFalse(any(c[1] == "orders-history" for c in MixedOrdersSDK.calls))
         self.assertEqual(len(self.store.step(MRN, "orders-history:*")["payload"]), 4)
         self.assertIn("DERM", {order["case_no"] for order in self.work.review.history._order_sources(MRN)})
 
@@ -325,18 +333,80 @@ class CataractOrderScopeTests(unittest.TestCase):
         self.assertEqual([call[3] for call in MixedOrdersSDK.calls if call[1] == "orders-history"], ["*"])
         self.assertFalse(any(call[1] == "case-orders" for call in MixedOrdersSDK.calls))
 
-    def test_wrong_encounter_is_rejected_and_empty_eye_scope_is_complete(self):
+    def test_wrong_single_case_is_rejected_and_absent_eye_visits_do_not_skip_history(self):
         MixedOrdersSDK.wrong_case = True
         self.assertEqual(self.run_analysis()["status"], "partial")
         self.assertFalse(self.analysis.cataract_status(self.values)["ready"])
-        self.assertNotIn("DERM", {order["case_no"] for order in self.analysis.results(self.values)["orders"]})
+        self.assertNotIn(ALIAS, {c[2] for c in MixedOrdersSDK.calls if c[1] == "pdf"})
         MixedOrdersSDK.no_eye = True
         MixedOrdersSDK.wrong_case = False
         MixedOrdersSDK.calls.clear()
         self.assertEqual(self.run_analysis(refresh=True)["status"], "completed")
-        self.assertFalse(any(call[1] in {"case-orders", "orders-history"} for call in MixedOrdersSDK.calls))
-        self.assertEqual(self.analysis.results(self.values)["orders"], [])
+        self.assertFalse(any(call[1] == "case-orders" for call in MixedOrdersSDK.calls))
+        self.assertEqual([c[3] for c in MixedOrdersSDK.calls if c[1] == "orders-history"], ["*"])
+        self.assertEqual({row["case_no"] for row in self.analysis.results(self.values)["orders"]}, {"ONE", "DERM"})
         self.assertTrue(self.analysis.cataract_status(self.values)["ready"])
+
+    def test_emergency_admission_and_unlinked_history_flow_to_reports_and_export(self):
+        sdk = self.work.gateway.connection
+        visits = [VisitCase(MRN, today(), "O", "EYE", "70", "眼科"),
+                  VisitCase(MRN, today(), "E", "ER", "30", "急診")]
+        orders = [ClinicalOrder(MRN, case, kind, "DBR, free charge", "2026-09-01", "2026-09-02",
+                                detail_ref=OrderDetailRef(MRN, case, kind, "1"))
+                  for case, kind in (("ER", "E"), ("WARD", "A"))]
+        orders.append(replace(orders[0], name="其他檢查"))
+        with (patch.object(sdk.records, "get_visit_cases", return_value=visits),
+              patch.object(sdk.orders, "get_order_history", return_value=orders) as history):
+            self.assertEqual(self.run_analysis()["status"], "completed")
+            history.assert_called_once()
+            self.assertEqual(history.call_args.args[1].category, "*")
+        rows = self.analysis.results(self.values)["orders"]
+        self.assertEqual({(r["case_no"], r["case_type"]) for r in rows}, {("ER", "E"), ("WARD", "A")})
+        self.assertTrue(all(r["report_complete"] and r["asset_count"] == 1 for r in rows))
+        self.assertEqual(listing(self.analysis, self.values)["members"][0]["orders"], 2)
+        self.assertEqual([c[3] for c in MixedOrdersSDK.calls if c[1] == "soap"], ["EYE"])
+        self.assertFalse(any(c[1] == "case-orders" for c in MixedOrdersSDK.calls))
+
+    def test_same_day_unlinked_reports_have_separate_documents_and_execution_dates(self):
+        from test_sdk_orders import LIGHT_PDF, order_page
+
+        def direct(path, executed):
+            page = order_page(path=path).replace("2026-09-02", executed)
+            return page[:page.index("var orderStr")] + "var orderStr = 'DBR, free charge';" + page[page.index("var mydate"):]
+
+        first = direct(LIGHT_PDF, "2026-09-02")
+        second = direct(LIGHT_PDF.replace("DOCUMENT1", "DOCUMENT2"), "2026-09-03")
+        orders = parse_order_index(first + second + first, mrn=MRN)
+        self.assertEqual(len(orders), 2)
+        self.assertTrue(all(not order.case_no and len(order.pdf_refs) == 1 for order in orders))
+        sdk = self.work.gateway.connection
+        with (patch.object(sdk.records, "get_visit_cases", return_value=[]),
+              patch.object(sdk.orders, "get_order_history", return_value=orders)):
+            self.assertEqual(self.run_analysis()["status"], "completed")
+        rows = self.analysis.results(self.values)["orders"]
+        self.assertCountEqual([row["execution_date"] for row in rows], ["2026-09-02", "2026-09-03"])
+        self.assertTrue(all(row["report_complete"] and row["asset_count"] == 1 for row in rows))
+        self.assertEqual(sum(call[1] == "pdf" for call in MixedOrdersSDK.calls), 2)
+        studies = [replace(orders[0], pdf_refs=(), pacs_ref=PacsStudyRef(MRN, code)) for code in ("A", "B")]
+        self.assertEqual(len({order_identity(clean(item)) for item in studies}), 2)
+        self.assertEqual(order_identity(clean(studies[0])), order_identity(clean(replace(studies[0], execution_date=""))))
+
+    def test_empty_visit_list_accepts_verified_history_and_rejects_mismatched_links(self):
+        sdk = self.work.gateway.connection
+        original = MixedOrdersSDK.order(MRN, "ER")
+        pdf = PdfAttachmentRef(MRN, "//HFS01_1A0/EMRU/" + MRN + "/ONLY.pdf")
+        rows = [replace(original, case_no="", detail_ref=None, pdf_refs=(pdf,)),
+                replace(original, case_no="MISMATCH"),
+                replace(original, report_ref=OrderReportRef(MRN, "ER", "A", "1")),
+                MixedOrdersSDK.order("OTHER", "ER")]
+        with (patch.object(sdk.records, "get_visit_cases", return_value=[]),
+              patch.object(sdk.orders, "get_order_history", return_value=rows)):
+            self.assertEqual(self.run_analysis()["status"], "partial")
+        row, = self.analysis.results(self.values)["orders"]
+        self.assertTrue(row["report_complete"])
+        self.assertEqual(row["asset_count"], 1)
+        self.assertFalse(self.analysis.cataract_status(self.values)["ready"])
+        self.assertFalse(any(c[1] in {"order-detail", "order-report", "soap", "case-orders"} for c in MixedOrdersSDK.calls))
 
 
 if __name__ == "__main__":

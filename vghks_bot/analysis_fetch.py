@@ -32,17 +32,14 @@ from .analysis_numeric import (
     term_match,
 )
 from .analysis_store import digest
-from .bot_store import fresh
 from .connection_state import require_ready, should_pause
 from .encoding import report_attachment_downloads
 from .library import encounter_cache
 from .ophthalmic_orders import (
     SCOPE_KEY,
-    eye_order_contexts,
-    eye_visit_signature,
     is_eye_visit,
     latest_eye_outpatient,
-    order_in_eye_context,
+    order_in_context,
 )
 from .report_cache import (
     branch_complete,
@@ -54,11 +51,11 @@ from .report_cache import (
 )
 from .resource_gaps import retryable
 from .scanner import Cancelled, safe_failure
-from .sdk_orders import assess_order_index, order_index_complete
+from .sdk_orders import assess_order_index, direct_order_key, order_index_complete
 from .settings import today
 from .soap_data import snapshot as soap_snapshot
 from .storage import StorageError
-from .tool_policy import CACHE
+from .tool_policy import CACHE, ORDER_SCOPE, checked_today, covers_period
 
 # The remaining PRQ parameters are supplied by the adapter from the typed
 # visit fields and the active session. Keep only the extra visit selectors.
@@ -99,8 +96,12 @@ def model(cls, value):
 
 def order_identity(order):
     ref = order.get("detail_ref") or order.get("report_ref") or {}
-    return digest([order.get("mrn"), order.get("case_type"), order.get("case_no"),
-                   ref.get("sequence_no"), order.get("name"), order.get("order_date")])
+    key = [order.get("mrn"), order.get("case_type"), order.get("case_no"),
+           ref.get("sequence_no"), order.get("name"), order.get("order_date")]
+    if not order.get("case_no") and not ref.get("sequence_no"):
+        key.extend(direct_order_key((order.get("pacs_ref") or {}).get("request_no"),
+                                    (pdf["file_path"] for pdf in order.get("pdf_refs") or ())))
+    return digest(key)
 
 
 def unique_refs(refs):
@@ -141,6 +142,11 @@ def validate_visits(value, mrn):
             raise ValueError("就診清單病人不符，已略過。")
 
 
+def _direct_reference(ref, mrn, field):
+    return (isinstance(ref, dict) and ref.get("mrn") == mrn
+            and isinstance(ref.get(field), str) and bool(ref[field].strip()))
+
+
 def validate_order_index(value, allowed_mrns):
     if not isinstance(value, list):
         raise ValueError("醫囑索引格式不正確。")
@@ -148,12 +154,20 @@ def validate_order_index(value, allowed_mrns):
         if not isinstance(order, dict) or order.get("mrn") not in allowed_mrns:
             raise ValueError("醫囑索引病歷號未經就診清單核對。")
         validate_patient(order, order["mrn"])
+        if not order.get("case_no"):
+            # Unlinked direct references also identify the order. Check before
+            # grouping old cached rows or following an attachment link.
+            study, pdfs = order.get("pacs_ref"), order.get("pdf_refs", [])
+            if ((study is not None and not _direct_reference(study, order["mrn"], "request_no"))
+                    or not isinstance(pdfs, (list, tuple))
+                    or any(not _direct_reference(pdf, order["mrn"], "file_path") for pdf in pdfs)):
+                raise ValueError("醫囑的影像或附件參照不符。")
 
 
 def validate_case_orders(value, case):
     validate_order_index(value, {case.mrn})
     contexts = {(case.mrn, case.case_type, case.case_no)}
-    if any(not order_in_eye_context(order, contexts) for order in value):
+    if any(not order_in_context(order, contexts) for order in value):
         raise ValueError("單次醫囑索引的就診識別不符。")
 
 
@@ -392,30 +406,36 @@ class PatientCollector:
 
         refresh = self.options["refresh"]
         glaucoma = self.options["modules"] == ["glaucoma"]
-        eye_only = glaucoma or self.options["modules"] == ["cataract"]
+        eye_analysis = glaucoma or self.options["modules"] == ["cataract"]
         cataract = "cataract" in self.options["modules"]
         resources = getattr(getattr(self.review, "app", None), "resources", None)
         if glaucoma and not resources:
             raise ValueError("請從目前帳號的工作區進入青光眼分析。")
+        saved_times = (self.store.step_times(self.mrn, ("visits", "numeric-history", "orders-history:*"))
+                       if eye_analysis and not (refresh or self.options["force"]) else {})
+
+        def refresh_index(key):
+            return refresh or self.options["force"] or (key in saved_times and not checked_today(saved_times[key]))
+
+        update_visits = refresh_index("visits")
         visits = self.query("visits", "visits", lambda: self.shared(resources.visits, self.mrn,
-            force=refresh or self.options["force"]) if resources else self.sdk().records.get_visit_cases(self.mrn),
-                            refresh=refresh, validator=validate_visits, canonical=bool(resources))
+            force=update_visits) if resources else self.sdk().records.get_visit_cases(self.mrn),
+                            refresh=update_visits, validator=validate_visits, canonical=bool(resources))
         cases = [model(VisitCase, raw) for raw in visits or []]
         self.verified_cases = resources.prepare_cases(self.mrn, cases) if resources else cases
         case_models = {digest(case.identity): case for case in cases}
         case_sources = {key: case.mrn for key, case in case_models.items()}
         self.allowed_mrns = {self.mrn, *case_sources.values()}
-        eye_contexts = eye_order_contexts(visits, self.mrn)
-        if glaucoma:
-            eye_contexts = {key for key in eye_contexts if key[1] == "O"}
+        contexts = {(case.mrn, case.case_type, case.case_no) for case in cases if case.case_no}
         history_filter = NumericHistoryFilter()
         numeric = None
         if not glaucoma:
+            update_numeric = refresh_index("numeric-history")
             numeric = self.query("numeric-history", "numeric",
                                  lambda: self.shared(resources.numeric_history, self.mrn,
-                                                     force=refresh or self.options["force"])
+                                                     force=update_numeric)
                                  if resources else self.sdk().records.get_numeric_history(self.mrn, history_filter),
-                                 refresh=refresh, canonical=bool(resources))
+                                 refresh=update_numeric, canonical=bool(resources))
         if prioritize_soap and not self.soap_checked:
             # The first view uses SOAP and numeric history. Save them before
             # requesting any order index, report, or attachment.
@@ -423,7 +443,7 @@ class PatientCollector:
             self.soap_checked = True
         numeric_cutoff = (today() - timedelta(days=history_filter.lookback_days)).isoformat()
         eye_history_days = eye_numeric_history_days(numeric) if numeric and cataract else set()
-        order_cutoff = (today() - timedelta(days=4000)).isoformat()
+        order_cutoff = (today() - timedelta(days=OrderHistoryFilter().lookback_days)).isoformat()
         backfilled = set()
         unsupported = {}
         rejected = set()
@@ -509,7 +529,7 @@ class PatientCollector:
                 backfilled.add(key)
                 numeric_cases_complete = fetch_case_numeric(case, key, refresh_case=refresh and case.visit_date == today())
 
-        if not eye_only:
+        if not eye_analysis:
             for raw in eligible:
                 self.state.check_cancel()
                 old_visit = raw["visit_date"] < numeric_cutoff
@@ -522,45 +542,42 @@ class PatientCollector:
                     numeric_cases_complete = fetch_case_numeric(*selected) and numeric_cases_complete
 
         sources = {}
-        categories = ("*",) if eye_only else ("*", "OR")
+        categories = ("*",) if eye_analysis else ("*", "OR")
         visit_step = self.store.step(self.mrn, "visits")
         visits_saved = ((visit_step["assessment"].get("same_since") or visit_step["saved_at"])
                         if visit_step and visit_step["payload"] == visits else "")
         indexes = OrderIndexes(self.review.app, self.mrn, cases, visits_saved=visits_saved) if resources else None
         update_indexes = refresh or self.options["force"]
         for category in categories:
-            if eye_only and not eye_contexts:
+            # A successful empty visit index still permits patient-wide history.
+            if visits is None:
                 continue
-            saved = None if indexes else self.store.step(self.mrn, "orders-history:" + category)
-            stale = bool(eye_only and saved and visits_saved and saved["saved_at"] < visits_saved)
-            if glaucoma:
-                # A delayed execution can change without changing the visits.
-                # Keep the original history scope separate from this check.
-                previous, = indexes.required_steps(queries=[(category, None)])
-                stale = bool(previous and not fresh(previous["saved_at"], CACHE.today_seconds))
-            result = self.query("orders-history:" + category, "order_index",
-                                lambda category=category, stale=stale: self.shared(indexes.acquire, category=category,
-                                                                                 force=update_indexes or stale)
+            key = "orders-history:" + category
+            update = refresh_index(key)
+            if not indexes and eye_analysis and not update:
+                saved = self.store.step(self.mrn, key)
+                update = bool(saved and visits_saved and saved["saved_at"] < visits_saved)
+            result = self.query(key, "order_index",
+                                lambda category=category, update=update: self.shared(indexes.acquire, category=category,
+                                                                                   force=update)
                                 if indexes else self.sdk().orders.get_order_history(
-                                    self.mrn, OrderHistoryFilter(category=category), verified_cases=cases), refresh=refresh or stale,
+                                    self.mrn, OrderHistoryFilter(category=category), verified_cases=cases), refresh=update,
                                 validator=lambda value, _: validate_order_index(value, self.allowed_mrns), canonical=bool(indexes))
             if result is not None:
                 sources[category] = result
         history_incomplete = len(sources) < len(categories)
         history_parsed = all(order_index_complete(self.store.step(self.mrn, "orders-history:" + category)) for category in sources)
         history_complete = not history_incomplete and history_parsed
-        # A rejected row from another encounter must not hide confirmed eye
-        # orders. Verify each eye encounter when the history index is partial.
+        # Salvage known eye clinic encounters without fanning out to all
+        # departments. No set of outpatient reads establishes full history.
         history_available = not any("orders-history:" + category in self.unavailable for category in categories)
-        backfill_eye_scope = eye_only and not history_complete and history_available
-        order_indices_complete = visits is not None and history_available and (history_parsed or eye_only)
-        checked_eye_contexts = set()
+        order_indices_complete = visits is not None and history_complete
         order_cases = set()
         for raw in eligible:
             self.state.check_cancel()
-            if eye_only and not is_eye_visit(raw):
+            if eye_analysis and not is_eye_visit(raw):
                 continue
-            if raw["visit_date"] >= order_cutoff and not (history_available and (history_incomplete or backfill_eye_scope)):
+            if raw["visit_date"] >= order_cutoff and not (history_available and not history_complete):
                 continue
             selected = backfill_case(raw)
             if selected is None:
@@ -575,8 +592,6 @@ class PatientCollector:
                 sources[key] = result
             if result is None or not order_index_complete(self.store.step(self.mrn, "orders-case:" + key)):
                 order_indices_complete = False
-            else:
-                checked_eye_contexts.update(eye_order_contexts([raw], self.mrn))
         # Successful reads are already in sources. Only revisit missed branches.
         missing_keys = [] if indexes else ["orders-case:" + key for key in order_cases if key not in sources]
         for saved in self.store.steps_for(self.mrn, missing_keys).values():
@@ -588,11 +603,9 @@ class PatientCollector:
                     sources.setdefault(source, saved["payload"])
                 except (TypeError, ValueError):
                     pass
-        if eye_only and not glaucoma:
-            if backfill_eye_scope:
-                order_indices_complete = order_indices_complete and eye_contexts <= checked_eye_contexts
+        if eye_analysis and not glaucoma:
             self.store.save_step(self.mrn, SCOPE_KEY, "order_scope", {
-                "scope": "ophthalmology", "visit_signature": eye_visit_signature(visits, self.mrn),
+                "scope": ORDER_SCOPE, "visit_signature": digest(visits),
                 "history_complete": history_complete, "case_keys": sorted(order_cases),
                 "complete": order_indices_complete and not (self.options.get("start") or self.options.get("end")),
             }, self.settings.username)
@@ -601,7 +614,7 @@ class PatientCollector:
         groups = defaultdict(list)
         for source, orders in sources.items():
             for order in orders:
-                if eye_only and not order_in_eye_context(order, eye_contexts):
+                if not order_in_context(order, contexts, history_mrn=self.mrn):
                     continue
                 expected = ((order.get("mrn") if order.get("mrn") in self.allowed_mrns else None)
                             if source in {"*", "OR"} else case_sources.get(source))
@@ -624,12 +637,24 @@ class PatientCollector:
                 self.query("surgery-index", "surgery_index", lambda: self.shared(
                     resources.surgery_index, self.mrn, force=refresh or self.options["force"]), canonical=True)
             self.check()
-            self.store.save_step(self.mrn, "glaucoma-coverage", "glaucoma_coverage", {
+            marker = {
+                "order_scope": ORDER_SCOPE,
                 "requested_start": self.options["start"], "requested_end": self.options["end"],
                 "complete": not self.issues and not unknown_dates and order_indices_complete and numeric_cases_complete,
                 "visits": len(eligible), "reports": sum(map(len, reports.values())),
                 "unknown_date_cases": unknown_dates,
-            }, self.settings.username, version=False)
+            }
+            previous = self.store.step(self.mrn, "glaucoma-coverage")
+            if marker["complete"] and previous and checked_today(previous["saved_at"]):
+                from .retina_case import default_period
+
+                prior = previous["payload"]
+                period = default_period()
+                # A successful targeted refresh must not erase a complete
+                # daily pass, even when the requested periods are disjoint.
+                if prior.get("complete") and covers_period(prior, period) and not covers_period(marker, period):
+                    return visits
+            self.store.save_step(self.mrn, "glaucoma-coverage", "glaucoma_coverage", marker, self.settings.username, version=False)
             return visits
         self.collect_reports(groups)
         coverage = {
@@ -640,9 +665,9 @@ class PatientCollector:
             "numeric_cases_complete": numeric_cases_complete,
             "unknown_date_cases": unknown_dates, "issues": self.issues,
             "requested_start": self.options.get("start", ""), "requested_end": self.options.get("end", ""),
-            "order_scope": "ophthalmology" if eye_only else "all",
-            "note": ("批次取得歷年醫囑索引，僅抓取已核對眼科就診的相關報告與附件；超出歷年範圍或索引失敗時補查眼科門診，無法補查的住院／急診另列。"
-                     if eye_only else "涵蓋院方回傳的歷史索引與可補查門診；無法補查的住院／急診另列。"),
+            "order_scope": ORDER_SCOPE if eye_analysis else "all",
+            "note": ("歷年醫囑依檢查名稱收集，不限開立科別或就診類型。超出歷年範圍或索引解析不完整時另補查眼科門診。"
+                     if eye_analysis else "涵蓋院方回傳的歷史索引與可補查門診，無法補查的住院／急診另列。"),
         }
         self.store.save_step(self.mrn, "coverage", "coverage", coverage, self.settings.username)
         return visits

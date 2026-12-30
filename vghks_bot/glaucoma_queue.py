@@ -9,7 +9,7 @@ from .cataract_queue import EyeAnalysisQueue
 from .glaucoma_manual import DOCUMENT
 from .retina_case import default_period
 from .storage import ACTIVE
-from .tool_policy import CACHE
+from .tool_policy import CACHE, checked_today, covers_period
 
 
 class GlaucomaQueue(EyeAnalysisQueue):
@@ -93,9 +93,10 @@ class GlaucomaQueue(EyeAnalysisQueue):
             for mrn, member in members.items():
                 coverage, saved = markers.get(mrn, ({}, ""))
                 cleared = mrn in deletions and deletions[mrn] >= saved
-                recent = bool(not cleared and fresh(saved, CACHE.today_seconds)
-                              and coverage["requested_start"] <= period["start"]
-                              and (coverage["requested_end"] or period["end"]) >= period["end"])
+                # A completed chart covers today's automatic intake. A partial
+                # read only gets the short delay before another attempt.
+                covered = not cleared and checked_today(saved) and covers_period(coverage, period)
+                ready = covered and coverage["complete"]
                 status = latest.get(mrn, "idle")
                 # The newest saved chart can come from another cohort. Keep
                 # its partial result visible even during the no-refetch window.
@@ -106,8 +107,8 @@ class GlaucomaQueue(EyeAnalysisQueue):
                 elif mrn in pending:
                     status = "paused" if queue["state"] == "paused" else "queued"
                 rows.append({**{key: member.get(key, "") for key in ("mrn", "name", "age", "birthday", "sex")},
-                             "ready": recent and coverage["complete"] and mrn not in active,
-                             "attempted": recent or cleared,
+                             "ready": ready and mrn not in active,
+                             "attempted": cleared or ready or (covered and fresh(saved, CACHE.today_seconds)),
                              "cache_cleared": cleared, "active_run_id": active.get(mrn, ""),
                              "status": status, "data_revision": digest([revisions[mrn], deletions.get(mrn)])})
         return {"members": rows, "ready": all(row["ready"] for row in rows),

@@ -190,24 +190,41 @@ class RetinaOrdersTest(unittest.TestCase):
                          "ORDER_REF_CASE_MISMATCH", "ORDER_CASE_UNVERIFIED"} <= set(self.ctx.issues))
         self.assertEqual(collect_orders(self.ctx, [dict(rows[0], mrn="OTHER")], {"Available"}), [])
 
-    def test_case_less_history_needs_unique_attachment_proof(self):
+    def test_case_less_history_stays_independent_without_unique_attachment_proof(self):
         direct = order(detail_ref=DETAIL, pacs_ref=STUDY)
         history = replace(direct, detail_ref=None, case_no="", pdf_refs=(PDF,))
         no_proof = replace(history, pacs_ref=PacsStudyRef(MRN, "NO_PROOF"), pdf_refs=())
         self.sdk.get_case_orders.side_effect = lambda c: [direct] if c == VISIT else []
         self.sdk.get_order_history.return_value = [history, no_proof]
-        row, = self.scan()
+        row, standalone = self.scan()
         self.assertEqual(row["case_no"], "OP1")
         self.assertEqual(row["sources"], ["case", "*", "OR"])
         self.assertEqual(len(row["_links"]["pdf"]), 1)
         self.assertEqual(len(row["_links"]["study"]), 1)
-        self.assertIn("ORDER_CASE_UNVERIFIED", self.ctx.issues)
+        self.assertEqual((standalone["case_no"], standalone["visit_date"], standalone["section_code"]), ("", "", ""))
+        self.assertEqual(standalone["sources"], ["*", "OR"])
+        self.assertFalse(self.ctx.issues)
         self.ctx.cache.clear()
         second = replace(direct, detail_ref=replace(DETAIL, sequence_no="2"))
         self.sdk.get_case_orders.side_effect = lambda c: [direct, second] if c == VISIT else []
         duplicates = self.scan()
-        self.assertEqual(len(duplicates), 2)
-        self.assertTrue(all(r["sources"] == ["case"] for r in duplicates))
+        self.assertEqual(len(duplicates), 4)
+        self.assertTrue(all(r["sources"] == ["case"] for r in duplicates[:2]))
+        self.assertTrue(all(not r["case_no"] for r in duplicates[2:]))
+
+    def test_unlinked_history_accepts_only_patient_owned_exams_with_consistent_references(self):
+        row = order(case=OTHER, report_ref=OrderReportRef(MRN, "AD1", "A", "1"))
+        self.sdk.get_order_history.return_value = [
+            row, replace(row, name="Unrelated"), replace(row, case_no="BAD"), replace(row, case_type="E"),
+            replace(row, pdf_refs=(replace(PDF, mrn="OTHER", file_path=r"\\hfs01_1A0\REPORT\OTHER\synthetic.pdf"),)),
+            order(case=ALIAS), order(case=replace(OTHER, mrn="OTHER"))]
+        self.sdk.get_order_report.return_value = OrderReport(row.report_ref, {}, report_text="synthetic")
+        result, = collect_orders(self.ctx, scan_orders(self.ctx, [], []), {EXAM})
+        self.assertEqual((result["case_type"], result["case_no"], result["visit_date"]), ("A", "AD1", ""))
+        self.assertEqual(result["report_status"], "ready")
+        self.sdk.get_case_orders.assert_not_called()
+        self.sdk.get_order_report.assert_called_once_with(row.report_ref)
+        self.assertEqual(set(self.ctx.issues), {"ORDER_REF_CASE_MISMATCH", "ORDER_REF_MRN_MISMATCH", "ORDER_CASE_UNVERIFIED"})
 
     def test_cached_sdk_index_preserves_pdf_navigation_but_export_drops_it(self):
         path = rf"\\hfs01_1A0\SECTORD\lightrep\{MRN}_O_TESTPDF.pdf"

@@ -314,7 +314,10 @@ class GlaucomaTests(unittest.TestCase):
         self.order(OCT, case_no="TWO", execution_date="")
         self.order(VF, case_no="TWO", execution_date="2099-01-01")
         self.order(COLOR, case_no="TWO", status="未執行")
-        for foreign in ({"case_no": "OTHER"}, {"case_no": "UNKNOWN"}, {"mrn": OTHER},
+        for case in ("OTHER", "UNKNOWN"):
+            self.report(self.order(VF, case_no=case), [self.image(case)])
+        for foreign in ({"mrn": OTHER},
+                        {"case_no": "WARD", "detail_ref": {"mrn": MRN, "case_no": "WRONG", "case_type": "A"}},
                         {"case_no": "OLD", "detail_ref": {"mrn": OTHER, "case_no": "OLD", "case_type": "O"}}):
             self.order(VF, **foreign)
         self.order("FAG")
@@ -322,7 +325,7 @@ class GlaucomaTests(unittest.TestCase):
         day, = view["dates"]
         self.assertEqual(day["date"], self.execution)
         self.assertTrue(any("執行日" in message for message in view["issues"]))
-        self.assertCountEqual([r["kind"] for r in day["reports"]], ["vf", "vf", "oct", "color"])
+        self.assertCountEqual([r["kind"] for r in day["reports"]], ["vf"] * 4 + ["oct", "color"])
         for row in day["reports"]:
             self.assertEqual(row["time"], "08:15")
             if row["name"].endswith("(Humphrey)"):

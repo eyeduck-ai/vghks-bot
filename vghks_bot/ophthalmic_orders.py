@@ -1,5 +1,4 @@
-"""Select order provenance from verified visits, including legacy patient IDs."""
-from .analysis_store import digest
+"""Keep encounter-specific readings separate from patient-wide PRQ orders."""
 from .settings import today
 
 SCOPE_KEY = "orders-cataract-scope"
@@ -32,28 +31,19 @@ def latest_eye_outpatient(visits, mrn):
     return model(VisitCase, selected) if selected else None
 
 
-def eye_order_contexts(visits, mrn):
-    # A history row may use the lookup MRN for an encounter stored under an
-    # older MRN. Accept that mapping only when its department is unambiguous.
-    flags = {}
-    for raw in patient_visits(visits, mrn):
-        key = (raw.get("case_type"), raw["case_no"])
-        for source in {raw["mrn"], mrn}:
-            flags.setdefault((source, *key), set()).add(is_eye_visit(raw))
-    return {key for key, values in flags.items() if values == {True}}
+def order_in_context(order, contexts, *, history_mrn=None):
+    """History proves the requested MRN even without a visit or case number.
 
-
-def order_in_eye_context(order, contexts):
+    A legacy MRN still needs its verified encounter. Single-case queries
+    always require that exact case. Navigation links must agree in both modes.
+    """
     if not isinstance(order, dict):
         return False
     key = (order.get("mrn"), order.get("case_type"), order.get("case_no"))
-    return key in contexts and all(
-        not order.get(name) or (isinstance(order[name], dict)
-                               and (order[name].get("mrn"), order[name].get("case_type"), order[name].get("case_no")) == key)
+    if not key[0] or not all(isinstance(part, str) for part in key):
+        return False
+    return (key[0] == history_mrn or key in contexts) and all(
+        order.get(name) is None or (isinstance(order[name], dict) and key[1] and key[2]
+                                    and (order[name].get("mrn"), order[name].get("case_type"),
+                                         order[name].get("case_no")) == key)
         for name in ("detail_ref", "report_ref"))
-
-
-def eye_visit_signature(visits, mrn):
-    return digest(sorted((raw["mrn"], raw.get("case_type", ""), raw["case_no"],
-                          raw.get("visit_date") or "", raw.get("section_code", ""), raw.get("section_name", ""))
-                         for raw in patient_visits(visits, mrn) if is_eye_visit(raw)))

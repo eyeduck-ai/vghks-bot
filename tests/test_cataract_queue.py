@@ -5,15 +5,26 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from async_helpers import drain_workspace, wait_until, wait_workspace_task
 from vghks_sdk import RequestError
+from vghks_sdk.models import (
+    BinaryAsset,
+    ClinicalOrder,
+    OrderReport,
+    OrderReportRef,
+    PdfAttachmentRef,
+)
 
 from vghks_bot.bot import BotApplication
 from vghks_bot.bot_server import BotServer
+from vghks_bot.ophthalmic_orders import SCOPE_KEY
 from vghks_bot.selftest_bot import BotSyntheticSDK
-from vghks_bot.settings import Settings
+from vghks_bot.settings import TAIPEI, Settings
+from vghks_bot.tool_policy import ORDER_SCOPE
 
 
 class QueueSDK(BotSyntheticSDK):
@@ -78,6 +89,96 @@ class CataractQueueTests(unittest.TestCase):
 
     def numeric_calls(self, mrn):
         return [row for row in QueueSDK.calls if row[1:3] == ("numeric-history", mrn)]
+
+    def setup_report_queue(self):
+        self.queue.delay.return_value = 0
+        clock = self.enterContext(patch("vghks_bot.settings.datetime", wraps=datetime)).now
+        clock.return_value = datetime.now(TAIPEI).replace(hour=8, minute=0)
+        day = clock.return_value.date().isoformat()
+
+        def history(mrn, filters, *, verified_cases):
+            QueueSDK.calls.append(("TEST", "orders-history", mrn, filters.category))
+            return [ClinicalOrder(mrn, "ER", "E", "DBR, free charge", day, day,
+                                  report_ref=OrderReportRef(mrn, "ER", "E", "1"))]
+
+        def report(ref):
+            QueueSDK.calls.append(("TEST", "report", ref.mrn))
+            pdf = PdfAttachmentRef(ref.mrn, f"//HFS01_1A0/EMRU/{ref.mrn}/ER.pdf")
+            return OrderReport(ref, {"結果": "合成資料"}, pdf_refs=(pdf,))
+
+        def download(ref):
+            QueueSDK.calls.append(("TEST", "pdf", ref.mrn))
+            return BinaryAsset(b"%PDF-1.4\n" + ref.mrn.encode() + b"\n%%EOF\n", "application/pdf")
+
+        orders = self.work.gateway.connection.orders
+        orders.get_order_history, orders.get_order_report, orders.download_pdf = history, report, download
+        return clock
+
+    def run_queue(self):
+        self.action()
+        wait_until(lambda: self.queue.snapshot()["state"] == "completed", label="cataract intake")
+        drain_workspace(self.work)
+        return self.queue.status({"cohort_id": self.cohort["id"]})["members"]
+
+    def test_same_day_reopen_and_append_reuse_complete_patients_including_reports(self):
+        clock = self.setup_report_queue()
+        review = self.work.review
+
+        def add(mrns, new, source=None):
+            task = review.start({"kind": "resolve", "identifiers": new})
+            wait_workspace_task(self.work, task["task_id"])
+            group = review.save_set({"mrns": mrns, "source_set_id": source})
+            self.cohort = review.cohort({"set_id": group["id"]})
+            return group["id"]
+
+        base = add("TEST001 TEST002", "TEST001 TEST002")
+        members = self.run_queue()
+        self.assertEqual([m["orders_complete"] for m in members], [1, 1])
+        self.assertEqual([c[2] for c in QueueSDK.calls if c[1] == "pdf"], ["TEST001", "TEST002"])
+        QueueSDK.calls.clear()
+        clock.return_value += timedelta(hours=5)
+        self.assertTrue(all(m["ready"] for m in self.run_queue()))
+        self.assertFalse(QueueSDK.calls)
+        add("TEST001 TEST002 TEST003", "TEST003", base)
+        members = self.run_queue()
+        self.assertEqual([m["orders_complete"] for m in members], [1, 1, 1])
+        self.assertEqual({c[2] for c in QueueSDK.calls if len(c) > 2}, {"TEST003"})
+        self.assertEqual([c[1] for c in QueueSDK.calls if c[1] in {"orders-history", "report", "pdf"}],
+                         ["orders-history", "report", "pdf"])
+        self.assertEqual(len(self.work.analysis.store.run_summaries(self.cohort["id"])), 1)
+
+    def test_manual_update_and_next_day_recheck_history_without_repeating_unchanged_pdfs(self):
+        clock = self.setup_report_queue()
+        # Keep visit selectors unchanged across midnight. Only the date invalidates the full index.
+        self.work.gateway.connection.records.get_visit_cases = Mock(return_value=[])
+        self.assertTrue(all(m["ready"] for m in self.run_queue()))
+        QueueSDK.calls.clear()
+        clock.return_value += timedelta(seconds=1)
+        self.work.analysis.start({"cohort_id": self.cohort["id"], "modules": ["cataract"],
+                                  "mrn": "TEST001", "refresh": True})
+        drain_workspace(self.work)
+        self.assertEqual([c[2] for c in QueueSDK.calls if c[1] == "orders-history"], ["TEST001"])
+        self.assertFalse(any(c[1] == "pdf" for c in QueueSDK.calls))
+        QueueSDK.calls.clear()
+        clock.return_value += timedelta(days=1)
+        self.assertTrue(all(m["ready"] for m in self.run_queue()))
+        self.assertEqual([c[2] for c in QueueSDK.calls if c[1] == "orders-history"], ["TEST001", "TEST002"])
+        self.assertFalse(any(c[1] in {"report", "pdf"} for c in QueueSDK.calls))
+
+    def test_same_day_legacy_eye_scope_does_not_suppress_patient_history(self):
+        self.setup_report_queue()
+        self.run_queue()
+        store = self.work.analysis.store
+        scope = store.step("TEST001", SCOPE_KEY)
+        store.save_step("TEST001", SCOPE_KEY, scope["kind"],
+                        {**scope["payload"], "scope": "ophthalmology"}, self.work.username)
+        first, second = self.queue.status({"cohort_id": self.cohort["id"]})["members"]
+        self.assertFalse(first["ready"] or first["attempted"])
+        self.assertTrue(second["ready"])
+        QueueSDK.calls.clear()
+        self.assertTrue(all(m["ready"] for m in self.run_queue()))
+        self.assertEqual(store.step("TEST001", SCOPE_KEY)["payload"]["scope"], ORDER_SCOPE)
+        self.assertFalse(any(c[1] in {"report", "pdf"} for c in QueueSDK.calls))
 
     def test_background_wait_releases_worker_then_priority_bypasses_wait(self):
         self.action()
