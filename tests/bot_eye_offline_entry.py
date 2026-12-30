@@ -13,19 +13,20 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 
-def create_batch(directory, *, extended=True):
+def create_batch(directory, *, extended=True, cross_specialty=True):
     from async_helpers import wait_workspace_task
     from test_eye_approvals import install_synthetic_approvals
     from test_eye_export import MRN, SECOND
-    from test_eye_scans import ScanSDK
+    from test_eye_inpatient_scans import InpatientScanSDK
     from test_review_history import PDF
     from vghks_sdk.models import BinaryAsset
 
     from tools.browser_bot_fixture import synthetic_pdf, synthetic_png
     from vghks_bot.bot import BotApplication
+    from vghks_bot.eye_patient import EXTRA_OPTIONS
     from vghks_bot.settings import Settings, today
 
-    class PortableSDK(ScanSDK):
+    class PortableSDK(InpatientScanSDK):
         cataract_order_name = "Microsonography"
 
         def __init__(self, settings):
@@ -39,6 +40,9 @@ def create_batch(directory, *, extended=True):
                 if row.name == self.cataract_order_name:
                     row = replace(row, order_date=today().isoformat(), execution_date=today().isoformat())
                     result.append(replace(row, name="DBR, free charge"))
+                    if extended and cross_specialty:
+                        result.append(replace(row, name="Blood glucose", detail_ref=None, pacs_ref=None, pdf_refs=(),
+                                              report_ref=replace(row.report_ref, sequence_no="2")))
                 result.append(row)
             return result
 
@@ -75,6 +79,8 @@ def create_batch(directory, *, extended=True):
         cohort = work.review.cohort({"set_id": group["id"], "module": "eyeExport"})
         # Older formats do not carry scans or prior approvals.
         extra = {} if extended else {"scans": False, "approvals": False}
+        if extended and cross_specialty:
+            extra.update(dict.fromkeys(EXTRA_OPTIONS, True))
         run(kind="eye_export", cohort_id=cohort["id"], **extra)
         with work.eye_export.download({"cohort_id": cohort["id"]}) as (path, name, missing):
             assert missing == 0
@@ -148,6 +154,29 @@ def browser_test(preview):
                     order.get_by_role("button", name="查看內容").click()
                     expect(page.locator("#dataContent")).to_contain_text("合成文字報告")
                 page.locator('[data-close="dataDialog"]').click()
+            detail.get_by_role("button", name="歷年醫囑清單").click()
+            data = page.locator("#dataContent")
+            data.get_by_role("button", name="其他（").click()
+            data.locator("tr").filter(has_text="Blood glucose").get_by_role("button", name="查看內容").click()
+            expect(data).to_contain_text("合成文字報告")
+            page.locator('[data-close="dataDialog"]').click()
+            detail.get_by_role("button", name="歷次就診").click()
+            expect(data.locator("tr").filter(has_text="ADMIT")).to_contain_text("住院")
+            expect(data.locator("tr").filter(has_text="OTHER").get_by_role("button", name="SOAP")).to_have_count(0)
+            screenshot("visits")
+            data.locator("tr").filter(has_text="OTHER").get_by_role("button", name="數值").click()
+            expect(data).to_contain_text("0.4")
+            page.locator('[data-close="dataDialog"]').click()
+            detail.get_by_role("button", name="歷年掃描病歷").click()
+            scans = page.locator("#scanBrowserDialog")
+            scans.get_by_label("篩選掃描病歷類別").select_option("all")
+            for label in ("入院紀錄", "出院摘要", "病程記錄"):
+                row = scans.locator(".scan-row").filter(has_text=label)
+                row.get_by_role("button", name="開啟").click()
+                expect(scans.locator("#scanPreviewHost h3")).to_contain_text(label)
+                expect(scans.locator("#scanPreviewHost iframe")).to_be_visible()
+            screenshot("documents")
+            scans.get_by_role("button", name="關閉", exact=True).click()
             screenshot("review")
             page.locator('[data-tool="cataract"]').click()
             expect(cataract.locator("#analysisPatientRows button")).to_have_count(2)

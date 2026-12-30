@@ -17,7 +17,9 @@
     completed:"已完成", ready:"已完成", forbidden:"無權限"};
   const parts = {profile:"基本資料", visits:"就診清單", soap:"門診 SOAP", numeric:"單次數值",
     numeric_history:"歷年數值", surgery:"手術清單", surgery_files:"手術 PDF", order_index:"醫囑清單",
-    orders:"眼科醫囑", report:"醫囑報告", order_files:"醫囑附件", patient:"病人資料",
+    orders:"醫囑", report:"醫囑報告", order_files:"醫囑附件", patient:"病人資料",
+    non_eye_numeric:"其他科門診單次數值", inpatient_visits:"住院就診清單",
+    inpatient_scans:"住院／入院病歷 PDF", discharge_scans:"出院病歷／摘要 PDF", progress_scans:"病程紀錄 PDF",
     scans:"掃描病歷", scan_files:"掃描 PDF", approvals:"IVI 事審"};
   const reasons = {MISSING:"本機無完整紀錄", PARTIAL:"來源內容不完整", FILE_UNAVAILABLE:"檔案遺失或核對失敗",
     UNVERIFIED:"資料核對失敗", UNVERIFIED_PATIENT:"病人不符", UNVERIFIED_VISIT:"就診身分未確認",
@@ -70,19 +72,26 @@
       const chosen = (key, title, text, note) => batch.options[key] ? line(title,text,note) : line(title,"未選取");
       chosen("profile","基本資料",count("profile"," 位"));
       chosen("soap","眼科門診 SOAP",count("soap"," 份"),"來源空白 " + count("empty_soap"," 次"));
-      chosen("numeric","單次數值",count("numeric"," 次"),count("numeric_tables"," 張表"));
+      chosen("numeric","眼科門診單次數值",count("numeric"," 次"),count("numeric_tables"," 張表"));
+      if (batch.options.non_eye_numeric) line(parts.non_eye_numeric,count("non_eye_numeric"," 次"),count("non_eye_numeric_tables"," 張表"));
       chosen("numeric_history","歷年數值",count("history_tables"," 張表"),"全科");
-      chosen("scans","掃描病歷",count("scan_files"," 份"),count("scans"," 筆紀錄"));
+      chosen("scans","眼科掃描病歷",count("scan_files"," 份"),count("scans"," 筆紀錄"));
+      if (batch.options.inpatient_visits) line(parts.inpatient_visits,count("inpatient_visits"," 次"));
+      for (const key of ["inpatient_scans","discharge_scans","progress_scans"]) {
+        if (batch.options[key]) line(parts[key],count(key," 份"),"限已分類上傳檔");
+      }
       chosen("approvals","IVI 事審",count("approvals"," 件"),counts.approvals_skipped ? "非數字病歷號略過 " + count("approvals_skipped"," 位") : "");
       chosen("surgeries",task.all_surgeries ? "全科手術" : "眼科手術",count("surgeries"," 筆"),
         task.surgery_files === false ? "未選取 PDF" : "PDF " + count("surgery_files"," 份"));
-      const hasOrders = Object.keys(EyeOptions.exams).some(key =>
+      const other = batch.options.order_non_eye_text || batch.options.order_non_eye_files;
+      const exams = other ? {...EyeOptions.exams,non_eye:"其他醫囑"} : EyeOptions.exams;
+      const hasOrders = Object.keys(exams).some(key =>
         batch.options["order_"+key+"_text"] || batch.options["order_"+key+"_files"]);
       if (!hasOrders) line("眼科醫囑","未選取");
       else {
-        line("眼科醫囑合計",count("orders"," 筆"),"文字報告 " + count("reports"," 筆") +
+        line(other ? "醫囑合計" : "眼科醫囑合計",count("orders"," 筆"),"文字報告 " + count("reports"," 筆") +
           "・附件 " + count("order_files"," 份") + "・無連結 " + count("no_links"," 筆"));
-        if (batch.order_breakdown) for (const [key,title] of Object.entries(EyeOptions.exams)) {
+        if (batch.order_breakdown) for (const [key,title] of Object.entries(exams)) {
           const text = batch.options["order_"+key+"_text"], files = batch.options["order_"+key+"_files"];
           if (!text && !files) line(title,"未選取");
           else line(title,count(key+"_orders"," 筆"),

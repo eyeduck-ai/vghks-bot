@@ -121,7 +121,7 @@ class ReviewHistory:
         elif resource == "order_report":
             self.order(mrn, reference, cataract=bool(values.get("cohort_id")))
         elif resource == "scan_asset":
-            self.app.scans._verified_ref(mrn, reference)
+            self.app.scans._verified_ref(mrn, reference, eye_only=bool(values.get("cohort_id")))
         elif reference:
             raise ValueError("此歷史查詢不需要明細代碼。")
         return task, mrn, resource, reference
@@ -311,15 +311,29 @@ class ReviewHistory:
                     validate_case_orders(variants, case)
         return mrn, orders
 
+    def _offline_visit_links(self, mrn):
+        """List available actions without reading each note or each numeric report."""
+        with self.store.library.connect() as db:
+            notes = {row[0] for row in db.execute(
+                "SELECT id FROM records WHERE mrn=? AND id NOT IN (SELECT record_id FROM pending_deletions)", (mrn,))}
+            numeric = {row[0] for row in db.execute(
+                "SELECT key FROM analysis_steps WHERE mrn=? AND key LIKE 'numeric-case:%'", (mrn,))}
+        indexes = self.store.steps_for(mrn, ["orders-history:*", "scans-history"])
+        orders = {(o["mrn"], o["case_no"]) for o in indexes.get("orders-history:*", {}).get("payload", [])
+                  if o["case_type"] == "O"}
+        scans = {key for r in indexes.get("scans-history", {}).get("payload", {}).get("records", [])
+                 for key in r["cases"]}
+        return notes, numeric, orders, scans
+
     def _stored(self, mrn, resource, reference, *, cataract=False, index_steps=None):
         if resource == "scans":
             step = self.store.step(mrn, "scans-history")
-            return self.app.scans.history_data(mrn), step["saved_at"] if step else ""
+            return self.app.scans.history_data(mrn, eye_only=cataract), step["saved_at"] if step else ""
         if resource == "case_scans":
             value = self.app.scans.case_data(mrn, reference)
             return value, ""
         if resource == "scan_asset":
-            return self.app.scans.asset_data(mrn, reference), ""
+            return self.app.scans.asset_data(mrn, reference, eye_only=cataract), ""
         if resource == "numeric":
             return self._numeric_history(mrn)
         if resource in ORDER_LIST_RESOURCES:
@@ -330,14 +344,23 @@ class ReviewHistory:
             if cases is None:
                 return None, ""
             rows = []
+            offline = getattr(self.app, "eye_offline", False)
+            if offline:
+                notes, numeric, orders, scans = self._offline_visit_links(mrn)
             for raw in cases:
                 case = model(VisitCase, raw)
                 if case.patient_mrn != mrn:
                     continue
-                rows.append({"id": self._case_key(case), "date": case.visit_date.isoformat() if case.visit_date else "",
+                key = self._case_key(case)
+                outpatient = case.case_type == "O" and bool(case.visit_date and case.visit_date <= today())
+                rows.append({"id": key, "date": case.visit_date.isoformat() if case.visit_date else "",
                              "section": case.section_name or case.section_code, "case_type": case.case_type,
                              "case_no": case.case_no, "doctor": case.doctor_name,
-                             "soap_available": case.case_type == "O" and bool(case.visit_date and case.visit_date <= today())})
+                             "soap_available": outpatient and (not offline or key in notes)})
+                if offline:
+                    rows[-1].update(numeric_available=outpatient and "numeric-case:" + digest(case.identity) in numeric,
+                                    orders_available=outpatient and (case.mrn, case.case_no) in orders,
+                                    scans_available=outpatient and key in scans)
             return sorted(rows, key=lambda row: (row["date"], row["id"]), reverse=True), saved
         if resource == "case_numeric":
             case = self.case(mrn, reference)
@@ -413,7 +436,7 @@ class ReviewHistory:
             raise ValueError("請從醫囑清單或掃描病歷選擇要下載的原檔。")
         ids = _selection_ids(values.get("ids"), ARCHIVE_LIMIT)
         _, mrn, resource, reference = self.scope(values)
-        data, _ = self._stored(mrn, resource, reference)
+        data, _ = self._stored(mrn, resource, reference, cataract=bool(values.get("cohort_id")))
         orders = resource in ORDER_LIST_RESOURCES
         listed = (data or []) if orders else (data or {}).get("records", (data or {}).get("scans", []))
         rows = {}

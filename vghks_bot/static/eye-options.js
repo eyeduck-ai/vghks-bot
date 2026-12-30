@@ -43,22 +43,22 @@ window.EyeOptions = (() => {
       groups.set(checkbox(add(box,"legend"),"group_"+key,title),keys);
       return box;
     }
-    function section(key, title, choices) {
-      const box = group(general,key,title,Object.keys(choices));
+    function section(container, key, title, choices) {
+      const box = group(container,key,title,Object.keys(choices));
       const children = add(box,"div","eye-scope-items");
       for (const [name,label] of Object.entries(choices)) option(children,name,label);
       return children;
     }
 
     const head = add(panel,"div","eye-scope-head");
-    const all = checkbox(head,"select_all","全選");
+    const all = checkbox(head,"select_all","全選眼科預設項目");
     const summary = add(head,"span");
     summary.setAttribute("role","status");
     const grid = add(panel,"div","eye-scope-grid");
     const general = add(grid,"div","eye-scope-general");
-    section("patient","病人與門診",{profile:"病人基本資料", soap:"眼科門診 SOAP", scans:"眼科掃描病歷"});
-    section("numeric","檢查數值",{numeric:"單次門診數值", numeric_history:"歷年數值（全科）"});
-    const surgery = section("surgery","手術紀錄",{surgeries:"眼科手術紀錄", surgery_files:"手術紀錄 PDF"});
+    section(general,"patient","病人與門診",{profile:"病人基本資料", soap:"眼科門診 SOAP", scans:"眼科掃描病歷"});
+    section(general,"numeric","檢查數值",{numeric:"眼科門診單次數值", numeric_history:"歷年數值（全科）"});
+    const surgery = section(general,"surgery","手術紀錄",{surgeries:"眼科手術紀錄", surgery_files:"手術紀錄 PDF"});
     // Opt in separately. Neither the surgery group nor Select All broadens the specialty scope.
     const extra = option(surgery,"all_surgeries","另含其他科別手術");
     extra.parentElement.className = "eye-scope-extra";
@@ -95,10 +95,37 @@ window.EyeOptions = (() => {
         orderKeys.push(key);
       }
     }
-    groups.set(all,Object.keys(fields).filter(key=>key!=="all_surgeries"));
+    const keysIn = container=>Array.from(container.querySelectorAll("[data-option]"), input=>input.dataset.option);
+    const defaults = keysIn(grid).filter(key=>key!=="all_surgeries");
+    groups.set(all,defaults);
+
+    const extension = add(panel,"fieldset","eye-scope-extension");
+    const legend = add(extension,"legend");
+    add(legend,"span").textContent = "延伸範圍（另選）";
+    const extended = checkbox(legend,"select_extended","全選延伸項目");
+    const tally = add(legend,"span","eye-scope-tally");
+    tally.setAttribute("role","status");
+    const additional = add(extension,"div","eye-scope-additional");
+    const otherOrders = section(additional,"non_eye_orders","其他醫囑",{
+      order_non_eye_text:"醫囑與文字報告", order_non_eye_files:"影像與 PDF"
+    });
+    add(otherOrders,"small").textContent = "依病歷檢閱的「其他醫囑」分類。";
+    const otherNumeric = add(additional,"div","eye-scope-outpatient");
+    option(otherNumeric,"non_eye_numeric","其他科門診單次數值");
+    add(otherNumeric,"small").textContent = "歷年數值已包含全科。";
+    const inpatient = section(additional,"inpatient","住院資料",{
+      inpatient_visits:"住院就診清單（日期、科別、就診號）",
+      inpatient_scans:"住院／入院病歷 PDF", discharge_scans:"出院病歷／摘要 PDF", progress_scans:"病程紀錄 PDF"
+    });
+    const scanHint = add(inpatient,"small");
+    scanHint.textContent = "限院方已分類的上傳 PDF，未含電子病歷全文。";
+    groups.set(extended,keysIn(extension));
 
     function read() {
       return Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,!input.disabled && input.checked]));
+    }
+    function valid() {
+      return Object.values(fields).some(input=>!input.disabled && input.checked);
     }
     function update() {
       if (!fields.surgeries.checked) fields.surgery_files.checked = extra.checked = false;
@@ -108,23 +135,31 @@ window.EyeOptions = (() => {
         toggle.disabled = !available.length;
         toggle.checked = count > 0 && count === available.length;
         toggle.indeterminate = count > 0 && !toggle.checked;
-        if (toggle === all) {
-          summary.textContent = count ? "已選 "+count+" / "+available.length+" 項"+
-            (extra.checked ? "，另含其他科別手術" : "") : "請至少選擇一項";
+        if (toggle === all || toggle === extended) {
+          const output = toggle === all ? summary : tally;
+          const text = "已選 "+count+" / "+available.length+" 項"+
+            (toggle === all && extra.checked ? "，另含其他科別手術" : "");
+          if (output.textContent !== text) output.textContent = text;
         }
       }
+      if (!valid()) (all.disabled ? tally : summary).textContent = "請至少選擇一項";
     }
     function reset(scope, restrict=false) {
       for (const [key,input] of Object.entries(fields)) {
         const surgeryChild = input === extra || input === fields.surgery_files;
-        const checked = scope ? scope[key] === true && (!surgeryChild || scope.surgeries === true) : !restrict && input !== extra;
+        const checked = scope ? scope[key] === true && (!surgeryChild || scope.surgeries === true) :
+          !restrict && defaults.includes(key);
         input.checked = checked;
         input.disabled = input.parentElement.hidden = restrict && !checked;
       }
       update();
       // In a ZIP subset keep row and column alignment, but omit unavailable controls.
-      for (const box of grid.querySelectorAll("fieldset")) box.hidden = box.querySelector("legend input").disabled;
-      general.hidden = Array.from(general.querySelectorAll("[data-option]")).every(input=>input.disabled);
+      for (const box of panel.querySelectorAll(".eye-scope-group")) box.hidden = box.querySelector("legend input").disabled;
+      head.hidden = grid.hidden = all.disabled;
+      extension.hidden = extended.disabled;
+      otherNumeric.hidden = fields.non_eye_numeric.disabled;
+      scanHint.hidden = fields.inpatient_scans.disabled && fields.discharge_scans.disabled && fields.progress_scans.disabled;
+      general.hidden = keysIn(general).every(key=>fields[key].disabled);
       for (const row of body.rows) row.hidden = row.querySelector("th input").disabled;
       for (const column of Object.values(columns)) {
         column.closest("th").hidden = column.disabled;
@@ -141,7 +176,7 @@ window.EyeOptions = (() => {
       onChange(read());
     });
     reset();
-    return {read,reset,valid:()=>Object.values(read()).some(Boolean)};
+    return {read,reset,valid};
   }
   return {mount,exams};
 })();

@@ -9,9 +9,9 @@ from vghks_sdk.models import BinaryAsset
 
 from .analysis_fetch import model, order_identity, validate_case_report, validate_patient
 from .analysis_store import digest
-from .eye_archive import LEGACY_SCHEMA, SCHEMA, clinical
+from .eye_archive import LEGACY_SCHEMA, SCHEMA, V3_SCHEMA, clinical
 from .eye_oct import is_oct
-from .eye_patient import ASSET_GROUPS, ORDER_OPTIONS, order_parts, pick
+from .eye_patient import ASSET_GROUPS, INPATIENT_SCANS, ORDER_OPTIONS, order_parts, pick
 from .ophthalmic_orders import SCOPE_KEY, eye_visit_signature, is_eye_visit
 from .order_display import ORDER_TYPES, order_category
 from .order_indexes import OrderIndexes
@@ -47,8 +47,8 @@ def _observed(value):
 def _order(row):
     order = pick(row, "mrn", "case_type", "case_no", "name", "order_date", "execution_date", "status", "requester")
     if (not all(isinstance(value, str) for value in order.values()) or not isinstance(row["sequence_no"], str)
-            or row["ophthalmic"] is not True):
-        raise ValueError("離線醫囑不在眼科檢查範圍。")
+            or not order.get("name", "").strip() or type(row["ophthalmic"]) is not bool):
+        raise ValueError("離線醫囑格式不正確。")
     # Recompute the original identity, without reconstructing any navigation link.
     # An explicit empty sequence on a detail reference and a missing
     # reference both serialize as "". The original order ID disambiguates.
@@ -71,7 +71,7 @@ class _Restore:
         for field in ASSET_GROUPS:
             for row, raw in zip(self.patient.get(field, []), patient.get(field, []), strict=True):
                 row["attachments"] = raw["attachments"]
-        for field in ("profile", "numeric_history", "surgeries", "approvals", "scans"):
+        for field in ("profile", "numeric_history", "surgeries", "approvals"):
             if not options[field] and self.patient.get(field):
                 raise ValueError("資料不在這次勾選的範圍。")
         self.issues = self.patient["issues"]
@@ -127,21 +127,27 @@ class _Restore:
 
     def visit(self, row):
         raw, case = _case(row, self.mrn, legacy=self.legacy)
-        if (case.case_type != "O" or not is_eye_visit(raw) or not case.visit_date or case.visit_date > today()
-                or case.identity in self.visits):
-            raise ValueError("離線眼科門診重複或不在範圍內。")
+        eye = case.case_type == "O" and is_eye_visit(raw)
+        if case.case_type == "O":
+            allowed = (any(self.options[k] for k in ("soap", "numeric", "scans")) if eye
+                       else self.options["non_eye_numeric"])
+        else:
+            allowed = case.case_type == "A" and self.options["inpatient_visits"]
+        if not allowed or not case.visit_date or case.visit_date > today() or case.identity in self.visits:
+            raise ValueError("離線就診重複或不在範圍內。")
         self.visits[case.identity] = raw
         for source in {self.mrn, case.mrn}:
             context = source, case.case_type, case.case_no
             if self.contexts.setdefault(context, raw) != raw:
                 self.contexts[context] = None
         view = {"visit": raw}
-        self.retina["visits"].append(view)
+        if eye:
+            self.retina["visits"].append(view)
         if row.get("numeric") is not None:
-            if not self.options["numeric"]:
+            if case.case_type != "O" or not self.options["numeric" if eye else "non_eye_numeric"]:
                 raise ValueError("單次數值不在打包範圍。")
             view["numeric"] = self.numeric(row["numeric"], case)
-        if not self.options["soap"]:
+        if not eye or not self.options["soap"]:
             if any(key in row for key in ("soap", "soap_structure", "soap_status", "soap_saved_at")):
                 raise ValueError("SOAP 不在打包範圍。")
             return
@@ -246,7 +252,7 @@ class _Restore:
                 fields = validated_report_fields(part["fields"], order["mrn"], order["case_no"])
                 report[name].append({**pick(part, "text", "status", "text_extraction_notes"), "fields": fields})
         # Keep cataract and field studies out of the IVI image queue.
-        selected = default_selected(order["name"]) or is_oct(order["name"])
+        selected = row["ophthalmic"] and (default_selected(order["name"]) or is_oct(order["name"]))
         assets, files = self.attachments(row, ["order", key], retina=selected, allowed=include_files)
         report["assets"] = assets
         if (self.missing("order_files", "report", position=position)
@@ -258,7 +264,7 @@ class _Restore:
                                                      "message": "離線包未包含完整報告或附件。"}])
         self.save("history-order:" + key, "order_report", report, row.get("report_saved_at"),
                   complete=report["status"] != "partial")
-        if selected or automatic(order["name"]):
+        if selected or row["ophthalmic"] and automatic(order["name"]):
             self.retina["orders"].append({
                 **order, "id": key, "mrn": self.mrn, "source_mrn": order["mrn"],
                 "selection": "selected" if selected else "automatic", "report_status": report["status"],
@@ -269,8 +275,9 @@ class _Restore:
         orders = {}
         for i, row in enumerate(self.patient["orders"], 1):
             order = _order(row)
-            category = order_category(order["name"])
-            if not category or self.patient.get("schema") == SCHEMA and row.get("order_type") != category:
+            category = order_category(order["name"]) or "non_eye"
+            if (row["ophthalmic"] != (category != "non_eye")
+                    or self.patient.get("schema") in {V3_SCHEMA, SCHEMA} and row.get("order_type") != category):
                 raise ValueError("離線醫囑分類與檢查名稱不符。")
             include_text, include_files = order_parts(self.options, category)
             if not include_text and (not include_files or row.get("texts") or row.get("details")):
@@ -283,14 +290,15 @@ class _Restore:
         rows = list(self.visits.values())
         if not self.patient.get("visits_checked_at") and not rows:
             return
-        # The portable chart contains only the eye subset. It cannot prove
+        # The portable chart contains only the selected subset. It cannot prove
         # all-department visit or order coverage, even for a successful job.
         self.save("visits", "visits", rows, self.patient.get("visits_checked_at"), complete=False, scope="eye_export")
         latest = max(self.notes, key=self.notes.get, default=None)
         if latest:
             self.save("cataract-soap", "cataract_soap", {"record_id": latest, "status": "ready"})
         elif self.options["soap"] and not self.missing("soap", "visits"):
-            self.save("cataract-soap", "cataract_soap", {"status": "missing" if rows else "no_visit", "record_id": ""})
+            has_eye = any(v["case_type"] == "O" and is_eye_visit(v) for v in rows)
+            self.save("cataract-soap", "cataract_soap", {"status": "missing" if has_eye else "no_visit", "record_id": ""})
         if "orders_checked_at" not in self.patient and not orders:
             return
         indexes = OrderIndexes(self.work, self.mrn, [model(VisitCase, v) for v in rows])
@@ -316,10 +324,12 @@ class _Restore:
                 self.visit(row)
             self.indexes()
             self.surgeries()
-            if self.options["scans"] and (self.patient.get("scans") or self.patient.get("scans_checked_at")):
+            if self.patient.get("scans") or self.patient.get("scans_checked_at"):
                 from . import eye_scans
 
-                eye_scans.restore(self.work, self.patient, self.read_asset)
+                if not any(self.options[k] for k in ("scans", *INPATIENT_SCANS)):
+                    raise ValueError("掃描病歷不在打包範圍。")
+                eye_scans.restore(self.work, self.patient, self.read_asset, options=self.options)
             if "approvals" in self.patient:
                 from . import eye_approvals
 

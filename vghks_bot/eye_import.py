@@ -27,8 +27,9 @@ from .eye_archive import (
     MAX_JSON,
     SCHEMA,
     V2_SCHEMA,
+    V3_SCHEMA,
 )
-from .eye_patient import LEGACY_OPTIONS, OPTIONS, V2_OPTIONS, options
+from .eye_patient import LEGACY_OPTIONS, OPTIONS, V2_OPTIONS, V3_OPTIONS, options
 from .eye_restore import restore_patient
 from .review import record_case
 from .review_history import ARCHIVE_MIMES
@@ -36,7 +37,8 @@ from .settings import timestamp, today
 from .tags import classification
 
 INVALID = "眼科 ZIP 格式、資料歸屬或檔案校驗不符。請重新取得完整的原始 ZIP。"
-SCHEMA_OPTIONS = {LEGACY_SCHEMA: LEGACY_OPTIONS, V2_SCHEMA: V2_OPTIONS, SCHEMA: OPTIONS.keys()}
+SCHEMA_OPTIONS = {LEGACY_SCHEMA: LEGACY_OPTIONS, V2_SCHEMA: V2_OPTIONS, V3_SCHEMA: V3_OPTIONS.keys(),
+                  SCHEMA: OPTIONS.keys()}
 
 
 def _require(condition):
@@ -116,8 +118,9 @@ class EyePackage:
         if row["status"] in ("error", "forbidden"):
             return None
         _require(row["status"] in ("ready", "partial"))
-        if not any(patient.get(field) for field in ("profile", "visits", "numeric_history", "orders", "surgeries",
-                                                    "scans", "approvals")):
+        checked_admissions = self.scope["inpatient_visits"] and patient.get("visits_checked_at")
+        if not checked_admissions and not any(patient.get(field) for field in (
+                "profile", "visits", "numeric_history", "orders", "surgeries", "scans", "scans_checked_at", "approvals")):
             # Pausing before the first request leaves an explicit manifest
             # entry. Do not turn an unqueried MRN into an empty medical chart.
             return None

@@ -88,6 +88,37 @@
 .eye-scope-table td label {justify-content:center}
 .eye-scope-table td:has(label[hidden])::after {content:"—";color:var(--ui-muted)}
 .eye-scope-table tbody tr:focus-within {background:var(--ui-accent-soft)}
+.eye-scope-extension {
+  min-inline-size:0;
+  border:0;
+  border-top:1px solid var(--ui-border);
+  margin:12px 0 0;
+  padding:5px 0 0;
+}
+.eye-scope-head[hidden] ~ .eye-scope-extension {margin:0;border:0}
+.eye-scope-extension > legend {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:2px 14px;
+  padding:0 12px 0 3px;
+  font-weight:600;
+}
+.eye-scope-tally {font-size:13px;font-weight:400;color:var(--ui-accent);font-variant-numeric:tabular-nums}
+.eye-scope-additional {display:flex;align-items:start;flex-wrap:wrap;gap:6px 20px}
+.eye-scope-additional > * {flex:1 1 172px;min-inline-size:0}
+.eye-scope-outpatient > label {font-weight:600;color:var(--ui-accent)}
+.eye-scope-additional small {
+  display:block;
+  grid-column:1/-1;
+  margin:3px;
+  font-size:12px;
+  color:var(--ui-muted);
+}
+.eye-scope-outpatient small {margin-inline-start:27px}
+.eye-scope-additional > :last-child {flex:2 1 350px}
+.eye-scope-additional .eye-scope-items {grid-template-columns:repeat(auto-fit,minmax(min(146px,100%),1fr))}
+.eye-scope-additional label:has([data-option="inpatient_visits"]) {grid-column:1/-1}
 @media (hover:hover) {
   .eye-scope label:hover {color:var(--ui-accent);background:var(--ui-accent-soft);border-radius:4px}
   .eye-scope-table tbody tr:hover {background:var(--ui-subtle)}
@@ -103,6 +134,13 @@
 }
 @media (max-width:540px) {
   .eye-scope {padding:3px 8px 9px}
+  .eye-scope-extension > legend {column-gap:8px;padding-right:0}
+  .eye-scope-extension > legend > span:first-child {flex-basis:100%}
+}
+@media (min-width:780px) and (pointer:fine) {
+  dialog .eye-scope {--eye-target:26px;margin-block:8px;padding-block:2px 8px}
+  dialog .eye-scope-general > fieldset {margin-bottom:3px}
+  dialog .eye-scope-extension {margin-top:6px}
 }
 @media (pointer:coarse) {
   .eye-scope {--eye-target:48px}

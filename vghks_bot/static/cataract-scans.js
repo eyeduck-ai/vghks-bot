@@ -73,7 +73,11 @@ window.CataractScans = (() => {
       status.classList.toggle("form-error", error);
       status.classList.toggle("muted", !error);
     }
-    const records = () => result?.data?.records || [...(result?.data?.scans || []), ...(result?.data?.unclassified || [])];
+    function records() {
+      const data = result?.data;
+      const rows = data?.records || [...(data?.scans || []), ...(data?.unclassified || [])];
+      return data?.eye_offline ? rows.filter(row => row.eye && (!row.scan_type || row.scan_type === "scans")) : rows;
+    }
 
     function render(value) {
       const selectedDigest = files.get(selectedId)?.digest;
@@ -110,7 +114,7 @@ window.CataractScans = (() => {
       }
       renderRows();
       if (value.data?.eye_offline) {
-        setStatus(!value.data.index_loaded ? "離線包未收錄掃描索引。" :
+        setStatus(!value.data.index_loaded ? "離線包未收錄眼科掃描索引。" :
           value.data.packaged_complete ? `離線包收錄 ${rows.length} 份眼科掃描病歷。` :
           "離線包的眼科掃描病歷有缺漏，可勾選已保存的 PDF。");
         return;

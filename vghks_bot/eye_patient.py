@@ -29,7 +29,11 @@ from .tool_policy import CACHE
 ORDER_OPTIONS = tuple(f"order_{category}_{part}" for category in ORDER_TYPES for part in ("text", "files"))
 BASE_OPTIONS = {"profile": True, "soap": True, "numeric": True, "numeric_history": True,
                 "scans": True, "approvals": True, "surgeries": True, "surgery_files": True, "all_surgeries": False}
-OPTIONS = {**BASE_OPTIONS, **dict.fromkeys(ORDER_OPTIONS, True)}
+V3_OPTIONS = {**BASE_OPTIONS, **dict.fromkeys(ORDER_OPTIONS, True)}
+EXTENDED_ORDERS = ("order_non_eye_text", "order_non_eye_files")
+INPATIENT_SCANS = ("inpatient_scans", "discharge_scans", "progress_scans")
+EXTRA_OPTIONS = (*EXTENDED_ORDERS, "non_eye_numeric", "inpatient_visits", *INPATIENT_SCANS)
+OPTIONS = {**V3_OPTIONS, **dict.fromkeys(EXTRA_OPTIONS, False)}
 V2_OPTIONS = BASE_OPTIONS.keys() | {"orders", "order_files", "oct"}
 LEGACY_OPTIONS = {"order_files", "surgery_files", "all_surgeries"}
 ASSET_GROUPS = ("orders", "surgeries", "scans")
@@ -37,9 +41,10 @@ ASSET_GROUPS = ("orders", "surgeries", "scans")
 
 def options(values, *, legacy=False):
     result = {key: values.get(key, default) for key, default in BASE_OPTIONS.items()}
+    result.update((key, values.get(key, False)) for key in EXTRA_OPTIONS)
     # A partial matrix must never silently enable absent categories. Existing v1/v2
     # tasks have a single text flag and separate file flags for OCT and other orders.
-    matrix = {key for key in values if key.startswith("order_") and key != "order_files"}
+    matrix = {key for key in values if key.startswith("order_") and key != "order_files"} - set(EXTENDED_ORDERS)
     if matrix:
         if matrix != set(ORDER_OPTIONS) or {"orders", "order_files", "oct"} & values.keys():
             raise ValueError("請確認眼科醫囑的種類與報告選項。")
@@ -62,12 +67,12 @@ def options(values, *, legacy=False):
             raise ValueError("請同時勾選手術紀錄。")
         result["surgery_files"] = False
     if not any(result.values()):
-        raise ValueError("請至少勾選一項眼科資料。")
+        raise ValueError("請至少勾選一項資料。")
     return result
 
 
 def has_orders(scope):
-    return any(scope[key] for key in ORDER_OPTIONS)
+    return any(scope[key] for key in (*ORDER_OPTIONS, *EXTENDED_ORDERS))
 
 
 def order_parts(scope, category):
@@ -186,22 +191,39 @@ class PatientData:
                                     visits_saved=assessment.get("same_since") or saved)
         self.proof = self.resources.prepare_cases(self.mrn, cases) if self.online else None
         selected, ambiguous = {}, set()
+        scope = self.options
+        other = scope["non_eye_numeric"] or any(scope[k] for k in EXTENDED_ORDERS)
+        eye = has_orders(scope) or any(scope[k] for k in ("soap", "numeric", "scans"))
+        eyes, others, admissions = [], [], []
         for raw, case in zip(rows, cases, strict=True):
-            if case.case_type != "O" or not is_eye_visit(raw):
+            if case.case_type == "O":
+                if is_eye_visit(raw):
+                    target = eyes if eye else None
+                else:
+                    target = others if other else None
+                if target is None:
+                    continue
+            elif case.case_type == "A" and scope["inpatient_visits"]:
+                target = admissions
+            else:
                 continue
             if not case.case_no or not case.visit_date:
                 self.issue("visits", "INCOMPLETE_VISIT")
             elif case.visit_date <= today():
                 if case.identity in ambiguous:
                     continue
-                if case.identity in selected and selected[case.identity] != case:
+                if case.identity in selected and selected[case.identity][0] != case:
                     ambiguous.add(case.identity)
                     del selected[case.identity]
                     self.issue("visits", "AMBIGUOUS_VISIT")
                     continue
-                selected[case.identity] = case
-        self.counts["visits"] = len(selected)
-        return sorted(selected.values(), key=lambda case: case.visit_date, reverse=True)
+                selected[case.identity] = case, target
+        for case, target in sorted(selected.values(), key=lambda pair: pair[0].visit_date, reverse=True):
+            target.append(case)
+        self.counts["visits"] = len(eyes)
+        if scope["inpatient_visits"]:
+            self.counts["inpatient_visits"] = len(admissions)
+        return eyes, others, admissions
 
     def _numeric_history(self):
         step = self.store.step(self.mrn, "numeric-history")
@@ -254,22 +276,22 @@ class PatientData:
                      **pick(record, "soap", "soap_structure"))
         self.counts["soap"] += 1
 
-    def _numeric(self, case, visit, position):
+    def _numeric(self, case, visit, position, part):
         acquired = (self.resources.case_numeric(self.mrn, case, readiness=self.readiness) if self.online
                     else self.resources.cached_numeric(self.app, self.mrn, case, allow_stale=True,
                                                        allow_partial=True))
         if not acquired:
-            self.issue("numeric", "MISSING", position)
+            self.issue(part, "MISSING", position)
             return
         tables = acquired.value["tables"]
         partial = (acquired.assessment.get("complete") is False or acquired.assessment.get("issues")
                    or any(t.get("parsing_issues") for t in tables))
         if partial:
-            self.issue("numeric", "PARTIAL", position)
+            self.issue(part, "PARTIAL", position)
         visit.update(numeric={"tables": tables, "saved_at": acquired.saved_at,
                               "status": "partial" if partial else "ready" if tables else "empty"})
-        self.counts["numeric"] += 1
-        self.counts["numeric_tables"] += len(tables)
+        self.counts[part] += 1
+        self.counts[part + "_tables"] += len(tables)
 
     def _order_index(self, cases):
         from .retina_download.shared_index import current_index
@@ -326,15 +348,18 @@ class PatientData:
         # Use exactly the category shown by the review page, across departments.
         orders = []
         for row in self.history._public_orders(groups):
-            if row["ophthalmic"]:
-                category = order_category(row["name"])
-                if any(order_parts(self.options, category)):
-                    orders.append((row, category))
+            if not row["name"].strip():
+                if any(self.options[k] for k in EXTENDED_ORDERS):
+                    self.issue("orders", "UNVERIFIED")
+                continue
+            category = order_category(row["name"]) or "non_eye"
+            if any(order_parts(self.options, category)):
+                orders.append((row, category))
         cases = {(mrn, c.case_type, c.case_no): c for c in self.indexes.cases
                  for mrn in (self.mrn, c.mrn) if c.case_no}
         self.counts["orders"] = len(orders)
         for i, (row, category) in enumerate(orders, 1):
-            yield f"核對眼科醫囑 {i} / {len(orders)}"
+            yield f"核對醫囑 {i} / {len(orders)}"
             self.check()
             variants = groups[row["id"]]
             order = variants[0]
@@ -465,6 +490,26 @@ class PatientData:
                         asset = step["payload"]
                     self._file(asset, row, "surgery_files", i, key=key)
 
+    def _outpatient(self, cases, *, eye):
+        part = "numeric" if eye else "non_eye_numeric"
+        label = "眼科" if eye else "其他科"
+        for i, case in enumerate(cases, 1):
+            visit = self._visit_fields(case)
+            if not self.online:
+                self.data["visits"].append(visit)
+            if eye and self.options["soap"]:
+                visit["soap_status"] = "missing"
+                yield f"眼科門診病歷 {i} / {len(cases)}"
+                self.check()
+                with self.attempt("soap", i):
+                    self._soap(case, visit, i)
+            if self.options[part]:
+                visit["numeric"] = None
+                yield f"{label}門診單次數值 {i} / {len(cases)}"
+                self.check()
+                with self.attempt(part, i):
+                    self._numeric(case, visit, i, part)
+
     def collect(self, readiness=None, check=lambda: None):
         self.readiness, self.check = readiness, check
         scope = self.options
@@ -481,7 +526,8 @@ class PatientData:
                 self.fail("error", "UNVERIFIED_PATIENT")
                 return
         cases = None
-        if has_orders(scope) or any(scope[k] for k in ("soap", "numeric", "scans")):
+        eye_visits = any(scope[k] for k in ("soap", "numeric", "scans"))
+        if has_orders(scope) or eye_visits or scope["non_eye_numeric"] or scope["inpatient_visits"]:
             yield "核對歷次就診"
             self.check()
             try:
@@ -494,36 +540,28 @@ class PatientData:
             self.check()
             with self.attempt("numeric_history"):
                 self._numeric_history()
-        for i, case in enumerate(cases or (), 1):
-            if not (scope["soap"] or scope["numeric"] or scope["scans"]):
-                break
-            visit = self._visit_fields(case)
+        eyes, others, admissions = cases or ([], [], [])
+        if cases is not None:
+            if eye_visits:
+                yield from self._outpatient(eyes, eye=True)
+            if scope["non_eye_numeric"]:
+                yield from self._outpatient(others, eye=False)
             if not self.online:
-                self.data["visits"].append(visit)
-            if scope["soap"]:
-                visit["soap_status"] = "missing"
-                yield f"眼科門診病歷 {i} / {len(cases)}"
-                self.check()
-                with self.attempt("soap", i):
-                    self._soap(case, visit, i)
-            if scope["numeric"]:
-                visit["numeric"] = None
-                yield f"單次數值 {i} / {len(cases)}"
-                self.check()
-                with self.attempt("numeric", i):
-                    self._numeric(case, visit, i)
-        if scope["scans"] and cases is not None:
+                self.data["visits"].extend(self._visit_fields(case) for case in admissions)
+        scan_parts = [k for k in ("scans", *INPATIENT_SCANS) if scope[k]]
+        if scan_parts and (cases is not None or scan_parts != ["scans"]):
             from . import eye_scans
 
-            with self.attempt("scans"):
-                yield from eye_scans.collect(self, cases)
+            with self.attempt(scan_parts[0]):
+                yield from eye_scans.collect(self, eyes if scope["scans"] else [])
         if scope["surgeries"]:
             yield "核對手術清單"
             self.check()
             with self.attempt("surgery"):
                 yield from self._surgery()
         if cases is not None and has_orders(scope):
-            yield from self._order_index(cases)
+            outpatient = eyes + others if any(scope[k] for k in EXTENDED_ORDERS) else eyes
+            yield from self._order_index(outpatient)
             yield from self._orders()
         if scope["approvals"]:
             from . import eye_approvals

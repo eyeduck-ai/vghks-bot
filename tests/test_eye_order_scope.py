@@ -143,7 +143,7 @@ class EyeOrderScopeTests(unittest.TestCase):
                 files = {name: source.read(name) for name in source.namelist()}
         self.assertEqual((OrderScopeSDK.calls, OrderScopeSDK.branches), before)
         index = json.loads(files["manifest.json"])
-        self.assertEqual(index["schema"], "vghks-eye-export-v3")
+        self.assertEqual(index["schema"], "vghks-eye-export-v4")
         self.assertEqual(index["options"], {**scope, "contacts": False})
         patient = json.loads(files[index["patients"][0]["path"]])
         expected = [seq for seq, (group, _) in EXAMS.items() if group and

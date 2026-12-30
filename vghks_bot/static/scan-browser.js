@@ -3,7 +3,7 @@
 window.ScanBrowser = (() => {
   let context = null, task = "", starting = false, serial = 0, previewSerial = 0, selectedId = "";
   let catalog = null, previewHost = null, rendered = "";
-  let categoryFilter = "eye", searchText = "", archive = null;
+  let categoryFilter = "", searchText = "", archive = null;
   const make = (tag, label, cls) => {
     const el = document.createElement(tag);
     if (label !== undefined) el.textContent = label;
@@ -94,7 +94,7 @@ window.ScanBrowser = (() => {
     if (options.archive && window.ReviewArchive) archive = {
       selected: new Set(), rows: new Map(), checks: [], visible: [], busy: false, notice: "", error: false,
     };
-    categoryFilter = "eye";
+    categoryFilter = "";
     searchText = "";
     const displayName = (window.ClinicalUI?.patientName?.(options.patient_name) ?? options.patient_name) || "姓名未提供";
     window.FileCompare?.context(options.account, options.mrn, displayName);
@@ -292,8 +292,17 @@ window.ScanBrowser = (() => {
     }
     if (historical) target.append(make("p", `顯示 ${visible.length} / ${records.length} 筆掃描病歷`, "scan-caption"));
     if (visible.length) visible.forEach((row, index) => target.append(scanRow(row, index)));
-    else target.append(make("p", historical ? "此篩選條件沒有掃描病歷。" : "該次 SOAP 未提供掃描病歷。", "scan-caption"));
+    else target.append(make("p", !historical ? "該次 SOAP 未提供掃描病歷。" :
+      data.scope_note && !records.length && data.packaged_complete ? "上傳索引沒有符合勾選類別的 PDF。" :
+      "此篩選條件沒有掃描病歷。", "scan-caption"));
     syncArchive();
+  }
+  function offlineSummary(data) {
+    if (!data.index_loaded) return "離線包未收錄掃描索引。";
+    if (!data.scope_note) return data.packaged_complete ?
+      `離線包收錄 ${data.records.length} 份眼科掃描病歷。` : "離線包的眼科掃描病歷有缺漏。";
+    const included = data.scan_scope.map(row => `${row.label} ${row.count} 份`).join("、");
+    return `離線包收錄 ${included}。` + (data.packaged_complete ? "" : "部分資料有缺漏。");
   }
   function render(result) {
     const data = result.data, online = canFetch();
@@ -321,20 +330,21 @@ window.ScanBrowser = (() => {
       for (const id of archive.selected) if (!archive.rows.has(id)) archive.selected.delete(id);
     }
     if (context.resource === "scans") {
-      catalog.append(make("p", data.eye_offline ?
-        (!data.index_loaded ? "離線包未收錄掃描索引。" : data.packaged_complete ?
-          `離線包收錄 ${data.records.length} 份眼科掃描病歷。` : "離線包的眼科掃描病歷有缺漏。") :
+      catalog.append(make("p", data.eye_offline ? offlineSummary(data) :
         data.history_loaded ?
         `完整歷年索引已保存 · ${data.records?.length || 0} 筆 · ${data.categories?.length || 0} 種院方類別` :
         data.cache_error ? "已存索引無法核對；連線後可重新取得完整類別清單。" :
         data.index_loaded ? "目前顯示舊版索引；連線後會更新類別與日期。" : "尚未取得歷年掃描索引。", "scan-caption"));
+      if (data.scope_note) catalog.append(make("p", data.scope_note, "scan-caption"));
       if (data.link_error) catalog.append(make("p", "已存就診連結無法核對；歷年類別清單仍可查看。", "scan-error"));
       if (online) catalog.append(button("更新索引", () => start({kind:"history", ...base(), force:true})));
       const filters = make("div", undefined, "scan-filters");
       const categoryLabel = make("label", "病歷類別");
       const categorySelect = make("select");
       categorySelect.setAttribute("aria-label", "篩選掃描病歷類別");
-      [["eye", "眼科紀錄"], ["all", "全部類別"], ["unknown", "類別未提供"]].forEach(([value, name]) => {
+      const defaults = data.scope_note && !data.scan_scope.some(row => row.key === "scans") ?
+        [["all", "全部類別"]] : [["eye", "眼科紀錄"], ["all", "全部類別"], ["unknown", "類別未提供"]];
+      defaults.forEach(([value, name]) => {
         const option = make("option", name); option.value = value; categorySelect.append(option);
       });
       (data.categories || []).forEach(category => {
@@ -342,8 +352,10 @@ window.ScanBrowser = (() => {
         option.value = "category:" + categoryKey(category);
         categorySelect.append(option);
       });
+      const initial = data.scope_note ? "all" : "eye";
+      categoryFilter ||= initial;
       categorySelect.value = categoryFilter;
-      if (categorySelect.selectedIndex < 0) {categoryFilter = "eye"; categorySelect.value = categoryFilter;}
+      if (categorySelect.selectedIndex < 0) {categoryFilter = initial; categorySelect.value = categoryFilter;}
       categoryLabel.append(categorySelect);
       const searchLabel = make("label", "搜尋");
       const search = make("input");

@@ -14,13 +14,23 @@ from vghks_sdk.models import NumericHistoryFilter, OrderHistoryFilter, SurgeryHi
 
 from . import __version__
 from .downloads import EXTENSIONS
-from .eye_patient import ASSET_GROUPS, OPTIONS, PatientData, has_orders, linked_file, options
+from .eye_patient import (
+    ASSET_GROUPS,
+    EXTENDED_ORDERS,
+    INPATIENT_SCANS,
+    OPTIONS,
+    PatientData,
+    has_orders,
+    linked_file,
+    options,
+)
 from .retina_download.archive import filtered
 from .settings import timestamp, today
 
 LEGACY_SCHEMA = "vghks-eye-export-v1"
 V2_SCHEMA = "vghks-eye-export-v2"
-SCHEMA = "vghks-eye-export-v3"
+V3_SCHEMA = "vghks-eye-export-v3"
+SCHEMA = "vghks-eye-export-v4"
 MAX_ARCHIVE = 8 * 1024**3
 MAX_JSON = 64 * 1024**2
 MAX_ASSET = 256 * 1024**2
@@ -35,16 +45,19 @@ INSTRUCTIONS = """眼科資料打包
 可用 sha256 與 size 核對檔案。病歷號為字串，請保留前導零。
 
 manifest.json 的 options 記錄此次選取的分類。未選項目不代表院方沒有資料。
-profile 為已核對的基本資料。visits 為必要的眼科門診識別與所選的 SOAP、單次數值原表。
+profile 為已核對的基本資料。visits 收錄所選就診識別。門診（O）可含眼科 SOAP 和各科單次數值原表。
+non_eye_numeric 為其他科門診單次數值。inpatient_visits 為住院（A）就診清單，不含住院全文。
 numeric_history 為院方提供的全科歷年數值原表，可能與單次表重疊。
-orders 沿用病歷檢閱的「眼科檢查」分類，包含其他科別開立的符合項目。
+orders 沿用病歷檢閱的分類，依檢查名稱區分眼科及其他醫囑（non_eye），不限開立科別。
 每筆醫囑的 order_type 對應一個檢查類別。oct 為 OCT，visual_field 為視野，fundus 為眼底攝影，
 fag 為螢光眼底血管攝影，cornea 為角膜檢查，other 為其他眼科檢查（含 DBR、視功能等）。
 order_<類別>_text 收錄醫囑與文字報告，order_<類別>_files 收錄影像與 PDF。只選附件仍保留對應醫囑識別。
-scans 是白內障術前分析使用的眼科掃描病歷與 PDF。approvals 是 IVI 可用的事審資料。
+scans 依 scan_type 收錄眼科掃描病歷（scans）、住院病歷（inpatient_scans）、出院摘要（discharge_scans）、
+病程紀錄（progress_scans）。住院相關文件僅限已上傳且分類可辨識的 PDF，不代表完整電子病歷。
+approvals 是 IVI 可用的事審資料。
 surgeries 預設依手術名稱和標題辨識眼科相關手術。options.all_surgeries 為 true 時收錄全科手術。
 類別 other 表示未辨識為眼科。附件依本次選項收錄。
-coverage 記錄 SDK 查詢天數。更早的眼科門診另查單次數值，更早的門診另查醫囑。
+coverage 記錄 SDK 查詢天數。所選門診另查單次數值，更早的門診另查醫囑。
 早期住院、急診和院方未提供的內容可能不在索引內。
 
 ready 代表所選範圍已完成查詢，empty 代表來源回傳空白，no_links 代表沒有報告連結。
@@ -229,7 +242,12 @@ def archive(service, values):
                                   "surgery_history_days": SurgeryHistoryFilter().lookback_days if options["surgeries"] else 0,
                                   "eye_outpatient_visits": "all" if options["soap"] or options["numeric"] or options["scans"] else "selected",
                                   "older_outpatient_orders": has_orders(options),
-                                  "eye_visit_orders": has_orders(options)},
+                                  "eye_visit_orders": has_orders(options),
+                                  "other_outpatient_orders": any(options[k] for k in EXTENDED_ORDERS),
+                                  "other_outpatient_numeric": options["non_eye_numeric"],
+                                  "inpatient_visits": options["inpatient_visits"],
+                                  "inpatient_pdf_types": [k for k in INPATIENT_SCANS if options[k]],
+                                  "inpatient_native_text": False},
                      "patients": []}
             with ZipFile(path, "w", compression=ZIP_STORED) as output:
                 remaining = MAX_ARCHIVE * 2

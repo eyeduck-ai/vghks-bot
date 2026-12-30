@@ -112,7 +112,7 @@ py -3.11 -m venv .venv
 ```
 
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
-- `bot_retina_entry.py`、`bot_glaucoma_entry.py` 和兩支 `bot_eye_*` 案例需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。眼科打包案例以合成 SDK 驗收批次貼上、去重、前導零、群組全選、半選與醫囑表格的整列、整欄和單格勾選、下載時縮小範圍、暫停與續跑、缺漏摘要、整批下載、爬蟲紀錄入口、窄畫面和唯讀重開。離線案例從資料庫管理直接匯入 ZIP，驗收病歷檢閱、白內障掃描 PDF、IVI 事審與 OCT 影像、青光眼、刀表候選、轉送及重開。兩者只使用暫存資料庫，不需院內連線。
+- `bot_retina_entry.py`、`bot_glaucoma_entry.py` 和兩支 `bot_eye_*` 案例需要 Edge 及 Python Playwright，可用 `--browser-python` 指向另一個 Python。眼科打包案例以合成 SDK 驗收批次貼上、去重、前導零、群組全選、半選與醫囑表格的整列、整欄和單格勾選、7 個延伸項目另選、下載時縮小範圍、暫停與續跑、缺漏摘要、整批下載、爬蟲紀錄入口、窄畫面和唯讀重開。離線案例從資料庫管理直接匯入 ZIP，驗收病歷檢閱的其他醫囑、跨科單次數值、住院就診及三類上傳 PDF，另查白內障掃描 PDF、IVI 事審與 OCT 影像、青光眼、刀表候選、轉送及重開。兩者只使用暫存資料庫，不需院內連線。
 - `bot_glaucoma_entry.py` 以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
 - 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查 IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、RNFL 同頁配對與單眼隱藏差值、Fovea 特殊值、圖表回看多頁 PDF 和列印。使用裝有 Playwright 的 Python 執行 `tools/retina_dialog_smoke.py`、`tools/retina_trend_smoke.py` 和 `tools/retina_export_smoke.py`，確認九區眼別方向、核對標記、預設 CST 及離線分區切換。
 - `browser_bot_fixture.py` 每次啟動一個情境，印出本機網址，結束時清除暫存資料。以 `--library --ophthalmic` 驗收合成病歷與 PDF 比較，以 `--sheet-management` 驗收刀表管理。可用 `--lookup-failures --lookup-delay 5` 驗收慢查核、`--registrations` 驗收掛號。

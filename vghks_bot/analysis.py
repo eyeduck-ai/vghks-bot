@@ -555,6 +555,8 @@ class Analysis:
             if not order_in_eye_context(order, contexts) or not any(
                     term_match(order.get("name", ""), term) for term in MODULES["cataract"]["orders"]):
                 continue
+            if getattr(self.app, "eye_offline", False) and order.get("case_type") != "O":
+                continue
             try:
                 validate_patient(order, order["mrn"])
             except (TypeError, ValueError):
@@ -647,14 +649,18 @@ class Analysis:
         self.options({"modules": [module], "start": start, "end": end})
         steps = self.store.steps(member["mrn"])
         numeric_rows = []
-        numeric_steps = {step["key"]: step for step in steps if step["kind"] == "numeric"}
+        saved = {step["key"]: step for step in steps if step["kind"] == "numeric"}
+        # An extended portable chart also contains non-eye encounters. Keep
+        # all-department history, but verify each single-visit source below.
+        offline = getattr(self.app, "eye_offline", False)
+        numeric_steps = {k: v for k, v in saved.items() if k == "numeric-history"} if offline else saved
         history = getattr(getattr(self.app, "review", None), "history", None)
-        if module == "cataract" and history:
-            for source, _, _, acquired in history.saved_eye_numeric_cases(member["mrn"], numeric_steps):
+        if history and (module == "cataract" or offline):
+            for source, _, _, acquired in history.saved_eye_numeric_cases(member["mrn"], saved):
                 # Older review versions persisted a single-visit document only.
                 if source not in numeric_steps:
-                    numeric_steps[source] = {"key": source, "mrn": member["mrn"], "payload": acquired.value,
-                                             "saved_at": acquired.saved_at}
+                    numeric_steps[source] = saved.get(source) or {
+                        "key": source, "mrn": member["mrn"], "payload": acquired.value, "saved_at": acquired.saved_at}
         # A table row repeated in a history and a case view is the same source
         # observation; preserve the greatest multiplicity within any one source.
         seen_counts = Counter()

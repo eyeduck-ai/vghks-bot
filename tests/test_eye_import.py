@@ -17,6 +17,7 @@ from bot_eye_offline_entry import create_batch
 from vghks_bot.bot_server import BotServer
 from vghks_bot.databases import DatabaseManager
 from vghks_bot.eye_import import MAX_ARCHIVE
+from vghks_bot.eye_patient import BASE_OPTIONS, V3_OPTIONS
 from vghks_bot.settings import Settings
 
 
@@ -24,7 +25,7 @@ class EyeImportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as directory:
-            archive, cls.mrns = create_batch(Path(directory))
+            archive, cls.mrns = create_batch(Path(directory), cross_specialty=False)
             cls.zip = archive.read_bytes()
 
     def setUp(self):
@@ -195,7 +196,7 @@ class EyeImportTests(unittest.TestCase):
     def test_v2_import_with_separate_oct_file_flag(self):
         def v2(files, patients, index):
             index["schema"] = "vghks-eye-export-v2"
-            scope = {k: v for k, v in index["options"].items() if not k.startswith("order_")}
+            scope = {k: index["options"][k] for k in (*BASE_OPTIONS, "contacts")}
             index["options"] = dict(scope, orders=True, order_files=True, oct=True)
             for patient in patients:
                 patient["schema"] = index["schema"]
@@ -203,6 +204,20 @@ class EyeImportTests(unittest.TestCase):
                     order.pop("order_type")
 
         body = self.edited(v2)
+        result = self.manager.import_eye(io.BytesIO(body), len(body))
+        self.assertEqual(result["summary"], {"patients": 2, "records": 7, "partial": 0, "skipped": 0})
+        self.factory.assert_not_called()
+
+    def test_v3_eye_only_without_scan_types(self):
+        def v3(files, patients, index):
+            index["schema"] = "vghks-eye-export-v3"
+            index["options"] = {k: index["options"][k] for k in (*V3_OPTIONS, "contacts")}
+            for patient in patients:
+                patient["schema"] = index["schema"]
+                for scan in patient["scans"]:
+                    scan.pop("scan_type", None)
+
+        body = self.edited(v3)
         result = self.manager.import_eye(io.BytesIO(body), len(body))
         self.assertEqual(result["summary"], {"patients": 2, "records": 7, "partial": 0, "skipped": 0})
         self.factory.assert_not_called()

@@ -241,15 +241,15 @@ class ScanArchive:
         return tuple(part.strip() for part in row["category_label"].split("-"))[:3] == (
             "門診", "記錄", "眼科紀錄")
 
-    def history_data(self, mrn):
-        return self.history_catalog(mrn)[0]
+    def history_data(self, mrn, *, eye_only=False):
+        return self.history_catalog(mrn, eye_only=eye_only)[0]
 
-    def history_catalog(self, mrn, *, eye_cases=None):
+    def history_catalog(self, mrn, *, eye_cases=None, eye_only=False):
         """Read the public history and its verified references in one pass."""
         if self.app.eye_offline:
             from .eye_scans import catalog
 
-            return catalog(self, mrn)
+            return catalog(self, mrn, eye_only=eye_only)
         cache_error = False
         try:
             history, upgraded = self._history_refs(mrn)
@@ -447,11 +447,11 @@ class ScanArchive:
                 progress(reference, "error")
         return {"status": "partial" if issues else "ready", "issues": issues}
 
-    def _verified_ref(self, mrn, identifier):
+    def _verified_ref(self, mrn, identifier, *, eye_only=False):
         if not isinstance(identifier, str) or len(identifier) != 64:
             raise ValueError("掃描檔案代碼不正確。")
         if self.app.eye_offline:
-            if identifier in self.history_catalog(mrn)[1]:
+            if identifier in self.history_catalog(mrn, eye_only=eye_only)[1]:
                 return None
             raise ValueError("掃描檔案不在已核對的病人索引。")
         try:
@@ -470,8 +470,8 @@ class ScanArchive:
                     return ref
         raise ValueError("掃描檔案不在已核對的病人索引。")
 
-    def asset_data(self, mrn, identifier):
-        self._verified_ref(mrn, identifier)
+    def asset_data(self, mrn, identifier, *, eye_only=False):
+        self._verified_ref(mrn, identifier, eye_only=eye_only)
         return self._asset(mrn, identifier)
 
     def _download_ref(self, ref):

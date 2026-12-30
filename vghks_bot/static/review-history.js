@@ -113,7 +113,7 @@ window.ReviewHistoryUI=(()=>{
   const content=frame.body;
   const data=result.data;
   if(data===null){
-   if(!reportView){content.replaceChildren();if(!loading)content.append(empty(result.complete?"沒有可顯示的資料。":root.read_only?"沒有已存資料；此資料庫為唯讀。":work?.online?"尚未取得資料，可按「重試未完成」重試。":"沒有已存資料；重新連線後可查詢。"));}
+   if(!reportView){content.replaceChildren();if(!loading)content.append(empty(result.complete?"沒有可顯示的資料。":root.eye_offline?"離線包未收錄此項資料。":root.read_only?"沒有已存資料；此資料庫為唯讀。":work?.online?"尚未取得資料，可按「重試未完成」重試。":"沒有已存資料；重新連線後可查詢。"));}
    waiting(loading);return;
   }
   if(context.resource==="numeric"||context.resource==="case_numeric"){
@@ -267,6 +267,7 @@ window.ReviewHistoryUI=(()=>{
   controls.append(search,categories);footer.append(pager);
   content.append(controls,archive,results,footer);
   const view={readOnly:!!root.read_only,update(next){
+   if(root.eye_offline&&!rows.length&&orderCategory==="ophthalmic"&&next.length&&!next.some(row=>row.ophthalmic))orderCategory="other";
    rows=next;const currentIds=new Set(rows.map(row=>row.id));
    for(const id of selected)if(!currentIds.has(id))selected.delete(id);
    draw();
@@ -278,15 +279,18 @@ window.ReviewHistoryUI=(()=>{
   function draw(){
    results.replaceChildren(table(["日期","類型／科別","案例號","醫師","檢閱"],rows.slice(visitPage*40,visitPage*40+40).map(row=>{
     const actions=node("div",undefined,"history-visit-actions");
-    if(row.soap_available){
-     actions.append(action("SOAP",()=>jump("visit_soap",row.id)),action("數值",()=>jump("case_numeric",row.id)),action("醫囑",()=>jump("case_orders",row.id)),action("掃描",()=>jump("case_scans",row.id)));
-    }else actions.append(node("span","此處無法開啟 SOAP","caption"));
+    if(row.soap_available)actions.append(action("SOAP",()=>jump("visit_soap",row.id)));
+    if(row.numeric_available??row.soap_available)actions.append(action("數值",()=>jump("case_numeric",row.id)));
+    if(row.orders_available??row.soap_available)actions.append(action("醫囑",()=>jump("case_orders",row.id)));
+    if(row.scans_available??row.soap_available)actions.append(action("掃描",()=>jump("case_scans",row.id)));
+    if(!actions.childElementCount)actions.append(node("span",root.eye_offline?"僅就診資料":"此處無法開啟 SOAP","caption"));
     return [row.date||"日期未提供",[row.case_type==="O"?"門診":["A","I"].includes(row.case_type)?"住院":row.case_type==="E"?"急診":row.case_type||"未分類",row.section].filter(Boolean).join(" · "),row.case_no||"—",row.doctor||"—",actions];
    })));
    if(!rows.length)results.replaceChildren(empty("沒有可顯示的就診紀錄。"));
    paginate(pager,visitPage,rows.length,index=>{visitPage=index;draw();modal().scrollTop=0;panel().scrollTop=0;});
   }
-  content.append(node("p",rows.length+" 筆歷次就診 · 門診可按需查看該次 SOAP、數值與醫囑","caption"),results,pager);draw();
+  const hint=root.eye_offline?"只顯示已收錄的門診資料。住院相關 PDF 可在「歷年掃描病歷」查看。":"門診可按需查看該次 SOAP、數值與醫囑";
+  content.append(node("p",rows.length+" 筆歷次就診 · "+hint,"caption"),results,pager);draw();
  }
  function renderOrderReport(content,data){
   const order=data.order||{};
