@@ -433,6 +433,7 @@ window.RetinaTimeline = (() => {
     }
     function datePicker() {
       const modal = popup("顯示日期");
+      modal.dialog.dataset.backdrop = "keep";
       const list = box("rt-date-list");
       for (const row of dates.filter(row => inRange(row.date)).reverse()) {
         const field = toggle(row.date,!filter.hiddenDates.has(row.date),()=>{});
@@ -686,6 +687,7 @@ window.RetinaTimeline = (() => {
       // An unchanged day may have newer evidence in a later SOAP.
       if (event.id) event=eventById.get(event.id) || event;
       const modal = popup(event.id ? "核對 IVI 注射" : "新增 IVI 注射",!!event.id);
+      modal.dialog.dataset.backdrop = "keep";
       eventEditor(event,modal);
     }
     function eventEditor(event,modal) {
@@ -795,6 +797,7 @@ window.RetinaTimeline = (() => {
     }
     function showEvents(warningsOnly=false) {
       const modal = popup("全部 IVI 紀錄",true);
+      modal.dialog.dataset.backdrop = "keep";
       const {dialog,body} = modal;
       dialog.classList.add("rt-ledger");
       const title = dialog.querySelector(".rt-dialog-head");
@@ -1491,10 +1494,14 @@ window.RetinaTimeline = (() => {
           const change = {kind:"image",id:item.id,eye:eye.value};
           if (item.image_revision) change.image_revision=item.image_revision;
           if (editor && !editor.saveValues(change,modal.error)) return;
+          modal.dialog.dataset.backdrop = "keep";
           save(change,saveButton,modal);
         },"rt-primary");
         const edit = box("rt-image-edit",field("眼別",eye));
-        edit.oninput = ()=>{ modal.error.hidden = true; };
+        edit.oninput = ()=>{
+          modal.dialog.dataset.backdrop = "keep";
+          modal.error.hidden = true;
+        };
         if (editor) edit.append(editor.panel);
         edit.append(saveButton);
         const details = [metrics(item)];

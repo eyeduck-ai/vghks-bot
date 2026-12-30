@@ -253,6 +253,42 @@ function utilityInteraction(){
   assert.equal(s.requests.length,0);
 }
 
+function dialogDismissal(){
+  const s=environment(),doc=s.document;
+  s.context.HTMLDialogElement=class {static [Symbol.hasInstance](node){return node.tagName==="DIALOG";}};
+  s.load("vghks_bot/static/utility-dock.js");
+  s.window.UtilityDock.attach("progress",s.element("div"));
+  s.load("vghks_bot/static/dialog-dismiss.js");
+  const report=s.element("dialog"),button=doc.getElementById("utilityButton"),panel=doc.getElementById("utilityPanel");
+  report.rect={left:80,right:700,top:50,bottom:480};
+  report.showModal();s.flush();
+  let requests=0;
+  report.requestClose=()=>{requests++;}; // A protected dialog vetoes the request.
+  const send=(type,overrides={})=>{
+    const event={type,target:report,clientX:8,clientY:150,button:0,isPrimary:true,
+      preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){},...overrides};
+    doc.dispatchEvent(event);
+    return event;
+  };
+  const backdrop=()=>{send("pointerdown");send("click");};
+  button.dispatchEvent({type:"click"});
+  backdrop();
+  assert.equal(panel.hidden,true);assert.equal(requests,0,"one press dismissed both layers");
+  backdrop();
+  assert.equal(requests,1);assert.equal(report.open,true,"backdrop bypassed the cancel handler");
+  send("pointerdown");send("pointercancel");send("click");
+  send("pointerdown",{clientX:150});send("click");
+  send("pointerdown");send("click",{clientX:150});
+  send("pointerdown",{button:2});send("click");
+  report.dataset.backdrop="keep";backdrop();
+  assert.equal(requests,1,"cancelled gestures or protected forms requested dismissal");
+  button.dispatchEvent({type:"click"});
+  assert.ok(send("cancel").defaultPrevented);
+  assert.equal(panel.hidden,true);assert.equal(doc.activeElement,button);
+  assert.ok(send("keydown",{key:"Escape",repeat:true,target:button}).defaultPrevented);
+  assert.ok(!send("cancel").defaultPrevented,"collapsed dock blocked the next intentional dismissal");
+}
+
 function progressClockCleanup(){
   const s=environment();s.load("vghks_bot/static/clinical-ui.js");s.load("vghks_bot/static/utility-dock.js");s.load("vghks_bot/static/progress.js");
   const progress=s.window.JobProgress;progress.context(accountA);
@@ -631,4 +667,4 @@ async function comparisonWorkspaceVisibility(){
   assert.equal(s.requests.length,0,"presentation changes issued attachment or mutation requests");
 }
 
-(async()=>{await clocksWhilePending();dockPlacement();patientDockPlacement();utilityInteraction();progressClockCleanup();await comparisonPatientDetails();comparisonZoomReset();comparisonFitModes();comparisonSwitchFocus();await scanPreviewLifecycle();await scanArchiveSelection();await confirmationSafety();await comparisonWorkspaceVisibility();process.stdout.write("Utility control clocks, dock placement, confirmations and selection isolation checks passed\nFloating launcher, native PDF zoom guidance and persistent image zoom reset checks passed\nComparison patient detail switching, shortcut visibility and retained selection checks passed\nPatient progress and shortcut surface lifecycle checks passed\n");})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await clocksWhilePending();dockPlacement();patientDockPlacement();utilityInteraction();dialogDismissal();progressClockCleanup();await comparisonPatientDetails();comparisonZoomReset();comparisonFitModes();comparisonSwitchFocus();await scanPreviewLifecycle();await scanArchiveSelection();await confirmationSafety();await comparisonWorkspaceVisibility();process.stdout.write("Utility control clocks, dock placement, confirmations and selection isolation checks passed\nFloating launcher, native PDF zoom guidance and persistent image zoom reset checks passed\nComparison patient detail switching, shortcut visibility and retained selection checks passed\nPatient progress and shortcut surface lifecycle checks passed\n");})().catch(error=>{console.error(error);process.exitCode=1;});

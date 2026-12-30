@@ -16,6 +16,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from bot_dialog_entry import click_backdrop, synthetic_progress
+
 
 def prepare(app):
     import pypdfium2 as pdfium
@@ -80,6 +82,29 @@ def pending_scan():
             yield
         finally:
             release.set()
+
+
+def check_review_backdrop(page, dialog, image, field):
+    """The first outside click belongs to the dock, the next to the PDF dialog."""
+    from playwright.sync_api import expect
+
+    with synthetic_progress(page):
+        launcher, panel = dialog.locator("#utilityButton"), dialog.locator("#utilityPanel")
+        launcher.click()
+        expect(panel).to_be_visible()
+        image.click()
+        expect(panel).to_be_hidden()
+        expect(dialog).to_be_visible()
+        expect(field).to_have_value("23.65")
+
+        launcher.click()
+        expect(panel).to_be_visible()
+        click_backdrop(page, dialog, "#cataractFrame")
+        expect(panel).to_be_hidden()
+        expect(dialog).to_be_visible()
+        expect(field).to_have_value("23.65")
+        click_backdrop(page, dialog, "#cataractFrame")
+        expect(dialog).to_have_count(0)
 
 
 def check_review(page, preview):
@@ -168,7 +193,7 @@ def check_review(page, preview):
     field.click()
     expect(source_page).to_have_value("1")
     expect(marker).to_be_visible()
-    dialog.get_by_role("button", name="關閉", exact=True).click()
+    check_review_backdrop(page, dialog, image, field)
 
     frame.get_by_role("button", name="批次數據擷取", exact=True).click()
     expect(dialog.get_by_label("擷取範圍")).to_have_value("selected")

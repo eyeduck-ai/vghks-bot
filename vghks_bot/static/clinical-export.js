@@ -777,6 +777,7 @@ window.ClinicalExport = (() => {
     if (!valid()) return;
     const dialog=el("dialog"), title=el("h2","匯出研討報告"), close=el("button","×");
     dialog.className="r-proof";
+    dialog.dataset.backdrop="keep";
     dialog.setAttribute("aria-label",title.textContent);
     close.setAttribute("aria-label","關閉");
     close.onclick=()=>dialog.close();

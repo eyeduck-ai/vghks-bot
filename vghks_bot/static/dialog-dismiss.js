@@ -11,13 +11,17 @@
   };
   document.addEventListener("pointerdown", event => {
     const dialog = event.target;
-    outsideStart = dialog instanceof HTMLDialogElement && dialog.open && outside(dialog, event) ? dialog : null;
+    outsideStart = !event.defaultPrevented && event.button === 0 && event.isPrimary &&
+      dialog instanceof HTMLDialogElement && dialog.open && dialog.dataset.backdrop !== "keep" &&
+      outside(dialog, event) ? dialog : null;
   });
   document.addEventListener("click", event => {
-    if (outsideStart && event.target === outsideStart && outside(outsideStart, event) && outsideStart.open) {
-      outsideStart.close();
-    }
+    const dialog = outsideStart;
     outsideStart = null;
+    if (!dialog?.open || event.defaultPrevented || event.target !== dialog || !outside(dialog, event)) return;
+    // Give a busy or protected dialog the same veto as a keyboard dismissal.
+    if (dialog.requestClose) dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event("cancel",{cancelable:true})) && dialog.open) dialog.close();
   });
   document.addEventListener("pointercancel", () => { outsideStart = null; });
 })();

@@ -15,13 +15,29 @@ window.UtilityDock = (() => {
     return node;
   };
   function outside(event) {
-    if (!panel.hidden && !dock.contains(event.target)) close(false);
+    if (panel.hidden || dock.contains(event.target)) return;
+    // A backdrop targets the dialog itself, including in a child document.
+    // Let dialog-dismiss ignore this press without swallowing report controls.
+    if (event.type === "pointerdown" && event.target.tagName === "DIALOG") event.preventDefault();
+    close(false);
   }
-  function escape(event) {
-    if (event.key !== "Escape" || panel.hidden) return;
+  function dismiss(event) {
+    if (event.type === "cancel" ? event.target.tagName !== "DIALOG" : event.key !== "Escape") return;
+    if (panel.hidden && !(event.repeat && event.target === button)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     close(true);
+  }
+  function frameFocus(event) {
+    // Native PDF viewers receive their own pointer events. Wait for focus
+    // to settle, without taking it back from the document being read.
+    const doc = event.currentTarget.document;
+    if (panel.hidden || dock.ownerDocument !== doc) return;
+    window.requestAnimationFrame(() => {
+      const target = doc.activeElement;
+      if (dock.ownerDocument === doc && ["IFRAME","OBJECT","EMBED"].includes(target?.tagName) &&
+          target.id !== "moduleFrame" && target.id !== "cataractFrame") close(false);
+    });
   }
   function register(doc) {
     if (!doc?.body || documents.has(doc)) return;
@@ -29,7 +45,9 @@ window.UtilityDock = (() => {
     documents.set(doc, state);
     doc.addEventListener("pointerdown",outside,true);
     doc.addEventListener("focusin",outside,true);
-    doc.addEventListener("keydown",escape,true);
+    doc.addEventListener("keydown",dismiss,true);
+    doc.addEventListener("cancel",dismiss,true);
+    doc.defaultView?.addEventListener?.("blur",frameFocus);
     doc.defaultView?.addEventListener?.("resize",scheduleLayout);
     doc.defaultView?.visualViewport?.addEventListener("resize",scheduleLayout);
     doc.defaultView?.visualViewport?.addEventListener("scroll",scheduleLayout);
@@ -73,7 +91,9 @@ window.UtilityDock = (() => {
       state.observer.disconnect();
       doc.removeEventListener("pointerdown",outside,true);
       doc.removeEventListener("focusin",outside,true);
-      doc.removeEventListener("keydown",escape,true);
+      doc.removeEventListener("keydown",dismiss,true);
+      doc.removeEventListener("cancel",dismiss,true);
+      doc.defaultView?.removeEventListener?.("blur",frameFocus);
       doc.defaultView?.removeEventListener?.("resize",scheduleLayout);
       doc.defaultView?.visualViewport?.removeEventListener("resize",scheduleLayout);
       doc.defaultView?.visualViewport?.removeEventListener("scroll",scheduleLayout);
@@ -212,6 +232,8 @@ window.UtilityDock = (() => {
     dock = element("aside","utilityDock");
     dock.className = "utility-dock";
     dock.hidden = true;
+    // Navigation inside the dock must not page through the underlying images.
+    dock.addEventListener("keydown",event=>event.stopPropagation());
     button = element("button","utilityButton");
     button.setAttribute("aria-expanded","false");
     button.setAttribute("aria-controls","utilityPanel");

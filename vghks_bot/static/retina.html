@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/clinical-time-window.css">
 <link rel="stylesheet" href="/retina-trend.css">
 <script defer src="/local-session.js"></script>
+<script defer src="/dialog-dismiss.js"></script>
 <script defer src="/clinical-ui.js"></script>
 <script defer src="/clinical-image-viewer.js"></script>
 <script defer src="/clinical-timeline.js"></script>
@@ -79,7 +80,7 @@
 </main>
 </div>
 </div>
-<dialog id="r-range" aria-labelledby="r-range-title" aria-describedby="r-range-person r-range-note">
+<dialog id="r-range" aria-labelledby="r-range-title" aria-describedby="r-range-person r-range-note" data-backdrop="keep">
  <form novalidate>
   <fieldset>
    <header>
@@ -109,7 +110,7 @@
   </fieldset>
  </form>
 </dialog>
-<dialog id="r-access">
+<dialog id="r-access" data-utility-dock="hide" data-backdrop="keep">
  <h2>確認病歷調閱用途</h2><p></p><select aria-label="調閱原因"></select>
  <div class="r-group"><button id="r-skip">取消抓取</button><button id="r-accept" disabled>送出調閱原因</button></div>
 </dialog>

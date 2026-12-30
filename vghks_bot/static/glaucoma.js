@@ -389,7 +389,7 @@
   };
   $("#g-dates").onclick = () => {
     settings(false);
-    openSource("顯示日期");
+    openSource("顯示日期","keep");
     source.classList.add("g-date-dialog");
     const list = el("div",null,"rt-date-list"), actions = el("div",null,"rt-row");
     for (const day of filtered().dates.reverse()) {
@@ -828,11 +828,12 @@
     return root;
   }
 
-  function openSource(title) {
+  function openSource(title,backdrop="dismiss") {
     ++modalTicket;
     gallery?.dispose(); gallery = null;
     body.replaceChildren();
     source.classList.remove("g-date-dialog","g-event-dialog");
+    source.dataset.backdrop = backdrop;
     editor = null;
     $("#g-title").textContent = title;
     if (!source.open) source.showModal();
@@ -853,14 +854,14 @@
   };
   $("#g-add").onclick = ()=>openEvent();
   $("#g-manual").onclick = ()=>{
-    openSource("手動紀錄");
+    openSource("手動紀錄","keep");
     source.classList.add("g-event-dialog");
     GlaucomaEvents.list(body,course,openEvent);
     body.querySelector("button")?.focus();
   };
   function openEvent(item) {
     const editable = course.can_edit && (!item || item.manual);
-    const ticket = openSource(!item ? "新增事件" : editable ? "編輯手動紀錄" : "事件來源");
+    const ticket = openSource(!item ? "新增事件" : editable ? "編輯手動紀錄" : "事件來源","keep");
     source.classList.add("g-event-dialog");
     if (!editable) return GlaucomaEvents.details(body,item);
     const mrn = current, snapshot = course;
@@ -974,7 +975,7 @@
     }
   }
   function openCapture(report,file,metric) {
-    openSource("數據核對");
+    openSource("數據核對","keep");
     gallery = editor = capture.review(source,report,file,metric,asset);
     if (!gallery) source.close();
   }

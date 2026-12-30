@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/clinical-time-window.css">
 <link rel="stylesheet" href="/glaucoma-trend.css">
 <script defer src="/local-session.js"></script>
+<script defer src="/dialog-dismiss.js"></script>
 <script defer src="/clinical-ui.js"></script>
 <script defer src="/soap-view.js"></script>
 <script defer src="/file-compare.js"></script>
@@ -191,7 +192,7 @@
   <p class="g-editor-error" role="alert" hidden></p>
  </form>
 </template>
-<dialog id="r-range" aria-labelledby="r-range-title">
+<dialog id="r-range" aria-labelledby="r-range-title" data-backdrop="keep">
  <form>
   <fieldset>
    <header><h2 id="r-range-title">補抓院內資料</h2><span id="r-range-person"></span><button type="button" id="r-range-close" aria-label="關閉">×</button></header>

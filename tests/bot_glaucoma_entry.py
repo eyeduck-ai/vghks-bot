@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from bot_dialog_entry import click_backdrop
+
 FIRST, SECOND = "00000001", "00000002"
 
 
@@ -663,11 +665,29 @@ def browser_test(preview):
             viewer_rect = image.bounding_box()
             launcher.click()
             expect(dialog.locator("#utilityPanel")).to_be_in_viewport(ratio=0.98)
+            expect(dialog.locator("#utilityPanel")).to_be_focused()
+            page.keyboard.press("ArrowLeft")
+            expect(pages).to_have_text("2 / 2")
+            expect(dialog.locator("#utilityPanel")).to_be_visible()
             assert image.bounding_box() == viewer_rect
             screenshot("utility-report")
             page.keyboard.press("Escape")
             expect(dialog.locator("#utilityPanel")).to_be_hidden()
             expect(dialog).to_be_visible()
+            launcher.click()
+            expect(dialog.locator("#utilityPanel")).to_be_visible()
+            image.click()
+            expect(dialog.locator("#utilityPanel")).to_be_hidden()
+            expect(dialog).to_be_visible()
+            expect(pages).to_have_text("2 / 2")
+            expect(find(".attachment-compare input")).to_be_checked()
+            # A backdrop click closes only the topmost layer.
+            launcher.click()
+            expect(dialog.locator("#utilityPanel")).to_be_visible()
+            click_backdrop(page, dialog, "#moduleFrame")
+            expect(dialog.locator("#utilityPanel")).to_be_hidden()
+            expect(dialog).to_be_visible()
+            expect(pages).to_have_text("2 / 2")
             launcher.click()
             percent.click()
             expect(dialog.locator("#utilityPanel")).to_be_hidden()
@@ -678,7 +698,16 @@ def browser_test(preview):
             expect(find(".attachment-compare input")).not_to_be_checked()
             find(".attachment-compare input").click()
             expect(find(".attachment-compare input")).to_be_checked()
-            find("#g-close").click()
+            launcher.click()
+            expect(dialog.locator("#utilityPanel")).to_be_visible()
+            click_backdrop(page, dialog, "#moduleFrame")
+            expect(dialog.locator("#utilityPanel")).to_be_hidden()
+            expect(dialog).to_be_visible()
+            expect(pages).to_have_text("1 / 2")
+            expect(percent).to_have_value("125%")
+            expect(find(".attachment-compare input")).to_be_checked()
+            click_backdrop(page, dialog, "#moduleFrame")
+            expect(dialog).to_be_hidden()
             expect(vf.locator(".g-photo")).to_be_focused()
             expect(panel).to_be_hidden()
             utility.click()

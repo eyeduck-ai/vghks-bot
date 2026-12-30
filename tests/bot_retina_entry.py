@@ -22,6 +22,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
+from bot_dialog_entry import click_backdrop, synthetic_progress
 from bot_sidebar_entry import (
     CANVAS,
     CURRENT_PATIENT,
@@ -337,7 +338,14 @@ def check_progressive(page, frame, queue, preview):
     expect(modal.locator(".rt-review[open]")).to_contain_text("已核准")
     assert queue.review_calls[0] == ("reviews", SECOND)
     assert queue.review_calls[-1] == ("reviews_status", SECOND)
-    modal.locator(".rt-close").click()
+    with synthetic_progress(page):
+        modal.locator("#utilityButton").click()
+        expect(modal.locator("#utilityPanel")).to_be_visible()
+        click_backdrop(page, modal, "#moduleFrame")
+        expect(modal.locator("#utilityPanel")).to_be_hidden()
+        expect(modal.locator(".rt-review[open]")).to_contain_text("已核准")
+        click_backdrop(page, modal, "#moduleFrame")
+        expect(modal).to_be_hidden()
     queue.review_status.update(state="failed", message="連線中斷")
     frame.get_by_role("button", name="事審記錄").click()
     expect(modal.locator(".rt-review-state")).to_contain_text("連線中斷")
@@ -600,6 +608,9 @@ def check_background(page, frame, queue, preview):
         page.screenshot(path=preview / "ivi-capture.png")
     eye = editor.get_by_label("影像眼別", exact=True)
     eye.select_option("OU")
+    click_backdrop(page, editor, "#moduleFrame")
+    expect(editor).to_be_visible()
+    expect(eye).to_have_value("OU")
     before = queue.reads.copy()
     latest = frame.locator(".rt-day").first.get_attribute("data-date")
     updated = f"最近就診 {latest} · 已更新"
@@ -622,11 +633,27 @@ def check_background(page, frame, queue, preview):
     # The other patient's completion should not redraw the current chart.
     chart = frame.get_by_role("tab", name="趨勢圖")
     chart.click()
-    queue.status["cohort"] = "other"
-    queue.status["prompt"] = {"mrn": FIRST, "id": "test", "options": [{"code": "A", "label": "測試"}]}
-    expect(frame.locator("#r-access")).to_contain_text("另一份清單的病歷號 "+FIRST)
-    frame.get_by_role("button", name="跳過此人").click()
-    expect(frame.locator("#r-access")).to_be_hidden()
+    with synthetic_progress(page):
+        launcher = page.locator("#utilityButton")
+        launcher.click()
+        expect(page.locator("#utilityPanel")).to_be_visible()
+        queue.status["cohort"] = "other"
+        queue.status["prompt"] = {"mrn": FIRST, "id": "test", "options": [{"code": "A", "label": "測試"}]}
+        access = frame.locator("#r-access")
+        expect(access).to_contain_text("另一份清單的病歷號 "+FIRST)
+        expect(access).to_be_visible()
+        for surface in (page, frame):
+            expect(surface.locator("#utilityButton")).to_be_hidden()
+            expect(surface.locator("#utilityPanel")).to_be_hidden()
+        expect(access.locator("#r-accept")).to_be_disabled()
+        click_backdrop(page, access, "#moduleFrame")
+        expect(access).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(access).to_be_visible()
+        access.get_by_role("button", name="跳過此人").click()
+        expect(access).to_be_hidden()
+        expect(launcher).to_be_visible()
+        expect(page.locator("#utilityPanel")).to_be_hidden()
     assert queue.answer["code"] == "" and queue.answer["id"] == "test"
     items[FIRST].update(state="skipped")
     queue.status.update(active=False)
