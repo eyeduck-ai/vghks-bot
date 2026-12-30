@@ -271,8 +271,8 @@ class AnalysisStore:
             value["payload"] = json.loads(value["payload"])
         return {"steps": self.steps(mrn), "versions": versions}
 
-    def save_step(self, mrn, key, kind, payload, account, *, assessment=None, version=True):
-        content, saved = encoded(payload), timestamp()
+    def save_step(self, mrn, key, kind, payload, account, *, assessment=None, version=True, observed_at=None):
+        content, saved = encoded(payload), observed_at or timestamp()
         with self.library.connect() as db:
             if version:
                 db.execute("INSERT OR IGNORE INTO analysis_versions VALUES(?,?,?,?,?)",

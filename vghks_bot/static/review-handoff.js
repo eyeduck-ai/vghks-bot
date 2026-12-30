@@ -1,6 +1,6 @@
 "use strict";
 window.ReviewHandoff=(()=>{
- const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"IVI 分析",glaucoma:"青光眼分析",surgery:"刀表更新"};
+ const names={review:"病歷檢閱",cataract:"白內障術前分析",retina:"IVI 分析",glaucoma:"青光眼分析",eyeExport:"眼科資料打包",surgery:"刀表更新"};
  let context=null,busy=false,selectionScope="";
  const selectedPatients=new Map();
  function scope(){
@@ -35,8 +35,8 @@ window.ReviewHandoff=(()=>{
  function showDialog(source,description,records=[]){
   context=source;
   $("#handoffPatient").textContent=description;
-  const targets=Object.entries(names).filter(([key])=>key!==source.module),module=$("#handoffModule");
-  module.replaceChildren(...targets.map(([key,label])=>new Option(label,key)));
+  const targets=Object.entries(names).filter(([key])=>key!==source.module&&!(root.eye_offline&&key==="eyeExport")),module=$("#handoffModule");
+  module.replaceChildren(...targets.map(([key,label])=>new Option(key==="review"&&root.eye_offline?"病歷檢閱（開啟時定位首位病人）":label,key)));
   module.value=targets[0][0];
   const soap=$("#handoffSource");
   soap.replaceChildren(new Option("本次檢閱的全部 SOAP",""),...records.map(record=>
@@ -98,7 +98,8 @@ window.ReviewHandoff=(()=>{
    window.ToolWorkspace?.receivedHandoff(module,result);
    await refresh();validate(source);$("#handoffDialog").close();
    if(!openAfter)say("已加入"+names[module]+"待處理清單");
-   else if(module==="review")await window.ToolWorkspace.open("review",result.worklist);
+   else if(module==="review")await window.ToolWorkspace.open("review",root.eye_offline?{...result.worklist,focus_mrn:result.focus_mrn}:result.worklist);
+   else if(module==="eyeExport")await window.ToolWorkspace.open(module,result.worklist);
    else await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
    return result;
   }catch(error){if(error.name!=="AbortError"&&source===context&&source.account===account)$("#handoffStatus").textContent=error.message;throw error;}

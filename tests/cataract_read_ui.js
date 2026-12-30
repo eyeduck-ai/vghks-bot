@@ -92,6 +92,9 @@ async function main() {
   phase="completed";day="2026-02-05";context.sharedStatus={online:false};await resume();
   context.sharedStatus=null;context.config.read_only=true;await resume();
   context.config.read_only=false;
+  context.config.eye_offline=true;ui.layout();await resume();
+  assert.equal($("#cataractUpdate").hidden,true);
+  context.config.eye_offline=false;ui.layout();
   assert.equal(enqueued().length,2,"paused, offline or read-only re-entry queued work");
   context.workspaceVisible=false;await resume();
   context.workspaceVisible=true;
@@ -152,8 +155,13 @@ async function main() {
   assert.equal(bar.getAttribute("aria-label"),"本集合已保存病人");assert.equal(bar.getAttribute("aria-valuetext"),"1 / 2 位已保存");
   let queueToggle=queueControls().children[1];assert.equal(queueToggle.getAttribute("aria-label"),"暫停背景抓取");
   assert.equal(queueToggle.children[0].className,"cataract-queue-icon is-pause");assert.equal(queueToggle.children[0].getAttribute("aria-hidden"),"true");
+  context.sharedStatus={online:false};ui.renderPatients();
+  queueToggle=queueControls().children[1];assert.equal(queueToggle.disabled,false,"connection loss blocked pausing");
   await queueToggle.click();assert.equal(calls.filter(call=>call.path==="cataract/queue").at(-1).values.action,"pause");
   queueToggle=queueControls().children[1];assert.equal(queueToggle.getAttribute("aria-label"),"繼續背景抓取");assert.equal(queueToggle.children[0].className,"cataract-queue-icon is-play");
+  assert.equal(queueToggle.disabled,true,"offline queue allowed resume");
+  context.sharedStatus={online:true};ui.renderPatients();
+  queueToggle=queueControls().children[1];assert.equal(queueToggle.disabled,false);
   await queueToggle.click();assert.equal(calls.filter(call=>call.path==="cataract/queue").at(-1).values.action,"resume");assert.equal(pending,0);
   const checkbox=handoffCheck("TEST002");checkbox.checked=true;checkbox.emit("change");
   assert.equal($("#analysisPatient").value,"TEST001","checking a patient changed the result in view");

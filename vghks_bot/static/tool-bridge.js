@@ -31,6 +31,11 @@ async function initializeToolWorkspace() {
   $("#analysisView").closest("label").hidden = true;
   $("#startAnalysis").textContent = "抓取並比較";
   if (module === "surgery") $("#startAnalysis").textContent = "補充院內手術資料";
+  if (config.eye_offline && module === "surgery") {
+    $("#googleSettingsButton").hidden = $("#sheetHistoryButton").hidden = $("#previewSheet").hidden = true;
+    $(".analysis-run-controls").hidden = true;
+    $(".analysis-hint").textContent = "離線檢閱只顯示本機 SOAP 解析的候選，不會連線或更新線上刀表。";
+  }
   if (module === "cataract") {
     document.body.classList.add("cataract-embedded");
     $("#analysisStart").value = $("#analysisEnd").value = "";

@@ -92,6 +92,8 @@ window.CataractUI = (() => {
     }
   } catch (_) { /* The tool can also run outside the same-origin workbench. */ }
   const activeView = () => !!embeddedAccount && $("#analysisView").value === "cataract";
+  const canPause = () => !config?.eye_offline && !config?.read_only;
+  const canFetch = () => canPause() && sharedStatus?.online !== false;
   const patientView = () => !!embeddedAccount && ["retina", "cataract", "surgery"].includes($("#analysisView").value);
   const handoffView = () => parent !== window && patientView();
   function syncHandoffScope() {
@@ -174,7 +176,7 @@ window.CataractUI = (() => {
     area.dataset.module = $("#analysisView").value;
     list.hidden = !enabled || patientsCollapsed;
     $("#analysisPatient").closest("label").hidden = enabled;
-    $("#cataractUpdate").hidden = !cataract;
+    $("#cataractUpdate").hidden = !cataract || !canFetch();
     let exportButton = $("#cataractExport");
     if (!exportButton) {exportButton = button("匯出報告 ZIP", () => window.CataractExport.open());exportButton.id = "cataractExport";$("#cataractUpdate").after(exportButton);}
     exportButton.hidden = !cataract;
@@ -236,11 +238,11 @@ window.CataractUI = (() => {
 
   async function enqueue(action = "start") {
     const member = currentCohort?.members.find(row => row.mrn === $("#analysisPatient").value);
-    if (!member || config?.read_only || member.account_id !== embeddedAccount) return;
+    const allowed = action === "pause" ? canPause : canFetch;
+    if (!member || !allowed() || member.account_id !== embeddedAccount) return;
     const context = cacheContext;
     if (!status || statusRead || statusDay !== ClinicalUI.taipeiDay()) await refreshStatus();
-    if (context !== cacheContext || $("#analysisPatient").value !== member.mrn ||
-        (action !== "pause" && sharedStatus?.online === false)) return;
+    if (context !== cacheContext || $("#analysisPatient").value !== member.mrn || !allowed()) return;
     const current = status?.members?.find(row => row.mrn === member.mrn), queue = status?.queue;
     if (action === "prioritize" && (!current || current.ready || current.cache_cleared || current.active_run_id ||
         queue?.state === "paused" || (current.attempted && !queue?.pending?.includes(member.mrn)))) return;
@@ -298,7 +300,7 @@ window.CataractUI = (() => {
       toggle.setAttribute("aria-label", paused ? "繼續背景抓取" : "暫停背景抓取");
       toggle.title = toggle.getAttribute("aria-label");
       toggle.dataset.queueAction = "toggle";
-      toggle.disabled = !!config?.read_only;
+      toggle.disabled = paused ? !canFetch() : !canPause();
       controls.title = queue.reason || "";
       controls.append(toggle);queueArea.append(controls);queueArea.hidden = false;
     }
@@ -308,8 +310,9 @@ window.CataractUI = (() => {
       const incomplete = cataract && state?.attempted && !state.ready && !state.cache_cleared &&
         !state.active_run_id && !waiting;
       const details = incomplete && state.pending_items?.length ? "待補：" + state.pending_items.join("、") : "";
-      const label = state?.active_run_id ? "抓取中" : state?.ready ? "已保存" :
-        waiting ? "等待中" : state?.cache_cleared ? "本機資料已清除" :
+      const label = state?.cache_cleared ? "本機資料已清除" : config?.eye_offline ? "離線檢閱" :
+        state?.active_run_id ? "抓取中" : state?.ready ? "已保存" :
+        waiting ? "等待中" :
         state?.resume_run_id ? "部分待續跑" : state?.attempted ? "待補查" : "尚未抓取";
       const item = button("", () => action(async () => {
         if ($("#analysisView").value === "surgery") {
@@ -383,7 +386,7 @@ window.CataractUI = (() => {
 
   async function start({refresh: update = false, automatic = false, resume = false} = {}) {
     const member = currentCohort?.members.find(row => row.mrn === $("#analysisPatient").value);
-    if (!member || config?.read_only || member.account_id !== embeddedAccount) return;
+    if (!member || !canFetch() || member.account_id !== embeddedAccount) return;
     const current = (status || await refreshStatus())?.members?.find(row => row.mrn === member.mrn);
     if (!current || current.active_run_id) return;
     if (automatic && (current.ready || current.attempted)) return;
@@ -484,7 +487,7 @@ window.CataractUI = (() => {
           const line=el("div",undefined,"cataract-order-line");
           const select=button("",()=>action(()=>openOrder(item._order)),"cataract-order-row");
           select.dataset.orderId=row.id;select.append(el("strong"),el("span",undefined,"small muted"));line.append(select);
-          if(!config?.read_only){
+          if(canFetch()){
             line.classList.add("has-refresh");
             const refresh=button("↻",()=>action(()=>refreshOrder(item._order)),"cataract-order-refresh quiet-button");
             refresh.setAttribute("aria-label",`更新 ${row.name} ${row.date||"日期未提供"} 的報告`);refresh.title=refresh.getAttribute("aria-label");line.append(refresh);
@@ -675,7 +678,7 @@ window.CataractUI = (() => {
     workspace.append(numeric, orders, preview);
     const pages = {overview, work:workPage};
     const scans = scanAllowed && window.CataractScans?.create({account, cohortId, mrn:member.mrn, soap:soapSection(data),
-      readOnly:!!config?.read_only, canFetch:() => !config?.read_only && sharedStatus?.online !== false,
+      readOnly:!!config?.read_only, canFetch,
       isCurrent:() => activeView() && currentUI?.scans === scans && scans.element.isConnected &&
         currentCohort?.id === cohortId && $("#analysisPatient").value === member.mrn && allowedToReadScans(),
       biometryRequest:config?.biometry_variant === "basic" ? undefined : values => ap("cataract/biometry", values),
@@ -844,11 +847,11 @@ window.CataractUI = (() => {
     }
     area.setAttribute("aria-label", [row.name, row.date, row.case_no].filter(Boolean).join(" · "));
     let pacs=null;
-    if(!config?.read_only&&embeddedAccount){
+    if(canFetch()&&embeddedAccount){
       const state=currentState,sourceAccount=embeddedAccount,cohort=currentCohort.id;
       const scope={account:sourceAccount,cohort_id:cohort,mrn:$("#analysisPatient").value,resource:"order_report",reference:row.id};
-      pacs=ClinicalUI.pacsControl({scope,enabled:sharedStatus?.online!==false,
-        current:()=>currentState===state&&embeddedAccount===sourceAccount&&currentCohort?.id===cohort&&state.selectedOrderId===row.id&&!config?.read_only&&sharedStatus?.online!==false,
+      pacs=ClinicalUI.pacsControl({scope,enabled:canFetch(),
+        current:()=>currentState===state&&embeddedAccount===sourceAccount&&currentCohort?.id===cohort&&state.selectedOrderId===row.id&&canFetch(),
         request:values=>api("/api/reviews/pacs/open",values)});
       area.prepend(pacs);
     }
@@ -982,7 +985,7 @@ window.CataractUI = (() => {
       // single-patient request into a whole-list start while restoring scroll.
       if (event.data.recheck && intakeDay && intakeDay !== ClinicalUI.taipeiDay() &&
           event.data.cohort === currentCohort?.id && activeView() && workspaceVisible &&
-          sharedStatus?.online !== false && !config?.read_only) {
+          canFetch()) {
         await autoStart({selectedOnly:singleIntake});
       }
       if (!scroll || scroll.account !== embeddedAccount || scroll.cohort !== currentCohort?.id) return;

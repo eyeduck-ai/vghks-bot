@@ -126,8 +126,9 @@ class CataractBiometry:
                             "id": order["id"], "digest": asset["digest"], "date": order["date"],
                             "label": f'{order["name"]} · {asset["name"]}', "pages": None, "_slot": asset["name"]}
         else:
-            history, references = self.app.scans.history_catalog(mrn)
-            if values.get("action") == "start" and values.get("mode") == "all" and not history["complete"]:
+            history, references = self.app.scans.history_catalog(mrn, eye_only=True)
+            if (values.get("action") == "start" and values.get("mode") == "all"
+                    and not history["complete"] and not history.get("packaged_complete")):
                 raise ValueError("請先取得完整的歷年掃描索引，或勾選已列出的 PDF。")
             for row in history["records"]:
                 asset = row["asset"]

@@ -11,6 +11,12 @@ from queue import Queue
 from .tool_policy import FAMILIES
 
 
+def bot_task_kind(task):
+    """Keep the existing resolve results but schedule a pasted list with its tool."""
+    kind = task.get("kind", "")
+    return "eye_resolve" if kind == "resolve" and task.get("batch_tool") == "eyeExport" else kind
+
+
 def task_kind(job):
     """Use the same task name for account dispatch and network admission."""
     if job is None:
@@ -21,7 +27,7 @@ def task_kind(job):
     if source.get("sheet_sync"):
         return "sheet_sync"
     if source.get("bot_task"):
-        return source["bot_task"].get("kind", "")
+        return bot_task_kind(source["bot_task"])
     if source.get("analysis"):
         return "glaucoma" if source["analysis"].get("options", {}).get("modules") == ["glaucoma"] else "analysis"
     if source.get("workflow"):

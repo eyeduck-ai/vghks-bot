@@ -32,7 +32,7 @@ from vghks_sdk.order_status import classify_order_execution
 from vghks_sdk.parsing.assets import parse_binary_asset
 
 from ..analysis_numeric import iso_day
-from ..sdk_orders import pdf_reference
+from ..sdk_orders import pdf_reference, validated_report_fields
 from ..settings import today
 from ..tool_policy import ORDER_SCOPE
 from . import shared_orders
@@ -51,10 +51,6 @@ _EYE_SURGERY = re.compile(
 )
 _SURGERY = re.compile(
     r"手術(?:紀錄|記錄|報告)|\b(?:op|operative|operation|surgical|surgery) (?:notes?|records?|reports?)\b"
-)
-_TECHNICAL = re.compile(
-    r"^(?:password|passwd|username|user_id|cookie|authorization|hid|ssid|keyone|keytwo|"
-    r"keythree|session(?:_?id)?|(?:access_?)?token|href|(?:img_?)?url|file_?path)$", re.I
 )
 
 
@@ -318,22 +314,6 @@ _READS = {"detail": ("get_order_detail", OrderDetail), "report": ("get_order_rep
           "study": ("get_pacs_study", PacsStudy)}
 
 
-def _validated_fields(fields, ref):
-    result = {}
-    for label, value in fields.items():
-        key = label.strip(" \t:：")
-        if _TECHNICAL.fullmatch(key):
-            continue
-        if key.casefold() in {"mrn", "patient_mrn", "hhisnum", "病歷號", "病歷號碼"}:
-            if value and str(value).strip() != ref.mrn:
-                raise ValueError("ORDER_FIELD_PATIENT_MISMATCH")
-        if key.casefold() in {"caseno", "case_no", "就診號"}:
-            if value and str(value).strip() != ref.case_no:
-                raise ValueError("ORDER_FIELD_CASE_MISMATCH")
-        result[label] = value
-    return result
-
-
 def _read_branch(ctx, kind, ref, *, refresh=False):
     method, expected = _READS[kind]
     value = shared_orders.fetch(ctx, method, ref, refresh=refresh)
@@ -348,7 +328,7 @@ def _read_branch(ctx, kind, ref, *, refresh=False):
         if any(img.mrn != ref.mrn or img.request_no != ref.request_no for img in value.images):
             result["issues"].append("PACS_REF_REQUEST_MISMATCH")
     else:
-        result["fields"] = _validated_fields(value.fields, ref)
+        result["fields"] = validated_report_fields(value.fields, ref.mrn, ref.case_no)
         # Flag partial responses before the cache accepts the branch. Valid
         # siblings can still be read now; invalid links are rejected in discover.
         if any(r.mrn != ref.mrn for r in (*value.pdf_refs, *value.pacs_refs)):

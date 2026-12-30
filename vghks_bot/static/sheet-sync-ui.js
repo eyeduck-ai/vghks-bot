@@ -50,7 +50,7 @@ window.SheetSyncUI=(()=>{
   reading=read;return read;
  }
  function visibility(name,kind){
-  const next=["tool","module"].includes(name)&&kind==="surgery",changed=next&&!visible||owner!==account;
+  const next=["tool","module"].includes(name)&&kind==="surgery"&&!root?.eye_offline,changed=next&&!visible||owner!==account;
   visible=next;$("#sheetSyncPanel").hidden=!next;
   if(next&&changed)void act(()=>load(true));
  }

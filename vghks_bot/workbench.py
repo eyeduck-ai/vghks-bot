@@ -9,6 +9,7 @@ from .patient_handoff import public_document
 
 def connection(work):
     return {"online": work.gateway.online, "offline_mode": work.offline_mode,
+            "eye_offline": getattr(work, "eye_offline", False),
             "recovery_count": work.gateway.recovery_count,
             "connection_error_code": work.gateway.last_error_code,
             "connection_issue": work.gateway.connection_issue,

@@ -1,0 +1,147 @@
+.eye-scope {
+  --eye-target:30px;
+  min-inline-size:0;
+  margin:12px 0;
+  padding:4px 16px 12px;
+  border:1px solid var(--ui-border);
+  border-radius:8px;
+  font-size:14px;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.eye-scope > legend {padding-inline:5px;font-weight:600}
+.eye-scope [hidden] {display:none}
+.eye-scope label {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:0;
+  min-block-size:var(--eye-target);
+  padding:3px;
+  cursor:pointer;
+  font:inherit;
+}
+.eye-scope input[type=checkbox] {
+  flex:none;
+  width:1.18em;
+  height:1.18em;
+  min-width:0;
+  min-height:0;
+  padding:0;
+  margin:0;
+  accent-color:var(--ui-accent);
+  cursor:inherit;
+}
+.eye-scope :is(legend, .eye-scope-head, .eye-scope-general) > label {font-weight:600}
+.eye-scope input:focus-visible {outline:2px solid var(--ui-focus);outline-offset:2px}
+.eye-scope-head {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:2px 14px;
+  padding-bottom:5px;
+  border-bottom:1px solid var(--ui-border);
+}
+.eye-scope-head > span {font-size:13px;color:var(--ui-accent);font-variant-numeric:tabular-nums}
+.eye-scope-grid {
+  container:eye-scope / inline-size;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:start;
+  gap:6px 22px;
+  padding-top:6px;
+}
+.eye-scope-group {min-inline-size:0;margin:0;padding:0;border:0}
+.eye-scope-group legend {padding:0;color:var(--ui-accent)}
+.eye-scope-general {flex:2 1 320px;min-width:0}
+.eye-scope-general > fieldset {margin-bottom:5px}
+.eye-scope-general > label {width:fit-content;color:var(--ui-accent)}
+.eye-scope-items {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(138px,100%),1fr));
+  gap:0 8px;
+  margin-inline-start:11px;
+  border-inline-start:1px solid var(--ui-border);
+  padding-inline-start:11px;
+  font-size:13px;
+}
+.eye-scope-extra {grid-column:1/-1;color:var(--ui-muted);width:fit-content}
+.eye-scope-note {display:inline-block;color:var(--ui-muted)}
+.eye-scope-grid > fieldset {flex:3 1 385px}
+.eye-scope-table {
+  width:100%;
+  border-collapse:separate;
+  border-spacing:0;
+  table-layout:fixed;
+  border:1px solid var(--ui-border);
+  border-radius:6px;
+  font-size:13px;
+}
+.eye-scope-table :is(th,td) {text-align:center;vertical-align:middle;padding:0}
+.eye-scope-table th {text-align:start}
+.eye-scope-table thead th {background:var(--ui-subtle);font-weight:600}
+.eye-scope-table thead th:first-child {border-start-start-radius:5px;padding-inline:10px}
+.eye-scope-table thead th:not(:first-child) {width:26%;text-align:center}
+.eye-scope-table thead label {justify-content:center;gap:5px;word-break:keep-all}
+.eye-scope-table tbody :is(th,td) {border-top:1px solid var(--ui-border);font-weight:400}
+.eye-scope-table tbody th label {padding-inline:10px 4px}
+.eye-scope-table td label {justify-content:center}
+.eye-scope-table td:has(label[hidden])::after {content:"—";color:var(--ui-muted)}
+.eye-scope-table tbody tr:focus-within {background:var(--ui-accent-soft)}
+.eye-scope-extension {
+  min-inline-size:0;
+  border:0;
+  border-top:1px solid var(--ui-border);
+  margin:12px 0 0;
+  padding:5px 0 0;
+}
+.eye-scope-head[hidden] ~ .eye-scope-extension {margin:0;border:0}
+.eye-scope-extension > legend {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:2px 14px;
+  padding:0 12px 0 3px;
+  font-weight:600;
+}
+.eye-scope-tally {font-size:13px;font-weight:400;color:var(--ui-accent);font-variant-numeric:tabular-nums}
+.eye-scope-additional {display:flex;align-items:start;flex-wrap:wrap;gap:6px 20px}
+.eye-scope-additional > * {flex:1 1 172px;min-inline-size:0}
+.eye-scope-outpatient > label {font-weight:600;color:var(--ui-accent)}
+.eye-scope-additional small {
+  display:block;
+  grid-column:1/-1;
+  margin:3px;
+  font-size:12px;
+  color:var(--ui-muted);
+}
+.eye-scope-outpatient small {margin-inline-start:27px}
+.eye-scope-additional > :last-child {flex:2 1 350px}
+.eye-scope-additional .eye-scope-items {grid-template-columns:repeat(auto-fit,minmax(min(146px,100%),1fr))}
+.eye-scope-additional label:has([data-option="inpatient_visits"]) {grid-column:1/-1}
+@media (hover:hover) {
+  .eye-scope label:hover {color:var(--ui-accent);background:var(--ui-accent-soft);border-radius:4px}
+  .eye-scope-table tbody tr:hover {background:var(--ui-subtle)}
+}
+@container eye-scope (width < 910px) {
+  .eye-scope-table thead label {flex-direction:column;gap:3px;padding-block:6px}
+}
+@container eye-scope (width < 380px) {
+  .eye-scope-table thead label span {max-inline-size:4.5em}
+  .eye-scope-table tbody th label {padding-inline:5px 1px;gap:5px}
+  .eye-scope-table thead th:first-child {padding-inline:5px}
+  .eye-scope-items {grid-template-columns:repeat(auto-fill,minmax(min(128px,100%),1fr))}
+}
+@media (max-width:540px) {
+  .eye-scope {padding:3px 8px 9px}
+  .eye-scope-extension > legend {column-gap:8px;padding-right:0}
+  .eye-scope-extension > legend > span:first-child {flex-basis:100%}
+}
+@media (min-width:780px) and (pointer:fine) {
+  dialog .eye-scope {--eye-target:26px;margin-block:8px;padding-block:2px 8px}
+  dialog .eye-scope-general > fieldset {margin-bottom:3px}
+  dialog .eye-scope-extension {margin-top:6px}
+}
+@media (pointer:coarse) {
+  .eye-scope {--eye-target:48px}
+}

@@ -22,7 +22,7 @@ from .cataract_biometry import CataractBiometry
 from .connection_state import should_pause
 from .demographics import merge_demographics, without_profile_contacts
 from .google_sheets import SheetError, SheetUncertain
-from .ophthalmic_orders import SCOPE_KEY, order_in_context
+from .ophthalmic_orders import SCOPE_KEY, is_eye_visit, order_in_context, patient_visits
 from .patient_handoff import public_document
 from .report_cache import current_reports, result_complete
 from .scanner import Cancelled, ScanState, safe_failure
@@ -277,6 +277,8 @@ class Analysis:
             revoked = {mrn for mrn, account in previous.items() if mrn not in assignments or assignments[mrn] != account}
             if revoked:
                 self.glaucoma_queue.check_removal(cohort["id"], revoked)
+                if hasattr(self.app, "eye_export"):
+                    self.app.eye_export.check_removal(cohort_id=cohort["id"])
             saved = self.store.save_document("analysis_cohorts", cohort)
             if revoked:
                 self.biometry.invalidate(mrns=revoked, cohort=saved["id"])
@@ -290,6 +292,8 @@ class Analysis:
     def delete_cohort(self, values):
         key = identifier(values.get("id"))
         with self.cataract_queue.condition, self.glaucoma_queue.condition, self.app.lock:
+            if hasattr(self.app, "eye_export"):
+                self.app.eye_export.check_removal(cohort_id=key)
             if any(r.get("cohort_id") == key and r.get("status") in ACTIVE for r in self.store.documents("analysis_runs")):
                 raise ValueError("請先停止此清單的分析。")
             for queue in self.eye_queues:
@@ -559,6 +563,16 @@ class Analysis:
             categories = ("*",)
             case_keys = set(scope["payload"]["case_keys"]) if "case_keys" in scope["payload"] else None
         sources = history._order_sources(mrn, visits=visits, categories=categories, case_keys=case_keys)
+        if getattr(self.app, "eye_offline", False):
+            # Extended ZIPs also contain other clinics and admissions. Only
+            # unambiguous eye outpatient encounters feed this portable view.
+            contexts = {}
+            for case in patient_visits(visits, mrn):
+                if case.get("case_type") == "O":
+                    for source in {case["mrn"], mrn}:
+                        contexts.setdefault((source, "O", case["case_no"]), set()).add(is_eye_visit(case))
+            allowed = {key for key, flags in contexts.items() if flags == {True}}
+            sources = [order for order in sources if order_in_context(order, allowed)]
         return [order for order in sources if any(term_match(order.get("name", ""), term)
                                                   for term in MODULES["cataract"]["orders"])], visits
 
@@ -647,14 +661,18 @@ class Analysis:
         self.options({"modules": [module], "start": start, "end": end})
         steps = self.store.steps(member["mrn"])
         numeric_rows = []
-        numeric_steps = {step["key"]: step for step in steps if step["kind"] == "numeric"}
+        saved = {step["key"]: step for step in steps if step["kind"] == "numeric"}
+        # An extended portable chart also contains non-eye encounters. Keep
+        # all-department history, but verify each single-visit source below.
+        offline = getattr(self.app, "eye_offline", False)
+        numeric_steps = {k: v for k, v in saved.items() if k == "numeric-history"} if offline else saved
         history = getattr(getattr(self.app, "review", None), "history", None)
-        if module == "cataract" and history:
-            for source, _, _, acquired in history.saved_eye_numeric_cases(member["mrn"], numeric_steps):
+        if history and (module == "cataract" or offline):
+            for source, _, _, acquired in history.saved_eye_numeric_cases(member["mrn"], saved):
                 # Older review versions persisted a single-visit document only.
                 if source not in numeric_steps:
-                    numeric_steps[source] = {"key": source, "mrn": member["mrn"], "payload": acquired.value,
-                                             "saved_at": acquired.saved_at}
+                    numeric_steps[source] = saved.get(source) or {
+                        "key": source, "mrn": member["mrn"], "payload": acquired.value, "saved_at": acquired.saved_at}
         # A table row repeated in a history and a case view is the same source
         # observation; preserve the greatest multiplicity within any one source.
         seen_counts = Counter()

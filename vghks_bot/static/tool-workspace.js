@@ -1,9 +1,10 @@
 "use strict";
 window.ToolWorkspace=(()=>{
-  const names={review:"病歷檢閱",retina:"IVI 分析",glaucoma:"青光眼分析",cataract:"白內障術前分析",surgery:"刀表更新"};
+  const names={review:"病歷檢閱",retina:"IVI 分析",glaucoma:"青光眼分析",eyeExport:"眼科資料打包",cataract:"白內障術前分析",surgery:"刀表更新"};
   const retrieval={cache:"重用已存病歷",refresh:"檢查新紀錄",force:"重新抓取全部病人"};
   let kind="review",states={},drafts={},loaded=false,group=null,generation=0,sourceRevision=0,moduleAdoption=0;
   let soapSetup=false,soapTask="",soapSetId="";
+  const eyeScope=window.EyeOptions?.mount($("#eyeFileOptions"),{onChange:()=>render()});
   const lookupErrors=window.PatientTokens.createErrors({
     container:"toolLookupErrors",onOpen:taskId=>act(()=>openLookupDiagnostics(taskId)),
     onRetry:(token,mode)=>act(()=>{if(!work?.online)throw new Error("請先重新連線，再重試此筆。");lookup.add([token],mode);}),
@@ -37,14 +38,19 @@ window.ToolWorkspace=(()=>{
   function beginSettings(){settingsDraft=settingValues();$("#tagSettings").open=false;render();}
   function commitSettings(){const changed=settingsDraft&&JSON.stringify(settingsDraft)!==JSON.stringify(settingValues());settingsDraft=null;if(changed&&activeTask){setupOpen=true;if(page==="review"){reviewSetupExpanded=true;updateReviewLayout();}void act(async()=>{await ensureMembers();render();});}render();}
   function cancelSettings(){if(settingsDraft){$("#departmentKeyword").value=settingsDraft.departmentKeyword;$("#soapMode").value=settingsDraft.soapMode;$("#forceReview").checked=settingsDraft.forceReview;settingsDraft=null;render();}}
-  let glaucomaView=null;
-  function glaucomaState(owner,cohort){
+  let moduleViews={};
+  function moduleState(module,owner,cohort){
     if(owner!==account||!cohort||$("#moduleFrame").dataset.cohort!==cohort)return {};
-    if(glaucomaView?.cohort!==cohort)glaucomaView={cohort,setId:group?.id};
-    return glaucomaView;
+    if(moduleViews[module]?.cohort!==cohort)moduleViews[module]={cohort,setId:group?.id};
+    return moduleViews[module];
+  }
+  const glaucomaState=(owner,cohort)=>moduleState("glaucoma",owner,cohort);
+  function rememberEyeBatch(owner,cohort,taskId){
+    if(kind==="eyeExport"&&group?.id)moduleState("eyeExport",owner,cohort).taskId=taskId;
   }
   function reset(){
-    glaucomaView=null;
+    moduleViews={};
+    eyeScope?.reset();
     window.SheetSyncUI?.reset();
     generation++;sourceRevision++;moduleAdoption++;savedSequence++;clearTimeout(savedTimer);soapSetup=false;soapTask=soapSetId="";$("#toolSoapProgress").replaceChildren();$("#toolLaunchProgress").replaceChildren();
     kind="review";states={};drafts={};loaded=false;group=null;lookup.reset();lookupErrors.clear();
@@ -66,7 +72,17 @@ window.ToolWorkspace=(()=>{
     if(kind!==value){generation++;starting=false;lookup.reset();lookupErrors.clear();activeTask=null;resultKind="";setupOpen=true;}
     kind=value;$("#toolKind").value=value;$("#toolWorkspaceLabel").textContent=names[value];visibility(page);
   }
-  async function save(){if(root.read_only)return;const id=group?.id||group?._base_set_id||"";states[kind]={set_id:id};await api("/tools/state/save",{module:kind,set_id:id});}
+  function offlineCohort(module){
+    const state=states[module];
+    return work?.eye_offline&&module!=="review"&&module!=="eyeExport"&&group?.id&&
+      state?.set_id===group.id?state.cohort_id:"";
+  }
+  async function save(){
+    if(root.read_only)return;
+    const id=group?.id||group?._base_set_id||"";
+    if(!offlineCohort(kind))states[kind]={set_id:id};
+    await api("/tools/state/save",{module:kind,set_id:id});
+  }
   async function choose(value){group=value;selectedSet=value;delete drafts[kind];if(!await ensureMembers())return;await save();render();}
   function editMembers(members){
     const base=group?._base_set_id||group?.id||"";
@@ -114,32 +130,48 @@ window.ToolWorkspace=(()=>{
     window.SheetSyncUI?.visibility(page,kind);
     const isReview=kind==="review",hasResult=!!activeTask||resultKind===kind,inputState=lookup.state(),blocked=inputState.blocked||!!lookupErrors.count();
     $("#toolKind").value=kind;toolOptions();
-    $("#toolReviewOptions").hidden=!(isReview||kind==="surgery"&&soapSetup);$("#reviewOptions").hidden=$("#toolReviewOptions").hidden;
+    $("#toolReviewOptions").hidden=!!work?.eye_offline||!(isReview||kind==="surgery"&&soapSetup);$("#reviewOptions").hidden=$("#toolReviewOptions").hidden;
     $("#toolPage").firstElementChild.hidden=!!count(group);
     $("#toolSoapProgress").hidden=kind!=="surgery"||group?.id!==soapSetId;
-    $("#toolSelectedCount").textContent=(!setupOpen&&activeTask?count(activeTask)+" 位病人"+(isReview?" · "+(labels[activeTask.status]||activeTask.status):""):count(group)?count(group)+" 位病人":"尚未選擇病人")+(inputState.pendingCount?` · ${inputState.pendingCount} 筆查核中`:"")+(lookupErrors.count()?` · ${lookupErrors.count()} 筆查核失敗`:"")+(inputState.draft.trim()?" · 輸入尚未查核":"");
-    const hint=inputState.composing?"請完成文字輸入後再開始。":inputState.draft.trim()?"請按 Enter 或稍候完成查核後再開始。":inputState.pendingCount?`尚有 ${inputState.pendingCount} 筆查核中，完成後即可開始。`:lookupErrors.count()?"請重試或移除查核失敗的號碼後再開始。":"";
+    $("#toolSelectedCount").textContent=(!setupOpen&&activeTask?count(activeTask)+" 位病人"+(isReview?" · "+(labels[activeTask.status]||activeTask.status):""):count(group)?count(group)+" 位病人":"尚未選擇病人")+(inputState.pendingCount?` · ${inputState.pendingCount} 筆${inputState.held?"待續查":"查核中"}`:"")+(lookupErrors.count()?` · ${lookupErrors.count()} 筆查核失敗`:"")+(inputState.draft.trim()?" · 輸入尚未查核":"");
+    const hint=inputState.held?"查核已暫停。確認院內連線及查詢限制後，可繼續尚未查核的號碼。":inputState.composing?"請完成文字輸入後再開始。":inputState.draft.trim()?"請按 Enter 或稍候完成查核後再開始。":inputState.pendingCount?`尚有 ${inputState.pendingCount} 筆查核中，完成後即可開始。`:lookupErrors.count()?"請重試或移除查核失敗的號碼後再開始。":"";
     $("#toolLookupHint").hidden=!hint;if($("#toolLookupHint").textContent!==hint)$("#toolLookupHint").textContent=hint;
     if(setupOpen)$("#toolSelectionSummary").replaceChildren(...(group?.members||[]).map(patient=>patientChip(patient,()=>{lookup.forget(patient.mrn);return group.worklist_module?removeWorklist([patient.mrn]):editMembers(group.members.filter(member=>member.mrn!==patient.mrn));})));else $("#toolSelectionSummary").replaceChildren();
-    $("#toolIdentifier").disabled=starting||!!group&&!Array.isArray(group.members);
+    $("#toolIdentifier").disabled=!!work?.eye_offline||starting||!!group&&!Array.isArray(group.members);
     $("#toolClearPatients").disabled=starting||!count(group)&&!blocked||!!root.read_only&&!!group?.worklist_module;
     $("#toolSetupBody").hidden=!setupOpen;$("#toolSourcePanel").classList.toggle("setup-collapsed",!setupOpen);
     $("#toolEditSetup").hidden=!hasResult;setIcon($("#toolEditSetup"),"patients",setupOpen?"收起病人來源":"更換病人");$("#toolEditSetup").setAttribute("aria-expanded",String(setupOpen));
     $("#toolHeadingToggle").setAttribute("aria-expanded",String(setupOpen));$("#toolHeadingToggle").setAttribute("aria-label",names[kind]+"，"+(setupOpen?"收起":"展開")+"病人來源與設定");
     $("#toolRunSummary").hidden=setupOpen;
     const taskDepartment=activeTask?.department_keywords?.length?"科別含任一：「"+activeTask.department_keywords.join("」、「")+"」":activeTask?.department_keyword?"科別含「"+activeTask.department_keyword+"」":activeTask?.department_filter==="all"?"不限科別":"同科別：「"+(activeTask?.department?.name||"眼科")+"」";
-    $("#toolRunSummary").textContent=activeTask?(activeTask.mode==="registration"?"該次門診的 SOAP":"最新 SOAP")+" · "+taskDepartment+" · 截至 "+activeTask.cutoff+" · "+(activeTask.refresh_mrn?"重新抓取 "+activeTask.refresh_mrn:retrieval[activeTask.force?"force":activeTask.refresh?"refresh":"cache"]):group?.name||"";
-    $("#toolSettingsSummary").hidden=!(isReview||kind==="surgery"&&soapSetup);
+    $("#toolRunSummary").textContent=activeTask&&work?.eye_offline?"眼科離線測試 · ZIP 收錄的歷次門診 SOAP":
+      activeTask?(activeTask.mode==="registration"?"該次門診的 SOAP":"最新 SOAP")+" · "+taskDepartment+" · 截至 "+activeTask.cutoff+" · "+(activeTask.refresh_mrn?"重新抓取 "+activeTask.refresh_mrn:retrieval[activeTask.force?"force":activeTask.refresh?"refresh":"cache"]):group?.name||"";
+    $("#toolSettingsSummary").hidden=$("#toolReviewOptions").hidden;
     $("#toolSettingsSummary").textContent=[$("#soapMode").value==="registration"?"該次門診的 SOAP":"最新 SOAP","科別含任一：「"+departmentKeywords().join("」、「")+"」",retrieval[$("#forceReview").checked?"force":"cache"]].join(" · ");
-    $("#toolStart").textContent=isReview?(starting?"正在建立檢閱…":activeTask?"開始新檢閱":"開始檢閱"):"開啟"+names[kind];
-    const savedGlaucoma=kind==="glaucoma"&&group?.id;
-    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedGlaucoma)||(isReview&&!work?.online);
-    $("#toolFetchSoap").hidden=kind!=="surgery";$("#toolFetchSoap").textContent=soapSetup?"開始取得／更新 SOAP":"取得／更新此集合 SOAP";
+    const archive=kind==="eyeExport",canFetch=work?.online&&!root.read_only;
+    $("#eyeExportOptions").hidden=!archive;
+    $("#eyeResumeLookup").hidden=!archive||!inputState.held;
+    $("#eyeResumeLookup").disabled=starting||!canFetch;
+    $("#eyeFileOptions").hidden=!canFetch;
+    $("#eyeFileOptions").disabled=starting;
+    $("#toolStart").textContent=isReview?(starting?"正在建立檢閱…":activeTask?"開始新檢閱":"開始檢閱"):
+      archive?(canFetch?"開始批次抓取":"開啟本機資料"):"開啟"+names[kind];
+    const savedTool=(kind==="glaucoma"||archive)&&group?.id||offlineCohort(kind);
+    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedTool)||(isReview&&!work?.online)||
+      (archive&&canFetch&&!eyeScope?.valid());
+    $("#toolFetchSoap").hidden=kind!=="surgery"||!!work?.eye_offline;$("#toolFetchSoap").textContent=soapSetup?"開始取得／更新 SOAP":"取得／更新此集合 SOAP";
     $("#toolFetchSoap").disabled=starting||blocked||!count(group)||!work?.online||root.read_only;
     $("#toolRules").hidden=!(isReview||kind==="surgery"&&soapSetup);$("#toolRules").disabled=root.read_only;
     Choices.sync();
   }
   async function open(value,selectedGroup=null){
+    if(work?.eye_offline&&value==="review"&&selectedGroup&&work.tasks.some(task=>task.kind==="review")){
+      const owner=account,mrn=selectedGroup.focus_mrn||selectedGroup.members?.[0]?.mrn;
+      await resumeReview();
+      if(mrn&&owner===account&&page==="review")await window.ReviewPaging.select(mrn,{locate:true});
+      return;
+    }
+    if(value==="eyeExport"&&selectedGroup)eyeScope?.reset();
     if(group&&!group.id)drafts[kind]=group;
     lookup.reset();lookupErrors.clear();
     generation++;soapSetup=false;activeTask=null;resultKind="";setupOpen=true;starting=false;activate(value);const revision=generation;
@@ -149,6 +181,12 @@ window.ToolWorkspace=(()=>{
     activeTask=null;resultKind="";setupOpen=true;
     group=selectedGroup||drafts[value]||(work.sets||[]).find(s=>s.id===states[value]?.set_id)||null;selectedSet=group;
     if(selectedGroup)delete drafts[value];
+    const saved=offlineCohort(value);
+    if(saved&&!selectedGroup&&count(group)){
+      await openModule(saved,value);
+      if(revision!==generation||resultKind===value)return;
+      states[value]={set_id:group.id};
+    }
     if(group&&!await ensureMembers())return;if(revision!==generation)return;
     $("#toolLaunchProgress").replaceChildren();
     loadOptions();
@@ -157,10 +195,12 @@ window.ToolWorkspace=(()=>{
   async function adoptModule(id){
     const revision=generation,source=sourceRevision,module=kind,sequence=++moduleAdoption;
     const cohort=module==="glaucoma" ? await api("/analysis/glaucoma/source",{cohort_id:id})
+      : module==="eyeExport" ? await api("/eye-export/source",{cohort_id:id})
       : (await api("/analysis/cohorts",{})).cohorts.find(c=>c.id===id);
     if(!cohort||revision!==generation||source!==sourceRevision||module!==kind||sequence!==moduleAdoption)return false;
     sourceRevision++;starting=false;
     lookup.reset();lookupErrors.clear();group=(work.sets||[]).find(s=>s.id===cohort.source_set)||null;selectedSet=group;
+    if((module==="eyeExport"||work?.eye_offline)&&group)states[module]={set_id:group.id,cohort_id:id};
     resultKind=kind;setupOpen=false;render();return true;
   }
   function adoptReview(task){
@@ -221,13 +261,25 @@ window.ToolWorkspace=(()=>{
   }
   async function start(){
     if(starting)return;requireChecked();if(!count(group))throw new Error("請先選擇病人。");
+    if(kind==="eyeExport"&&work?.online&&!root.read_only&&!eyeScope?.valid())throw new Error("請至少選擇一項抓取項目。");
     const revision=generation,source=sourceRevision,module=kind;starting=true;render();
-    const pending=JobProgress.pending("#toolLaunchProgress",names[module],"正在建立抓取任務…");
+    const pending=JobProgress.pending("#toolLaunchProgress",names[module],work?.eye_offline?"正在開啟本機資料…":"正在建立抓取任務…");
     try{
       const selected=await ensureSavedGroup();if(!selected||revision!==generation||source!==sourceRevision||kind!==module)return;
       requireChecked();await save();if(revision!==generation||source!==sourceRevision||kind!==module||group?.id!==selected.id)return;requireChecked();if(module==="review")return await startReview();
-      const path=root.read_only&&module==="glaucoma"?"/analysis/glaucoma/source":"/sets/cohort";
-      const result=await api(path,{set_id:selected.id});if(revision!==generation||source!==sourceRevision||kind!==module||group?.id!==selected.id)return;requireChecked();await openModule(result.id,module);render();
+      const saved=offlineCohort(module);
+      if(saved)return await openModule(saved,module);
+      const archive=module==="eyeExport";
+      const path=root.read_only&&module==="glaucoma"?"/analysis/glaucoma/source":root.read_only&&archive?"/eye-export/source":"/sets/cohort";
+      const result=await api(path,{set_id:selected.id,...(archive?{module}:{})});
+      const current=()=>revision===generation&&source===sourceRevision&&kind===module&&group?.id===selected.id;
+      if(!current())return;requireChecked();
+      if(archive&&work?.online&&!root.read_only){
+        await api("/tasks/start",{kind:"eye_export",cohort_id:result.id,auto:true,...eyeScope.read()});
+        if(!current())return;requireChecked();
+        $("#eyeAllSurgeries").checked=false;
+      }
+      await openModule(result.id,module);render();
     }finally{pending?.remove();if(revision===generation&&source===sourceRevision){starting=false;render();}}
   }
   async function poll(){
@@ -249,13 +301,14 @@ window.ToolWorkspace=(()=>{
     if(!groups.length)area.append(node("p","沒有符合的已保存清單","empty"));
   }
   const lookup=window.PatientTokens.create({
-    input:"toolIdentifier",kind:()=> "auto",request:api,
+    input:"toolIdentifier",kind:()=> "auto",request:api,batchTool:()=>kind==="eyeExport"?kind:"",
     idleLookupMs:700,
     canLookup:()=>!!account&&!!work?.online&&!root.read_only&&!starting&&(!group||Array.isArray(group.members)),status:"toolResolveResult",
     pendingContainer:"toolIdentifierPending",scope:()=>JSON.stringify([account,epoch,generation,kind]),onStateChange:()=>render(),
     onResolved:addResolved,
     onFailed:(token,message,mode,taskId)=>lookupErrors.add(token,message,mode,taskId),
   });
+  $("#eyeResumeLookup").addEventListener("click",()=>lookup.resume());
   async function toggleSetup(){
     setupOpen=!setupOpen;if(page==="review"){reviewSetupExpanded=setupOpen;updateReviewLayout();}render();
     if(setupOpen){const revision=generation;await ensureMembers();if(revision!==generation)return;render();$("#toolSourcePanel").scrollIntoView({block:"start"});$("#toolIdentifier").focus({preventScroll:true});}
@@ -264,6 +317,7 @@ window.ToolWorkspace=(()=>{
     if(!Object.hasOwn(names,value))throw new Error("找不到此進階工具。");
     if(page==="review"&&value!=="review"&&!await window.ReviewNotesUI.flushAll())throw new Error("有備註尚未儲存，請重試後再切換功能。");
     if(value==="review"){
+      if(work?.eye_offline)return resumeReview();
       const pending=work?.sets?.find(set=>set.worklist_module==="review");
       if(count(pending)&&!work.tasks.some(task=>task.kind==="review"&&task.set_id===pending.id&&task.created_at>=pending.updated_at))
         return open("review",pending);
@@ -271,11 +325,12 @@ window.ToolWorkspace=(()=>{
     }
     if(value==="cataract"&&(!states.cataract?.cohort_id||states.cataract.cohort_id===$("#cataractFrame").dataset.cohort)&&
       await restoreCataract())return;
-    if(value==="glaucoma"&&glaucomaView&&!drafts.glaucoma&&glaucomaView.setId===states.glaucoma?.set_id&&
-      work?.sets?.some(s=>s.id===glaucomaView.setId&&count(s))&&
-      (!states.glaucoma?.cohort_id||states.glaucoma.cohort_id===glaucomaView.cohort)){
-      const source=glaucomaView.cohort;
-      await openModule(source,value);
+    const view=moduleViews[value];
+    if(view&&!drafts[value]&&view.setId===states[value]?.set_id&&
+      work?.sets?.some(s=>s.id===view.setId&&count(s))&&
+      (!states[value]?.cohort_id||states[value].cohort_id===view.cohort)){
+      const source=view.cohort;
+      await openModule(source,value,{taskId:view.taskId});
       if(kind===value&&resultKind===value)return;
     }
     return open(value);
@@ -291,5 +346,5 @@ window.ToolWorkspace=(()=>{
   for(const id of ["toolEditSetup","toolHeadingToggle"])$("#"+id).addEventListener("click",event=>{event.stopPropagation();return act(toggleSetup);});
   $("#toolStartForm").addEventListener("submit",e=>{e.preventDefault();act(start);});$("#toolRules").addEventListener("click",openRules);
   $("#toolFetchSoap").addEventListener("click",()=>act(async()=>{if(starting)return;requireChecked();if(!soapSetup){soapSetup=true;render();}else{const revision=generation,source=sourceRevision;starting=true;render();try{await startReview(true);}finally{if(revision===generation&&source===sourceRevision){starting=false;render();}}}}));
-  return {reset,open,navigate:navigateTool,currentKind:()=>kind,activate,visibility,adoptReview,adoptModule,receivedHandoff,glaucomaState,poll,watched:()=>soapTask?[soapTask]:[],refreshSettings:render,beginSettings,commitSettings,cancelSettings,queryOptions,refreshPatient};
+  return {reset,open,navigate:navigateTool,currentKind:()=>kind,activate,visibility,adoptReview,adoptModule,receivedHandoff,glaucomaState,rememberEyeBatch,poll,watched:()=>soapTask?[soapTask]:[],refreshSettings:render,beginSettings,commitSettings,cancelSettings,queryOptions,refreshPatient};
 })();

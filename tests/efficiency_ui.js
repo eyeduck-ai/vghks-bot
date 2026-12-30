@@ -158,6 +158,37 @@ async function incrementalResolution(){
  assert.deepEqual(resolved,[{input:"1",status:"running"},{input:"2",status:"completed"}],"patient tokens lost incremental resolution");
  assert.equal(failures.length,0);assert.equal(requests.filter(path=>path.includes("summary=1")).length,4);
  assert.equal(requests.filter(path=>path.startsWith("/tasks/detail?id=")).length,2,"unchanged progress fetched full patient items");
+
+ // The first of three chunks stops after a successful and a throttled row.
+ // Later chunks must wait for an explicit resume, including the last single row.
+ const batches=[], accepted=[], rejected=[];
+ context.setTimeout=()=>0;
+ const archive=context.window.PatientTokens.create({input:"list",status:"progress",kind:()=>"auto",
+  batchTool:()=>"eyeExport",canLookup:()=>true,onResolved:item=>accepted.push(item.mrn),
+  onFailed:input=>rejected.push(input),request:async(path,params)=>{
+   if(path==="/tasks/start"){
+    assert.equal(params.batch_tool,"eyeExport");
+    batches.push(params.identifiers.split("\n"));
+    return {task_id:id};
+   }
+   const interrupted=batches.length===1, rows=interrupted?["1","2"]:batches.at(-1);
+   return {id,status:interrupted?"paused":"completed",done:rows.length,
+    items:rows.map(input=>({input,mrn:input,status:input==="2"?"error":"resolved"}))};
+  }});
+ const identifiers=Array.from({length:203},(_,i)=>String(i+1));
+ archive.add(identifiers);
+ await new Promise(setImmediate);
+ assert.equal(archive.state().held,true);
+ assert.equal(archive.state().pendingCount,201);
+ assert.equal(batches.length,1,"an interrupted batch sent another hospital lookup");
+ assert.deepEqual(rejected,["2"]);
+ assert.deepEqual(accepted,["1"]);
+ archive.resume();
+ await new Promise(setImmediate);
+ assert.equal(archive.state().blocked,false);
+ assert.equal(archive.state().held,false);
+ assert.deepEqual(batches.map(chunk=>chunk.length),[100,100,100,1]);
+ assert.deepEqual(accepted,identifiers.filter(s=>s!=="2"));
 }
 
 (async()=>{progressMemory();parentSharing();workspacePriorities();await pollingCadence();await embeddedRefresh();await detailVisibility();await incrementalResolution();console.log("Shared polling, workspace focus, detail summaries, visibility, cadence and memory checks passed");})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -84,9 +84,13 @@ class _Saved:
 class ApprovalCache:
     """A single consistent local read. No monitor, SDK, or network side effects."""
 
-    def __init__(self, mrn):
+    def __init__(self, mrn, last_response_at=""):
         self.mrn = mrn
         self.now = timestamp()
+        # The gateway increments tied timestamps. An immediate re-read may
+        # precede that logical time, but must never advance the current day.
+        if last_response_at[:10] == self.now[:10]:
+            self.now = max(self.now, last_response_at)
         self.latest_at = self.index_at = ""
         self.index = None
         self._saved = {}
@@ -212,7 +216,7 @@ class ApprovalCache:
 
 def load_approvals(app, mrn):
     """Read from this account only, including parts saved without tracking."""
-    cache = ApprovalCache(mrn)
+    cache = ApprovalCache(mrn, app.gateway.last_response_at)
     filters = clean(ReviewCaseFilter(mrn=mrn))
     store = app.review.db
     with store.library.read_snapshot() as db:

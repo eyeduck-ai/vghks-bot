@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml/badge.svg)](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml)
 
-VGHKS 院內系統的 Windows 本機工作台。版本 **6.50.1**，提供門診病歷檢閱、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
+VGHKS 院內系統的 Windows 本機工作台。版本 **6.53.0**，提供門診病歷檢閱、眼科資料打包、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
 
 ## 下載與更新
 
@@ -12,13 +12,15 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.50.1**，提供門診
 2. 執行 EXE 開啟本機瀏覽器介面。院內功能需要醫院網路及有效帳號。勾選病人後可按「送至進階工具」，背景下載會優先讓出名額給看診操作。
 3. 更新或切換版本前，從登入頁或側欄按「結束程式」，保留同層完整的 `VGHKS-bot-data/`。只關閉瀏覽器時程式仍在執行，重新執行 EXE 可再開介面。
 
-資料目錄含病歷、附件及可攜式憑證與解密資訊，請留在授權環境。分析速度或重複查詢時，使用「爬蟲紀錄 → 效能分析 → 匯出效能 ZIP」。完整 DEBUG ZIP 可能包含病歷原文和附件。
+眼科資料 ZIP 未加密，僅限在授權環境保管與匯入。資料目錄含病歷、附件及可攜式憑證與解密資訊，請留在授權環境。分析速度或重複查詢時，使用「爬蟲紀錄 → 效能分析 → 匯出效能 ZIP」。完整 DEBUG ZIP 可能包含病歷原文和附件。
 
 ## 文件
 
 | 要做的事 | 指南 |
 | --- | --- |
 | 看診、轉送病人、白內障、PACS、資料庫與排錯 | [操作指南](docs/USER_GUIDE.md) · [匯出效能紀錄](docs/USER_GUIDE.md#效能紀錄) |
+| 按類別下載整批眼科資料，在獨立資料庫測試 | [眼科資料打包](docs/USER_GUIDE.md#眼科資料打包) · [離線匯入](docs/USER_GUIDE.md#在測試機離線開啟) |
+| 追加病人、查看下載與 OCR 進度、切換工具後核對結果 | [當日資料重用](docs/USER_GUIDE.md#追加病人和更新資料) · [進度與通知](docs/USER_GUIDE.md#進度與通知) |
 | 查看時間軸、趨勢圖、核對注射與匯出病程 | [IVI 分析](docs/RETINA_ANALYSIS.md) · [舊版 ZIP 驗證](docs/RETINA_ANALYSIS.md#舊版-ivi-zip) |
 | 對照眼壓、視力、藥物處方與視野影像 | [青光眼分析](docs/USER_GUIDE.md#青光眼分析) · [核對 OCT 與 VF](docs/USER_GUIDE.md#擷取及核對-octvf-數據) |
 | 設定 Google 刀表、更新、協作及封存 | [刀表同步](docs/SHEET_SYNC.md) · [服務帳戶設定](docs/SHEET_SYNC.md#服務帳戶設定) |

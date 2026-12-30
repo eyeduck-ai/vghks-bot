@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import date
 
 from .analysis_numeric import EMPTY_MEASUREMENT, extract_tables, iso_day, norm
+from .eye_oct import is_oct
 from .retina_download.archive import digest
 from .retina_download.orders import selection_key
 from .retina_ivi import IVI_REVISION, extract, review_summaries
@@ -24,8 +25,10 @@ def default_period():
 
 
 def exam_name(name):
+    if is_oct(name):
+        return EXAMS[0]
     label = selection_key(name).replace(" ", "")
-    for canonical, token in zip(EXAMS, ("microsonography", "funduscolorphotopicture", "fag"), strict=True):
+    for canonical, token in zip(EXAMS[1:], ("funduscolorphotopicture", "fag"), strict=True):
         if token in label.replace("colour", "color"):
             return canonical
     return name

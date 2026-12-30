@@ -19,7 +19,7 @@ window.JobProgress = (() => {
   });
   let owner=scopedAccount||"local",card=null,cardSignature="",minimized=true,serial=0,readOnly=false,view=0;
   const dialogStack=[];
-  const taskNames={list:"門診清單",review:"病歷檢閱",resolve:"病人基本資料",profile:"病人基本資料",history:"歷史資料",analysis:"進階工具",surgery_schedule:"手術排程",approval_sync:"審查同步",approval_case:"審查明細",earnings_capture:"薪資業績",earnings_options:"薪資期別"};
+  const taskNames={list:"門診清單",review:"病歷檢閱",eye_export:"眼科資料打包",resolve:"病人基本資料",profile:"病人基本資料",history:"歷史資料",analysis:"進階工具",surgery_schedule:"手術排程",approval_sync:"審查同步",approval_case:"審查明細",earnings_capture:"薪資業績",earnings_options:"薪資期別"};
   const results={completed:"已完成",partial:"部分完成",failed:"失敗",interrupted:"已中斷",paused:"已暫停",
     cancelled:"已暫停",forbidden:"權限不足",waiting_authorization:"等待授權"};
   // Notifications and the collapsed icon use fixed labels. Names, stages,

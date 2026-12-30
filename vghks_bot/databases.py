@@ -332,6 +332,34 @@ class DatabaseManager:
         with self.current.lock if self.current else nullcontext():
             return self._handle(action, values)
 
+    def import_eye(self, stream, length):
+        """Populate a new dataset before adding it to the catalog. Never merge into the active DB."""
+        from .eye_import import MAX_ARCHIVE, build_offline_database
+
+        if not 0 < length <= MAX_ARCHIVE:
+            raise ValueError("請選擇不超過 8 GiB 的眼科 ZIP。")
+        with self.current.lock:
+            self.ensure_idle()
+            datasets = self.home / "datasets"
+            datasets.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".eye-import-", dir=datasets) as tmp:
+                archive = Path(tmp) / "batch.zip"
+                with archive.open("wb") as output:
+                    while length:
+                        block = stream.read(min(length, 512 * 1024))
+                        if not block:
+                            raise ValueError("ZIP 傳輸中斷，請重新匯入。")
+                        output.write(block)
+                        length -= len(block)
+                staging = Path(tmp) / "dataset"
+                summary = build_offline_database(archive, staging, self.settings)
+                inspect_database(staging)
+                path = datasets / uuid.uuid4().hex
+                staging.rename(path)
+            entry = self.register(path)
+            self.open_entry(entry["id"])
+            return {"reopen": "/#" + self.current.launch_token, "summary": summary}
+
     def _handle(self, action, values):
         if action == "inspect":
             return inspect_database(Path(values.get("path", "")))

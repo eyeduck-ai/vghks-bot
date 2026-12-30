@@ -1,12 +1,43 @@
-"""Known ophthalmic names affect display priority, never clinical selection."""
+"""Ophthalmic export categories preserve review labels, priority and raw sources."""
 import copy
 import unittest
 
-from vghks_bot.order_display import COMMON_OPHTHALMIC_ORDERS, display_group
+from vghks_bot.order_display import (
+    COMMON_OPHTHALMIC_ORDERS,
+    ORDER_TYPES,
+    display_group,
+    order_category,
+)
 from vghks_bot.review_history import ReviewHistory
 
 
 class OrderDisplayTests(unittest.TestCase):
+    def test_export_categories_preserve_chart_groups_and_cover_all_known_orders(self):
+        examples = {
+            "oct": ("OCT", "Optical coherence tomography", "光學同調斷層檢查", "Microsonography",
+                    "Micro sonography", "ＯＣＴ (OD)"),
+            "visual_field": ("Visual field octopus (Hunphrey)", "Perimetry", "視野檢查"),
+            "fundus": ("Fundus Color Photo Picture, eac", "Fundus imaging", "眼底攝影"),
+            "fag": ("FAG", "FAG (OU)"),
+            "cornea": ("Photokeratoscopy (color)", "Keratomery", "Corneal Endothelial Microscopy"),
+            "other": ("DBR, free charge", "FUNCTIONAL VISUAL ANALYSIS"),
+        }
+        self.assertEqual(ORDER_TYPES, tuple(examples))
+        self.assertTrue(set(COMMON_OPHTHALMIC_ORDERS) <= {name for names in examples.values() for name in names})
+        for kind, names in examples.items():
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(order_category(" " + name.swapcase() + " "), kind)
+                    self.assertEqual(display_group(name), {"ophthalmic": True, "display_group": "常用眼科檢查"})
+
+    def test_export_excludes_unrecognized_names_and_non_ocular_fundus(self):
+        for name in ("", "未知檢查", "Photokeratoscopy", "DBR", "FAGRAPHY", "Pachometry", "Octreotide",
+                     "Visual Fielding", "PerimetryOther", "Fundus", "gastric fundus image", "胃 Fundus photo",
+                     "stomach Fundus photography OCT"):
+            with self.subTest(name=name):
+                self.assertEqual(order_category(name), "")
+                self.assertEqual(display_group(name), {"ophthalmic": False, "display_group": "其他醫囑"})
+
     def test_known_names_are_case_insensitive_without_matching_embedded_substrings(self):
         for name in COMMON_OPHTHALMIC_ORDERS:
             with self.subTest(name=name):

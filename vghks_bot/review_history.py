@@ -121,7 +121,7 @@ class ReviewHistory:
         elif resource == "order_report":
             self.order(mrn, reference, cataract=bool(values.get("cohort_id")))
         elif resource == "scan_asset":
-            self.app.scans._verified_ref(mrn, reference)
+            self.app.scans._verified_ref(mrn, reference, eye_only=bool(values.get("cohort_id")))
         elif reference:
             raise ValueError("此歷史查詢不需要明細代碼。")
         return task, mrn, resource, reference
@@ -311,15 +311,29 @@ class ReviewHistory:
                     validate_case_orders(variants, case)
         return mrn, orders
 
+    def _offline_visit_links(self, mrn):
+        """List available actions without reading each note or each numeric report."""
+        with self.store.library.connect() as db:
+            notes = {row[0] for row in db.execute(
+                "SELECT id FROM records WHERE mrn=? AND id NOT IN (SELECT record_id FROM pending_deletions)", (mrn,))}
+            numeric = {row[0] for row in db.execute(
+                "SELECT key FROM analysis_steps WHERE mrn=? AND key LIKE 'numeric-case:%'", (mrn,))}
+        indexes = self.store.steps_for(mrn, ["orders-history:*", "scans-history"])
+        orders = {(o["mrn"], o["case_no"]) for o in indexes.get("orders-history:*", {}).get("payload", [])
+                  if o["case_type"] == "O"}
+        scans = {key for r in indexes.get("scans-history", {}).get("payload", {}).get("records", [])
+                 for key in r["cases"]}
+        return notes, numeric, orders, scans
+
     def _stored(self, mrn, resource, reference, *, cataract=False, index_steps=None):
         if resource == "scans":
             step = self.store.step(mrn, "scans-history")
-            return self.app.scans.history_data(mrn), step["saved_at"] if step else ""
+            return self.app.scans.history_data(mrn, eye_only=cataract), step["saved_at"] if step else ""
         if resource == "case_scans":
             value = self.app.scans.case_data(mrn, reference)
             return value, ""
         if resource == "scan_asset":
-            return self.app.scans.asset_data(mrn, reference), ""
+            return self.app.scans.asset_data(mrn, reference, eye_only=cataract), ""
         if resource == "numeric":
             return self._numeric_history(mrn)
         if resource in ORDER_LIST_RESOURCES:
@@ -330,14 +344,23 @@ class ReviewHistory:
             if cases is None:
                 return None, ""
             rows = []
+            offline = getattr(self.app, "eye_offline", False)
+            if offline:
+                notes, numeric, orders, scans = self._offline_visit_links(mrn)
             for raw in cases:
                 case = model(VisitCase, raw)
                 if case.patient_mrn != mrn:
                     continue
-                rows.append({"id": self._case_key(case), "date": case.visit_date.isoformat() if case.visit_date else "",
+                key = self._case_key(case)
+                outpatient = case.case_type == "O" and bool(case.visit_date and case.visit_date <= today())
+                rows.append({"id": key, "date": case.visit_date.isoformat() if case.visit_date else "",
                              "section": case.section_name or case.section_code, "case_type": case.case_type,
                              "case_no": case.case_no, "doctor": case.doctor_name,
-                             "soap_available": case.case_type == "O" and bool(case.visit_date and case.visit_date <= today())})
+                             "soap_available": outpatient and (not offline or key in notes)})
+                if offline:
+                    rows[-1].update(numeric_available=outpatient and "numeric-case:" + digest(case.identity) in numeric,
+                                    orders_available=outpatient and (case.mrn, case.case_no) in orders,
+                                    scans_available=outpatient and key in scans)
             return sorted(rows, key=lambda row: (row["date"], row["id"]), reverse=True), saved
         if resource == "case_numeric":
             case = self.case(mrn, reference)
@@ -413,7 +436,7 @@ class ReviewHistory:
             raise ValueError("請從醫囑清單或掃描病歷選擇要下載的原檔。")
         ids = _selection_ids(values.get("ids"), ARCHIVE_LIMIT)
         _, mrn, resource, reference = self.scope(values)
-        data, _ = self._stored(mrn, resource, reference)
+        data, _ = self._stored(mrn, resource, reference, cataract=bool(values.get("cohort_id")))
         orders = resource in ORDER_LIST_RESOURCES
         listed = (data or []) if orders else (data or {}).get("records", (data or {}).get("scans", []))
         rows = {}
@@ -751,7 +774,20 @@ class ReviewHistory:
         allowed = self._allowed_mrns(mrn, visits=visits)
         resources = getattr(self.app, "resources", None)
         proof = resources.prepare_cases(mrn, visits) if resources else None
-        steps = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference])
+        return self.collect_report(task, variants, allowed, proof, state=state)
+
+    def collect_report(self, task, variants, allowed, proof, *, state=None, checkpoint=None, attachments=True):
+        """Compose one confirmed order, optionally inside a larger background task.
+
+        The caller builds variants and the case proof from the same verified index.
+        Text-only reads must never retire a full manifest or certify its binaries.
+        """
+        mrn, reference = task["mrn"], task["reference"]
+        resources = getattr(self.app, "resources", None)
+        if not variants or any(order_identity(row) != reference for row in variants):
+            raise ValueError("醫囑與目前索引不符。")
+        steps = self.store.steps_for(mrn, ["history-order:" + reference, "collected-order:" + reference,
+                                           "history-order-text:" + reference])
         revision = order_revision(variants)
         boundary = obsolete_through(steps, variants, revision)
         previous, _ = self._saved_report(steps, reference, variants, revision=revision)
@@ -774,6 +810,8 @@ class ReviewHistory:
         def check_cancel():
             if state:
                 state.check_cancel()
+            if checkpoint:
+                checkpoint()
 
         def discover_attachments():
             known = {item["id"] for item in result["attachment_items"]}
@@ -789,6 +827,11 @@ class ReviewHistory:
                     known.add(identity)
 
         def publish(phase="discovery", *, start=False):
+            if not attachments:
+                if phase == "completed":
+                    self.store.save_step(mrn, "history-order-text:" + reference, "order_report",
+                                         result, self.app.username)
+                return
             discover_attachments()
             items = result["attachment_items"]
             completed = sum(item["status"] == "ready" for item in items)
@@ -807,6 +850,10 @@ class ReviewHistory:
             if source not in allowed:
                 raise ValueError("醫囑參照病歷號未經就診清單核對。")
             validate_patient(ref, source)
+            if checkpoint and method in {"get_order_detail", "get_order_report"}:
+                order = variants[0]
+                if any(ref.get(k) != order.get(k) for k in ("mrn", "case_type", "case_no")):
+                    raise ValueError("醫囑明細與就診識別不符。")
             branch = method + ":" + digest(ref)
             key = "history-asset:" + branch
             update = task.get("force", False) or (not binary and stale_metadata(self.store, mrn, branch, boundary))
@@ -825,7 +872,8 @@ class ReviewHistory:
                 publish("attachments")
             if resources:
                 return resources.branch(mrn, cls, method, ref, verified_cases=proof,
-                    force=update, fast_attachment=binary).value
+                    force=update, fast_attachment=binary and checkpoint is None,
+                    verify_asset=checkpoint is not None).value
             if binary:
                 with report_attachment_downloads(), self.app.sdk_factory(self.app.settings) as sdk:
                     value = getattr(sdk.orders, method)(model(cls, ref))
@@ -855,9 +903,13 @@ class ReviewHistory:
                     value = fetch(cls, method, ref, binary=binary, item=item)
                     if value:
                         if binary:
-                            asset = {**value, "ref_key": item["id"], "ordinal": item["ordinal"], "kind": item["kind"]}
+                            asset = {**value, "ref_key": item["id"], "ordinal": item["ordinal"], "kind": item["kind"],
+                                     "step_key": method + ":" + digest(ref)}
                             item.update(asset, status="ready")
                             result["assets"].append(asset)
+                        elif (checkpoint and method == "get_pacs_study" and not value.get("images")
+                              and value.get("data_status") != "EMPTY"):
+                            raise ValueError("影像清單尚未確認。")
                         else:
                             accept(value, identity)
                         if repair and self.store.library.performance:
@@ -865,7 +917,7 @@ class ReviewHistory:
                 except (Cancelled, AuthenticationError, StorageError):
                     raise
                 except Exception as exc:
-                    if should_pause(exc):
+                    if should_pause(exc) or checkpoint and error_info(exc).category == "AUTHORIZATION":
                         raise
                     if not repair and retryable(exc):
                         pending.append((ref, True))
@@ -907,11 +959,12 @@ class ReviewHistory:
         try:
             collect(OrderDetailRef, "get_order_detail", details, accept_detail)
             collect(OrderReportRef, "get_order_report", reports, accept_report)
-            collect(PacsStudyRef, "get_pacs_study", studies, lambda study, _: images.extend(study.get("images") or []))
-            discovered = True
-            publish("attachments")
-            collect(PdfAttachmentRef, "download_pdf", pdfs, None, binary=True)
-            collect(PacsImageRef, "download_pacs_image", images, None, binary=True)
+            if attachments:
+                collect(PacsStudyRef, "get_pacs_study", studies, lambda study, _: images.extend(study.get("images") or []))
+                discovered = True
+                publish("attachments")
+                collect(PdfAttachmentRef, "download_pdf", pdfs, None, binary=True)
+                collect(PacsImageRef, "download_pacs_image", images, None, binary=True)
         except StorageError:
             raise
         except Exception:

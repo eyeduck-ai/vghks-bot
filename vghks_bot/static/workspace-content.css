@@ -172,6 +172,12 @@
 #databaseDialog .toolbar label { margin: 0; }
 #databaseDialog .toolbar .grow { flex: 2 1 200px; min-width: min(200px, 100%); }
 #databaseDialog .toolbar .check { align-self: center; }
+#eyeImportForm { margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
+#eyeImportForm .eye-import-info { flex: 2 1 300px; }
+#eyeImportHelp { line-height: 1.55; margin: 4px 0 0; }
+#eyeImportFile { flex: 1 1 210px; min-width: 0; max-width: 100%; padding: 6px; }
+#eyeImportFile::file-selector-button { margin-right: 8px; cursor: pointer; }
+#eyeImportStatus { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 .database-card { padding: 14px 0; border-bottom: 1px solid var(--ui-border); }
 .database-card:last-child { border-bottom: 0; }
 .database-card .section-heading { margin-bottom: 5px; }

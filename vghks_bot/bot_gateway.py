@@ -448,7 +448,7 @@ class AccountGateway:
                         # gate and account lock as the original SDK operation.
                         from .retina_download.special import surgery_index
 
-                        value = surgery_index(self.connection, args[0])
+                        value = surgery_index(self.connection, args[0], all_surgeries=kwargs.get("all_surgeries") is True)
                     else:
                         value = getattr(getattr(self.connection, service), method)(*args, **kwargs)
                     if self._failed_readiness(service, method, value, args, kwargs):
@@ -498,6 +498,11 @@ class AccountGateway:
 
     def response_at(self):
         return self.local.response_at
+
+    @property
+    def last_response_at(self):
+        """Latest serialized observation on this account, including other request threads."""
+        return self._last_response_at
 
     def resolve_identity(self, national_id):
         """Expose the verified PRQ header even when its encounter list is empty.

@@ -96,11 +96,17 @@ def model(cls, value):
 
 def order_identity(order):
     ref = order.get("detail_ref") or order.get("report_ref") or {}
+    # A portable chart retains the clinical sequence but no SDK navigation refs.
+    sequence = ref.get("sequence_no") if ref else order.get("offline_sequence_no")
     key = [order.get("mrn"), order.get("case_type"), order.get("case_no"),
-           ref.get("sequence_no"), order.get("name"), order.get("order_date")]
-    if not order.get("case_no") and not ref.get("sequence_no"):
-        key.extend(direct_order_key((order.get("pacs_ref") or {}).get("request_no"),
-                                    (pdf["file_path"] for pdf in order.get("pdf_refs") or ())))
+           sequence, order.get("name"), order.get("order_date")]
+    if not order.get("case_no") and not sequence:
+        direct = direct_order_key((order.get("pacs_ref") or {}).get("request_no"),
+                                   (pdf["file_path"] for pdf in order.get("pdf_refs") or ()))
+        if direct:
+            key.extend(direct)
+        elif order.get("offline_direct_digest"):
+            key.append(order["offline_direct_digest"])
     return digest(key)
 
 

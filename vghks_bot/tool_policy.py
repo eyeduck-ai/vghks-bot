@@ -46,6 +46,7 @@ class Tool:
 CATALOG = (
     Tool("patients", ("resolve",), "charts", ("list", "fetch", "scan")),
     Tool("review", ("history", "numeric", "registrations", "profile"), "charts", ("review",)),
+    Tool("eyeExport", (), "charts", ("eye_export", "eye_resolve")),
     Tool("cataract", ("cataract", "cataract_biometry"), "charts", ("analysis",)),
     Tool("glaucoma", (), "charts", ("glaucoma",)),
     Tool("retina", ("retina",)),

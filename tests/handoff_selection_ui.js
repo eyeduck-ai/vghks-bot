@@ -71,6 +71,10 @@ async function run(){
  assert.deepEqual(Array.from(calls[1].values.mrns),["P1","P2"]);assert.equal(opened[0][2].focusMrn,"P1");
  ui.open(first);assert.equal($("#handoffSource").disabled,false);assert.equal($("#handoffSource").children.length,2);
  $("#handoffSource").value="SOAP1";await ui.send(false);assert.deepEqual(Array.from(calls[2].values.record_ids),["SOAP1"]);
+ const archives=[];c.window.ToolWorkspace={receivedHandoff(){},open:(...args)=>archives.push(args)};
+ ui.openMany([first,second]);$("#handoffModule").value="eyeExport";await ui.send(true);
+ assert.equal(calls[3].values.module,"eyeExport");assert.deepEqual(Array.from(calls[3].values.mrns),["P1","P2"]);
+ assert.deepEqual(archives,[["eyeExport",{id:"WORKLIST"}]]);assert.equal(opened.length,1);
  ui.openMany([first]);assert.equal($("#handoffSource").children.length,1,"one selected patient enabled individual source");
  c.root.read_only=true;ui.renderSelection();assert.equal($("#reviewHandoffSelected").disabled,true);
  assert.ok($("#reviewPatients").children.every(row=>row.children[0].children[0].disabled));
@@ -101,7 +105,7 @@ async function run(){
  analysis.ui.receiveAnalysis(transfer);
  assert.equal(analysis.$("#handoffDialog").open,true);
  assert.equal(analysis.$("#handoffSoapField").hidden,true);
- assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","retina","glaucoma","surgery"]);
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","retina","glaucoma","eyeExport","surgery"]);
  await analysis.ui.send(true);
  const payload=analysis.calls[0].values;
  assert.equal(payload.module,"review");assert.equal(payload.source_cohort_id,"ACTIVE");assert.equal(payload.source_module,"cataract");
@@ -111,12 +115,21 @@ async function run(){
  await assert.rejects(analysis.ui.send(false),error=>error.name==="AbortError");assert.equal(analysis.calls.length,1);
  ac.window.ToolWorkspace.currentKind=()=>"surgery";
  analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"surgery",cohort:"NEW"}});
- assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","cataract","retina","glaucoma"]);
+ assert.deepEqual(analysis.$("#handoffModule").children.map(option=>option.value),["review","cataract","retina","glaucoma","eyeExport"]);
  analysis.$("#handoffModule").value="retina";
  await analysis.ui.send(false);
  assert.equal(analysis.calls[1].values.source_module,"surgery");
  assert.equal(analysis.calls[1].values.module,"retina");
  assert.equal(analysis.opened.length,0,"adding a worklist navigated away from the surgery editor");
+ analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"surgery",cohort:"NEW"}});
+ analysis.$("#handoffModule").value="eyeExport";
+ await analysis.ui.send(true);
+ assert.equal(analysis.calls[2].values.source_module,"surgery");
+ assert.equal(analysis.calls[2].values.module,"eyeExport");
+ assert.deepEqual(setup[1],["eyeExport",{id:"WORKLIST"}]);assert.equal(analysis.opened.length,0);
+ ac.window.ToolWorkspace.currentKind=()=>"eyeExport";
+ analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"eyeExport",cohort:"NEW"}});
+ assert.equal(analysis.$("#handoffDialog").open,false,"archive progress allowed a transfer");
  process.stdout.write("Handoff selection UI checks passed\n");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});
