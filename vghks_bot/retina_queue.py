@@ -173,10 +173,13 @@ class RetinaQueue:
             self.timer = None
 
     def idle(self):
-        """Schedule one bounded repair at a time, only for an open, unpaused cohort."""
+        """Drain deferred intake before scheduling lookups and bounded repairs."""
         self.stop_timer()
         work = self.work
         if work.state["active"] or not work.online() or work.cancel.is_set():
+            return
+        if self._next()[0]:
+            self._start()
             return
         work.lookups.idle()
         day = default_period()["end"]
@@ -239,11 +242,11 @@ class RetinaQueue:
                 with suppress(OSError, sqlite3.Error):
                     self._save(batch)
 
-    def _open(self, cohort, members):
+    def _open(self, cohort, members, *, background=False):
         dates = default_period()
         default = (dates["start"], dates["end"])
         batch = self.batches.get(cohort)
-        if not batch or batch.day != default[1]:
+        if not batch or (batch.day != default[1] and not background):
             saved = self.work.library.intake(cohort, default[1])
             batch = Batch(cohort, default[1], priority=saved.get("priority", ""),
                           paused=saved.get("paused", False), reason=saved.get("reason", ""))
@@ -306,17 +309,24 @@ class RetinaQueue:
                 return batch, mrn
         return None, ""
 
-    def command(self, cohort, members, command, mrn=None, period=None):
+    def command(self, cohort, members, command, mrn=None, period=None, *, background=False):
         work = self.work
+        if not isinstance(background, bool) or background and (command != "start" or mrn is not None):
+            raise ValueError("背景加入僅能安排整份 IVI 清單。")
         allowed = dict.fromkeys(m["mrn"] for m in members if isinstance(m.get("mrn"), str) and m["mrn"].isdigit())
-        if (not work.online() or not isinstance(cohort, str) or not cohort or not allowed
-                or mrn is not None and (not isinstance(mrn, str) or mrn not in allowed)):
-            raise ValueError("請確認已選取門診清單病人且帳號可連線。")
         with work.lock:
-            if work.state["active"] and work.state["kind"] != "queue":
+            if (not work.online() or not isinstance(cohort, str) or not cohort or not allowed
+                    or mrn is not None and (not isinstance(mrn, str) or mrn not in allowed)):
+                raise ValueError("請確認已選取門診清單病人且帳號可連線。")
+            if work.state["active"] and work.state["kind"] != "queue" and not background:
                 raise ValueError("請等待目前的作業完成。")
+            ahead = self._next()[0] if background else None
             if command == "start":
-                batch = self._open(cohort, allowed)
+                # A previously completed worklist may still be first in the
+                # insertion order. New background work must not jump the line.
+                if ahead and cohort in self.batches and not self.batches[cohort].next_mrn():
+                    self.batches[cohort] = self.batches.pop(cohort)
+                batch = self._open(cohort, allowed, background=background)
             elif command in {"pause", "resume", "select", "refresh", "today"} and cohort in self.batches:
                 batch = self.batches[cohort]
             else:
@@ -366,7 +376,7 @@ class RetinaQueue:
                         batch.items[mrn] = Item((dates["start"], dates["end"]), mode="today",
                                                 revision=item.revision, history_partial=item.state == "partial",
                                                 covered_start=item.covered_start)
-                self.current = cohort
+                self.current = ahead.cohort if ahead else cohort
                 if mrn and batch.items[mrn].state in {"pending", "running"}:
                     batch.priority = mrn
             self._save(batch, mrn if not new_day and command in {"select", "refresh", "today"} else None)
@@ -482,11 +492,12 @@ class RetinaQueue:
                         if state != "pending":
                             item.today_first = False
                         item.state, item.message = state, label
-                        if not repair and state in {"done", "partial"}:
-                            self._reuse(batch, mrn, item)
-                        if state != "pending" and batch.priority == mrn:
-                            batch.priority = ""
-                        if self.batches.get(batch.cohort) is batch:
+                        # A handoff may have reconciled a removal during this read.
+                        if self.batches.get(batch.cohort) is batch and batch.items.get(mrn) is item:
+                            if not repair and state in {"done", "partial"}:
+                                self._reuse(batch, mrn, item)
+                            if state != "pending" and batch.priority == mrn:
+                                batch.priority = ""
                             self._save(batch, mrn)
                         item = None
                         if repair:
@@ -514,7 +525,4 @@ class RetinaQueue:
                 self.repairs = {}
                 work.state.update(active=False, message=message)
                 # A command can arrive during connection teardown.
-                if work.online() and self._next()[0] and not work.cancel.is_set():
-                    self._start()
-                elif not work.cancel.is_set():
-                    self.idle()
+                self.idle()

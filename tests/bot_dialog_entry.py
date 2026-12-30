@@ -62,6 +62,7 @@ def check_dialogs(page, touch, screenshot):
     dialog = page.locator("#dataDialog")
     title = dialog.locator("#dataTitle")
     icon = page.locator("#utilityButton")
+    shortcut = page.locator("#utilityCompare")
     panel = page.locator("#utilityPanel")
     viewport = dialog.locator(".report-gallery-viewport")
     history = page.locator("#reviewDetail")
@@ -118,15 +119,29 @@ def check_dialogs(page, touch, screenshot):
     # Add both formats only after testing outside taps. The comparison controls
     # can occupy the visible part of a short image on a phone.
     check = dialog.locator(".attachment-compare input")
+    expect(shortcut).to_be_hidden()
     click(check)
     expect(check).to_be_checked()
+    expect(shortcut).to_be_in_viewport(ratio=.98)
+    expect(shortcut).to_have_accessible_name("查看比較，已選 1 份檔案")
     click(dialog.get_by_role("button", name="附件 1", exact=True))
     expect(pdf).to_be_visible()
     click(check)
     expect(check).to_be_checked()
+    expect(shortcut).to_have_accessible_name("查看比較，已選 2 份檔案")
+    expect(panel).to_be_hidden()
+    assert shortcut.bounding_box()["x"] < icon.bounding_box()["x"]
+    screenshot("shortcut")
     click(icon)
-    click(panel.locator("#fileCompareTray"))
+    expect(shortcut).to_be_hidden()
+    expect(panel.locator("#fileCompareTray")).to_be_visible()
+    panel.locator("#utilityPosition").select_option(label="左下角")
+    expect(shortcut).to_be_in_viewport(ratio=.98)
+    assert shortcut.bounding_box()["x"] > icon.bounding_box()["x"]
+    click(shortcut)
     comparison = page.locator("#fileCompareDialog")
+    expect(comparison.locator(".file-compare-pane")).to_have_count(2)
+    expect(shortcut).to_be_hidden()
     expect(comparison.locator("#utilityButton")).to_be_visible()
     expect(panel).to_be_hidden()
     click(icon)
@@ -144,6 +159,9 @@ def check_dialogs(page, touch, screenshot):
     expect(comparison.locator("#utilityButton")).to_be_visible()
     click(comparison.get_by_role("button", name="關閉檢查檔案比較"))
     expect(dialog.locator("#utilityButton")).to_be_visible()
+    expect(shortcut).to_be_focused()
+    icon.press("Home")
+    expect(shortcut).to_be_in_viewport(ratio=.98)
     expect(check).to_be_checked()
 
     # Ordinary controls still work with one click, unlike the modal backdrop.

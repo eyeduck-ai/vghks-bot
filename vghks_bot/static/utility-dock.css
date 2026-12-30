@@ -25,13 +25,25 @@
 }
 #utilityButton[data-state=working]::before {--progress:32%;animation:utility-spin 1.2s linear infinite}
 @keyframes utility-spin {to{transform:rotate(360deg)}}
-#utilityBadge,#utilityCompareCount {
+#utilityBadge {
   position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;line-height:16px;
   padding:0 4px;border-radius:999px;background:var(--ui-focus);color:white;
   box-shadow:0 1px 4px #192b4230;border:1.5px solid white;font-size:11px;
 }
 #utilityBadge[data-issue=true] {background:var(--ui-danger)}
-#utilityCompareCount {top:auto;right:auto;left:-6px;bottom:-4px;border-radius:5px;background:var(--eye-od)}
+.utility-dock #utilityCompare {
+  position:absolute;display:flex;align-items:center;justify-content:center;gap:6px;
+  width:max-content;height:100%;min-height:0;min-width:0;padding:0 10px 0 14px;margin:0;
+  font:inherit;font-weight:600;white-space:nowrap;color:var(--ui-accent);background:var(--ui-surface);
+  border:1px solid var(--ui-control-border);border-radius:999px;box-shadow:0 2px 5px #172b432b,0 5px 15px #172b4326;
+  cursor:pointer;pointer-events:auto;
+}
+.utility-dock #utilityCompare:hover {background:var(--ui-accent-soft);border-color:var(--ui-focus)}
+.utility-dock #utilityButton[aria-expanded=true]+#utilityCompare {visibility:hidden}
+#utilityCompareCount {
+  min-width:21px;padding:0 5px;border-radius:999px;text-align:center;line-height:21px;
+  background:var(--eye-od);color:var(--ui-surface);
+}
 #utilityStatus {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .utility-dock #utilityPanel {
   position:fixed;inset:auto;display:flex;flex-direction:column;
@@ -45,7 +57,7 @@
   background:transparent;color:var(--ui-focus);padding:4px 8px;font:inherit;font-size:12px;cursor:pointer;
 }
 #utilityPanel button:hover,#utilityPosition:hover {background:var(--ui-accent-soft);color:var(--ui-accent)}
-#utilityPanel :is(select,button):focus-visible,.utility-dock #utilityButton:focus-visible {
+#utilityPanel :is(select,button):focus-visible,.utility-dock :is(#utilityButton,#utilityCompare):focus-visible {
   outline:3px solid var(--ui-focus);outline-offset:1px;
 }
 #utilityHead,#utilityNoticeHead,.capture-progress .capture-heading,.capture-progress .capture-line,

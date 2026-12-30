@@ -32,6 +32,15 @@ window.ReviewHandoff=(()=>{
  function patients(){scope();return [...selectedPatients.values()];}
  function clear(){selectedPatients.clear();renderSelection();}
  function reset(){selectionScope="";selectedPatients.clear();context=null;renderSelection();}
+ function canQueue(module){
+  return ["cataract","glaucoma","retina"].includes(module)&&work?.online&&!work.offline_mode&&!root.read_only&&!root.eye_offline;
+ }
+ function describeHandoff(){
+  const note=context?.module==="surgery"
+   ?"若刀表仍在編輯，請選「加入待處理」留在此頁。"
+   :"加入後保留目前清單，已保存的來源資料一併轉送。";
+  $("#handoffStatus").textContent=note+(canQueue($("#handoffModule").value)?"兩種加入方式都會自動補抓清單內缺少的資料。":"");
+ }
  function showDialog(source,description,records=[]){
   context=source;
   $("#handoffPatient").textContent=description;
@@ -43,9 +52,7 @@ window.ReviewHandoff=(()=>{
    new Option([record.date,record.section,record.case_no].filter(Boolean).join(" · "),record.id)));
   soap.value="";soap.disabled=!source.individual;
   $("#handoffSoapField").hidden=!source.individual;
-  $("#handoffStatus").textContent=source.module==="surgery"
-   ?"轉送病人與已保存的來源資料。若刀表仍在編輯，請選「加入待處理」留在此頁。"
-   :"加入後保留目前清單，已保存的來源資料一併轉送。";
+  describeHandoff();
   dialog("handoffDialog");
  }
  function show(patients,individual){
@@ -79,6 +86,17 @@ window.ReviewHandoff=(()=>{
   if(source!==context||(source.task_id?source.task_id!==currentReview:!analysisCurrent(source)))
    throw new DOMException("病人來源已切換","AbortError");
  }
+ async function queueHandoff(module,cohort){
+  if(!canQueue(module))return "";
+  const values=module==="retina"?{command:"start",cohort}:{action:"start",cohort_id:cohort};
+  try{
+   const result=await api("/analysis/"+module+"/queue",{...values,background:true});
+   return result.state==="paused"||result.queue?.paused?"。下載已暫停，請到工具內按「繼續」。":"";
+  }catch(error){
+   if(error.name==="AbortError")throw error;
+   return "。未能確認背景下載，請開啟工具查看進度。";
+  }
+ }
  async function send(openAfter=false){
   if(busy||!context)return;
   validate(context);
@@ -95,16 +113,23 @@ window.ReviewHandoff=(()=>{
     {source_cohort_id:source.cohort_id,source_module:source.module};
    const result=await api("/tools/handoff",{module,mrns:source.mrns,...from});
    validate(source);
-   window.ToolWorkspace?.receivedHandoff(module,result);
+   // Open tools start their own queue. A staged handoff has no destination page to do it.
+   let notice="";
+   if(!openAfter){
+    notice=await queueHandoff(module,result.cohort.id);
+    validate(source);
+   }
+   window.ToolWorkspace?.receivedHandoff(module,result,openAfter);
    await refresh();validate(source);$("#handoffDialog").close();
-   if(!openAfter)say("已加入"+names[module]+"待處理清單");
+   if(!openAfter)say("已加入"+names[module]+"待處理清單"+notice,!!notice);
    else if(module==="review")await window.ToolWorkspace.open("review",root.eye_offline?{...result.worklist,focus_mrn:result.focus_mrn}:result.worklist);
    else if(module==="eyeExport")await window.ToolWorkspace.open(module,result.worklist);
-   else await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
+   else await openModule(result.cohort.id,module,{focusMrn:result.focus_mrn});
    return result;
   }catch(error){if(error.name!=="AbortError"&&source===context&&source.account===account)$("#handoffStatus").textContent=error.message;throw error;}
   finally{busy=false;for(const id of ["handoffAdd","handoffOpen"])$("#"+id).disabled=!!root.read_only;}
  }
+ $("#handoffModule").addEventListener("change",describeHandoff);
  $("#handoffForm").addEventListener("submit",event=>{event.preventDefault();act(()=>send(false));});
  $("#handoffOpen").addEventListener("click",()=>act(()=>send(true)));
  $("#handoffDialog").addEventListener("close",()=>{if(!$("#handoffDialog").open)context=null;});

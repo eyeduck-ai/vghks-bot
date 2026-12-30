@@ -285,9 +285,9 @@ window.ToolWorkspace=(()=>{
   async function poll(){
     if(soapTask){const id=soapTask,task=work.tasks.find(row=>row.id===id);if(!task)return;JobProgress.show("#toolSoapProgress",task);if(!inProgress.has(task.status)){soapTask="";if(task.status!=="completed")$("#toolSoapProgress").append(node("p",task.message+"；可由爬蟲紀錄續跑。","error"));else if(kind==="surgery"&&group?.id===soapSetId){say("SOAP 已保存，可重新整理手術候選。");$("#moduleFrame").contentWindow?.postMessage({type:"bot:soap-updated"},location.origin);}}}
   }
-  function receivedHandoff(module,result){
+  function receivedHandoff(module,result,opening=false){
     states[module]={set_id:result.worklist.id,cohort_id:result.cohort.id};delete drafts[module];
-    if(module==="review")return;
+    if(module==="review"||opening)return;
     const frame=module==="cataract"?$("#cataractFrame"):$("#moduleFrame"),src=frame.getAttribute("src");
     if(src&&frame.dataset.account===account&&frame.dataset.cohort===result.cohort.id&&
       new URL(src,location.origin).searchParams.get("module")===module)

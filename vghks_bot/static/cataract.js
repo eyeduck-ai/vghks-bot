@@ -11,7 +11,7 @@ window.CataractUI = (() => {
   const patientStates = new Map();
   const resultCache = new Map(), resultReads = new Map();
   let cacheContext = "", statusRead = null, statusAt = 0;
-  let intakeDay = "", statusDay = "", singleIntake = false;
+  let intakeDay = "", statusDay = "";
   const contextKey = () => [embeddedAccount, currentCohort?.id || ""].join(":");
   const resultKey = values => [embeddedAccount, values.cohort_id, values.mrn].join(":");
   const resultRange = values => JSON.stringify([values.start || "", values.end || ""]);
@@ -158,7 +158,7 @@ window.CataractUI = (() => {
       cacheContext = contextKey();
       resultCache.clear();resultReads.clear();patientStates.clear();
       status = null;statusRead = null;statusAt = 0;
-      intakeDay = statusDay = "";singleIntake = false;
+      intakeDay = statusDay = "";
       releasePreviews();
       currentKey = "";currentState = null;currentUI = null;orderSequence++;
     }
@@ -230,29 +230,39 @@ window.CataractUI = (() => {
     return read;
   }
 
-  function autoStart({selectedOnly=false} = {}) {
-    singleIntake = selectedOnly;
+  function autoStart() {
     intakeDay = ClinicalUI.taipeiDay();
-    return enqueue(selectedOnly ? "selected" : "start");
+    return enqueue("start");
   }
 
   async function enqueue(action = "start") {
-    const member = currentCohort?.members.find(row => row.mrn === $("#analysisPatient").value);
     const allowed = action === "pause" ? canPause : canFetch;
-    if (!member || !allowed() || member.account_id !== embeddedAccount) return;
-    const context = cacheContext;
+    if (!currentCohort || !allowed()) return;
+    const context = cacheContext, requested = $("#analysisPatient").value;
     if (!status || statusRead || statusDay !== ClinicalUI.taipeiDay()) await refreshStatus();
-    if (context !== cacheContext || $("#analysisPatient").value !== member.mrn || !allowed()) return;
-    const current = status?.members?.find(row => row.mrn === member.mrn), queue = status?.queue;
-    if (action === "prioritize" && (!current || current.ready || current.cache_cleared || current.active_run_id ||
-        queue?.state === "paused" || (current.attempted && !queue?.pending?.includes(member.mrn)))) return;
-    if (action === "start" && ((queue && !["idle", "completed"].includes(queue.state)) ||
-        !status?.members?.some(row => !row.ready && !row.attempted && !row.cache_cleared))) return;
-    if (action === "selected" && (!current || current.ready || current.cache_cleared || current.active_run_id ||
-        queue?.state === "paused" || current.attempted && !queue?.pending?.includes(member.mrn))) return;
+    if (action === "start" && context === cacheContext && currentCohort) {
+      // An append keeps the same cohort id. A cached or in-flight poll can predate it.
+      const known = new Set(status?.members?.map(row => row.mrn));
+      if (currentCohort.members.some(row => row.account_id === embeddedAccount && !known.has(row.mrn)))
+        await refreshStatus({force:true});
+    }
+    // A click while loading changes priority, not the scope of the batch.
+    const mrn = $("#analysisPatient").value, queue = status?.queue;
+    if (context !== cacheContext || !allowed() || (action !== "start" && requested !== mrn) ||
+        !currentCohort?.members.some(row => row.mrn === mrn && row.account_id === embeddedAccount)) return;
+    if (action === "start") {
+      const queued = new Set(queue?.pending);
+      if (queue?.state === "paused" || !status?.members?.some(row => !row.ready && !row.attempted &&
+          !row.cache_cleared && !row.active_run_id && !queued.has(row.mrn))) return;
+    } else if (action === "prioritize" || action === "selected") {
+      const current = status?.members?.find(row => row.mrn === mrn);
+      if (!current || current.ready || current.cache_cleared || current.active_run_id ||
+          queue?.state === "paused" || current.attempted && !queue?.pending?.includes(mrn)) return;
+    }
     const pending = JobProgress.pending("#analysisRuns", "白內障術前分析", "正在安排背景抓取…");
     try {
-      await ap("cataract/queue", {cohort_id:currentCohort.id, action, mrn:member.mrn});
+      await ap("cataract/queue", {cohort_id:currentCohort.id, action, mrn});
+      if (context !== cacheContext) return;
       parent.postMessage({type:"bot:task-started"}, location.origin);
       await refreshStatus({force:true});
     } finally {pending?.remove();}
@@ -326,7 +336,7 @@ window.CataractUI = (() => {
         $("#analysisPatient").value = member.mrn;
         const displayed = loadAnalysisResult();
         if (activeView()) {
-          const selected = singleIntake || intakeDay !== ClinicalUI.taipeiDay();
+          const selected = intakeDay !== ClinicalUI.taipeiDay();
           void enqueue(selected ? "selected" : "prioritize").catch(error => notify(error.message, true));
         }
         await displayed;
@@ -980,13 +990,17 @@ window.CataractUI = (() => {
     if (member) window.FileCompare.context(embeddedAccount, member.mrn, (window.ClinicalUI?.patientName?.(member.name) ?? member.name) || "");
     const scroll = event.data.scroll;
     return action(async () => {
-      await loadAnalysisResult();
-      // A same-frame handoff supplies its own focus command. Never turn that
-      // single-patient request into a whole-list start while restoring scroll.
+      if (event.data.recheck) {
+        await loadAnalysisResult({refreshStatus:false});
+        await refreshStatus({force:true});
+      } else {
+        await loadAnalysisResult();
+      }
+      // A same-frame handoff reloads the updated membership before starting.
       if (event.data.recheck && intakeDay && intakeDay !== ClinicalUI.taipeiDay() &&
           event.data.cohort === currentCohort?.id && activeView() && workspaceVisible &&
           canFetch()) {
-        await autoStart({selectedOnly:singleIntake});
+        await autoStart();
       }
       if (!scroll || scroll.account !== embeddedAccount || scroll.cohort !== currentCohort?.id) return;
       requestAnimationFrame(() => {

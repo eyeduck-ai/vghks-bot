@@ -71,6 +71,10 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 4. **保留可恢復的結果。** 暫時失敗由 `resource_gaps.retryable` 判斷。短批次可在批尾補查一次，跨次缺漏參考 `GapLedger` 的範圍與次數上限。遇 `should_pause`、調閱或登入問題依原流程處理。續跑要重建有效參照，不能保存密碼、調閱理由或直連網址當授權。
 5. **處理生命週期。** 離開畫面可停止輪詢，已排程工作可續跑。暫停保存進度，取消單一訂閱不牽連其他讀者。登出、移除病人或清除資料時停止相應工作，失效結果不得回寫。新增儲存結構時驗證版本、備份、還原和清除。獨立連線及附件規則見[開發指南](DEVELOPMENT.md#架構與不變條件)。
 
+**轉送後的整批下載**　`Review.handoff` 只保存成員與來源。白內障、青光眼、IVI 的「加入並開啟」由工具頁送出整批 `start`，首位病歷號只用於定位與優先處理。同一清單追加時，先核對成員是否已在待辦中，執行中或等候下一位時也要補入新人。單人選取和手動更新維持原範圍。
+
+「加入待處理」留在原頁，由 `review-handoff.js` 在轉送成功後向對應的帳號佇列送出 `background: true` 的整批 `start`，不指定優先病人。白內障和青光眼在同工具另一份清單完成後重讀待處理清單，IVI 沿用原有下載順序，等手動作業結束後再接續。排程失敗仍保留已存清單，不能重送轉送寫入。暫停、唯讀、離線與調閱限制照常生效。這不會啟動刀表寫入、病歷檢閱或眼科資料打包。
+
 ## 介面與轉送
 
 | 操作 | 沿用方式 |
@@ -180,7 +184,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 病歷檢閱與進階工具雙向轉送，間隔超過 60 秒 | 已驗證的完整歷史 SOAP 與單次數值各新增 **0 次**院內讀取。允許身分及近期索引查詢。 | `test_retina_shared.py`、`test_order_index_reuse.py` |
 | 同資源多讀者、跨日補執行、照片更版 | 相同範圍可重用，不同帳號互不混用。缺一張只補該張，下載中斷仍保留可讀照片。 | `test_resource_policy.py`、`test_retina_projection.py` |
 | 本機辨識中切換病人、工具或帳號 | 先前開啟的病人接續處理新圖，未開啟者不加入。窄螢幕可見進度與通知，取消不誤報完成。 | `test_capture_status.py`、`test_retina_capture.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py` |
-| 懸浮圖示與報告 | 拖移後原位置可操作。遮罩首擊或 Esc 先收合浮窗，再次操作才關閉一般報告。點 PDF 或影像保留原報告，浮窗內方向鍵不翻頁，確認視窗隱藏圖示。 | `test_utility_controls.py`、`test_job_progress.py`、`bot_dialog_entry.py`、`bot_biometry_entry.py`、`bot_glaucoma_entry.py`、`bot_retina_entry.py` |
+| 懸浮圖示與報告 | 勾選後可從圓鈕旁直接查看比較，拖移後兩個按鈕均可用。遮罩首擊或 Esc 先收合浮窗，再次操作才關閉一般報告。點 PDF 或影像保留原報告，浮窗內方向鍵不翻頁，確認視窗隱藏圖示。 | `test_utility_controls.py`、`test_job_progress.py`、`bot_dialog_entry.py`、`bot_biometry_entry.py`、`bot_glaucoma_entry.py`、`bot_retina_entry.py` |
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |

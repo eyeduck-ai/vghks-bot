@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import retina_demo as demo
-from async_helpers import wait_event, wait_until
+from async_helpers import join_threads, wait_event, wait_until
 from vghks_sdk import RequestError
 from vghks_sdk.models.review import ReviewCaseFilter
 
@@ -64,13 +64,20 @@ class IntakeTests(unittest.TestCase):
         self.ready, self.proceed = Event(), Event()
         self.addCleanup(self.proceed.set)
 
-    def group(self, key, mrns):
+    def group(self, key, mrns, *, handoff=False):
         members = [{"mrn": m, "account_id": self.work.account_id} for m in mrns]
         members += [{"mrn": "000077", "account_id": "other"}]
-        self.work.analysis.store.save_document("analysis_cohorts", {"id": key, "members": members})
+        source = {"id": key, "members": members}
+        if handoff:
+            source["worklist_module"] = "retina"
+            members.append({"mrn": "000078"})
+        self.work.analysis.store.save_document("analysis_cohorts", source)
 
     def cmd(self, command, mrn=None, cohort=COHORT):
         return self.tool.handle("queue", dict(command=command, cohort=cohort, mrn=mrn))
+
+    def background(self, cohort=OTHER, **options):
+        return self.tool.handle("queue", {"command": "start", "cohort": cohort, "background": True, **options})
 
     def refresh(self, mrn, start, end):
         return self.tool.handle("refresh", {"cohort": COHORT, "mrn": mrn, "start": start, "end": end})
@@ -98,6 +105,16 @@ class IntakeTests(unittest.TestCase):
         self.image.side_effect = delay
         self.cmd("start")
         self.assertTrue(self.ready.wait(5), self.tool.status())
+
+    def hold_manual(self):
+        def manual():
+            self.ready.set()
+            wait_event(self.proceed, label="allow manual IVI work to finish")
+            return "完成"
+
+        self.tool.start(A, manual, kind="analyze")
+        wait_event(self.ready, label="manual IVI work started")
+        return self.tool.worker
 
     def test_first_and_later_images_follow_selected_patients_without_frame_polling(self):
         arrived, release = Event(), Event()
@@ -363,6 +380,88 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.completed_publications(), [C, B, A])
         self.assertEqual(self.image.call_count, 36)
         self.assertFalse(self.cmd("start", cohort=OTHER)["active"])
+
+    def test_background_handoff_joins_after_active_cohort_without_stealing_priority(self):
+        self.group(COHORT, [A, B])
+        self.group(OTHER, [C, B], handoff=True)
+        self.hold_first()
+        try:
+            self.cmd("select", B)
+            for _ in range(2):
+                batch = self.background()["queue"]
+                self.assertEqual(list(batch["items"]), [C, B])
+                self.assertEqual(batch["priority"], "")
+                self.assertEqual(self.tool.queue.current, COHORT)
+                self.assertEqual(self.tool.status(COHORT)["queue"]["priority"], B)
+        finally:
+            self.proceed.set()
+        self.assertEqual(self.wait()["done"], 2)
+        self.assertEqual(self.wait(OTHER)["done"], 2)
+        self.assertEqual(self.completed_publications(), [B, A, C])
+        self.connector.assert_called_once()
+
+    def test_background_handoff_waits_for_manual_work_and_rechecks_membership(self):
+        self.group(OTHER, [B, C], handoff=True)
+        worker = self.hold_manual()
+        try:
+            with self.assertRaises(ValueError):
+                self.cmd("start", cohort=OTHER)
+            state = self.background()
+            self.assertEqual((state["kind"], state["mrn"]), ("analyze", A))
+            self.assertEqual(state["queue"]["total"], 2)
+            self.connector.assert_not_called()
+            self.group(OTHER, [B], handoff=True)
+        finally:
+            self.proceed.set()
+            join_threads([worker], label="manual IVI work ended", preserve_error=True)
+        batch = self.wait(OTHER)
+        self.assertEqual(batch["items"][C]["state"], "skipped")
+        self.assertEqual(self.completed_publications(), [B])
+        self.visits.assert_called_once_with(B)
+
+    def test_background_handoff_reconciles_removal_during_a_read(self):
+        self.group(COHORT, [A, B])
+        self.hold_first()
+        try:
+            self.group(COHORT, [B, C], handoff=True)
+            self.assertEqual(list(self.background(COHORT)["queue"]["items"]), [B, C])
+        finally:
+            self.proceed.set()
+        self.assertEqual(self.wait()["done"], 2)
+        self.assertEqual(self.completed_publications(), [B, C])
+
+    def test_logout_cancels_handoff_waiting_for_manual_work(self):
+        self.group(OTHER, [B], handoff=True)
+        worker = self.hold_manual()
+        try:
+            self.background()
+            self.work.logout()
+        finally:
+            self.proceed.set()
+            join_threads([worker], label="cancel manual IVI work after logout", preserve_error=True)
+        self.assertTrue(self.tool.status(OTHER)["queue"]["paused"])
+        self.connector.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.background()
+
+    def test_background_handoff_only_starts_batches_and_keeps_pause_on_append(self):
+        with self.assertRaises(ValueError):
+            self.background(COHORT)
+        self.group(OTHER, [B], handoff=True)
+        for invalid in ({"command": "pause"}, {"mrn": B}, {"background": "yes"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.background(**invalid)
+        self.background()
+        self.assertEqual(self.wait(OTHER)["done"], 1)
+        self.cmd("pause", cohort=OTHER)
+        self.group(OTHER, [B, C], handoff=True)
+        state = self.background()
+        self.assertFalse(state["active"])
+        self.assertTrue(state["queue"]["paused"])
+        self.assertEqual(state["queue"]["items"][C]["state"], "paused")
+        self.cmd("resume", cohort=OTHER)
+        self.assertEqual(self.wait(OTHER)["done"], 2)
+        self.assertEqual(self.completed_publications(), [B, C])
 
     def test_resubmission_rechecks_every_expired_patient_and_finds_delayed_exams(self):
         self.enterContext(patch("vghks_bot.retina_queue.default_period",

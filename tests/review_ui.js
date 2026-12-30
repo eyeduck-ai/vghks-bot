@@ -805,7 +805,7 @@ async function handoffTests(){
  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].values)),{module:"surgery",review_task_id:"R1",mrns:["P1"],record_ids:["SOAP1"]});
  assert.equal(opened.length,0,"add-only opened tool");assert.equal(received.length,1);
  ui.open(patient);$("#handoffModule").value="cataract";$("#handoffSource").value="";await ui.send(true);
- assert.equal(opened[0][0],"C1");assert.equal(opened[0][1],"cataract");assert.equal(opened[0][2].focusMrn,"P1");assert.equal(opened[0][2].selectedOnly,true);
+ assert.equal(opened[0][0],"C1");assert.equal(opened[0][1],"cataract");assert.equal(opened[0][2].focusMrn,"P1");assert.ok(!opened[0][2].selectedOnly);
  ui.open(patient);flush=false;const before=calls.length;await assert.rejects(ui.send(true),/備註/);assert.equal(calls.length,before);
  flush=true;c.account="OTHER";await assert.rejects(ui.send(false),/帳號已切換/);
  c.root.read_only=true;assert.throws(()=>ui.open(patient),/唯讀/);

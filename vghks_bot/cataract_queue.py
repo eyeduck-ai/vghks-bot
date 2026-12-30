@@ -25,6 +25,7 @@ class EyeAnalysisQueue:
         self.clock, self.delay = clock, delay
         self.condition = threading.Condition(threading.RLock())
         self.cohort_id, self.pending, self.jobs = "", [], {}
+        self.deferred_handoff = ""
         self.active, self.priority, self.next_at = "", "", 0.0
         self.paused, self.closed, self.reason = True, False, ""
         self.thread = None
@@ -60,7 +61,7 @@ class EyeAnalysisQueue:
             key, value = self.cohort_id, self.snapshot()
         if key and not self.closed:
             try:
-                with self.app.lock:
+                with self.app.lock, self.analysis.store.library.batch():
                     cohort = self.analysis.store.document("analysis_cohorts", key)
                     cohort[self.key] = value
                     self.analysis.store.save_document("analysis_cohorts", cohort)
@@ -87,40 +88,60 @@ class EyeAnalysisQueue:
         account = getattr(self.app, "account_id", None)
         members = [row for row in cohort["members"] if not account or row["account_id"] == account]
         mrn = values.get("mrn", "")
+        background = values.get("background", False)
+        if not isinstance(background, bool) or background and (
+                action != "start" or mrn or cohort.get("worklist_module") != self.module):
+            raise ValueError("背景加入僅適用於本工具的待處理清單。")
         if not isinstance(mrn, str) or mrn and mrn not in {row["mrn"] for row in members}:
             raise ValueError("病人不在此帳號的分析清單。")
         if action == "selected" and not mrn:
             raise ValueError("請指定要處理的病人。")
         if not members:
             raise ValueError("清單沒有此帳號可抓取的病人。")
-        if action != "pause" and not self.online():
-            raise ValueError("請先登入此帳號，再繼續背景抓取。")
-        states = {row["mrn"]: row for row in self.status({"cohort_id": cohort["id"]})["members"]}
         saved = cohort.get(self.key, {})
+        states = {row["mrn"]: row for row in self.status({"cohort_id": cohort["id"]})["members"]}
         previous = None
         retired = []
         with self.condition:
-            if self.cohort_id != cohort["id"]:
-                if self.cohort_id:
+            if self.closed or action != "pause" and not self.online():
+                raise ValueError("請先登入此帳號，再繼續背景抓取。")
+            if any(member["mrn"] not in states for member in members):
+                raise ValueError("分析清單已變更，請重新開啟。")
+            switching = self.cohort_id != cohort["id"]
+            if background and switching:
+                if saved.get("state") == "paused":
+                    return self.snapshot(cohort["id"])
+                if self.pending and not self.paused:
+                    # Each tool has one handoff list. Re-read its members when the
+                    # current collection finishes, including any later appends.
+                    self.deferred_handoff = cohort["id"]
+                    return {"state": "queued"}
+            if self.deferred_handoff == cohort["id"]:
+                self.deferred_handoff = ""
+            if switching:
+                if self.cohort_id and (self.pending or self.active):
                     previous = self.cohort_id, self.snapshot()
                     previous[1].update(state="paused", active_mrn="", reason="已更換集合，請按繼續背景抓取。")
                 self.cohort_id, self.pending = cohort["id"], []
                 for key in list(self.jobs):
                     if key[0] != self.cohort_id and key[1] != self.active:
                         retired.append(self.jobs.pop(key))
-                self.priority, self.next_at, self.reason = "", 0.0, ""
+                self.priority, self.next_at, self.reason = "", self.next_at if background else 0.0, ""
                 # Existing segments belong to the previous collection, and stop at the next boundary.
                 self.paused = False
                 if saved.get("state") == "paused" and action != "resume":
                     self.paused = True
                     self.reason = saved.get("reason", "請按繼續背景抓取。")
+            if switching or action in {"start", "resume"}:
+                pending = set(self.pending)
+                resume = set(saved.get("pending", [])) if switching and saved.get("state") == "paused" else set()
                 for member in members:
-                    if action == "selected" and member["mrn"] != mrn:
+                    patient = member["mrn"]
+                    if patient in pending or action == "selected" and patient != mrn:
                         continue
-                    status = states[member["mrn"]]
-                    resumed = member["mrn"] in saved.get("pending", []) and saved.get("state") == "paused"
-                    if not status["ready"] and not status["cache_cleared"] and (not status["attempted"] or resumed):
-                        self.pending.append(member["mrn"])
+                    status = states[patient]
+                    if not status["ready"] and not status["cache_cleared"] and (not status["attempted"] or patient in resume):
+                        self.pending.append(patient)
             if action == "pause":
                 self.paused, self.reason = True, "背景抓取已暫停。"
             elif action == "resume":
@@ -132,19 +153,14 @@ class EyeAnalysisQueue:
                         self.pending.append(mrn)
                     if mrn in self.pending:
                         self.priority, self.next_at = mrn, 0.0
-            if action == "start":
-                for member in members:
-                    status = states[member["mrn"]]
-                    if not status["ready"] and not status["attempted"] and member["mrn"] not in self.pending:
-                        self.pending.append(member["mrn"])
-                if mrn in self.pending and mrn != self.active and not self.paused:
-                    self.priority = mrn
+            elif action == "start" and mrn in self.pending and mrn != self.active and not self.paused:
+                self.priority = mrn
             self.condition.notify_all()
             if self.thread is None:
                 self.thread = threading.Thread(target=self.work, daemon=True, name=self.module + "-prefetch")
                 self.thread.start()
         if previous:
-            with self.app.lock:
+            with self.app.lock, self.analysis.store.library.batch():
                 old = self.analysis.store.document("analysis_cohorts", previous[0])
                 old[self.key] = previous[1]
                 self.analysis.store.save_document("analysis_cohorts", old)
@@ -202,6 +218,8 @@ class EyeAnalysisQueue:
 
     def discard(self, cohort_id):
         with self.condition:
+            if cohort_id == self.deferred_handoff:
+                self.deferred_handoff = ""
             if self.cohort_id != cohort_id:
                 return
             if self.active:
@@ -247,6 +265,16 @@ class EyeAnalysisQueue:
                     break
                 if not self.online():
                     self.paused, self.reason = True, "帳號離線，請重新連線後按繼續。"
+                if self.deferred_handoff and not self.pending and not self.paused:
+                    cohort_id, self.deferred_handoff = self.deferred_handoff, ""
+                    try:
+                        self.handle({"cohort_id": cohort_id, "action": "start", "background": True})
+                    except ValueError:
+                        # The handoff may have been emptied or removed in the meantime.
+                        pass
+                    except StorageError:
+                        self.paused, self.reason = True, "保存失敗，已停止背景抓取。"
+                    continue
                 if self.paused or not self.pending or self.blocked():
                     self.condition.wait(.25)
                     continue

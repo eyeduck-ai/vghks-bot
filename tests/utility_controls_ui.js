@@ -625,6 +625,12 @@ async function confirmationSafety(){
   const tray=group.querySelector(".compare-tray"),compare=s.document.getElementById("fileCompareDialog");
   // Native dialog restoration can lose focus when its old trigger has been adopted.
   compare.beforeClose=()=>{s.document.activeElement=s.document.body;frame.contentDocument.activeElement=frame.contentDocument.body;};
+  const shortcut=dock.querySelector("#utilityCompare");
+  assert.equal(shortcut.hidden,false);assert.match(shortcut.textContent,/查看比較.*1/);
+  shortcut.focus();shortcut.dispatchEvent({type:"click"});
+  assert.equal(compare.open,true);assert.equal(shortcut.hidden,true);
+  compare.close();assert.equal(shortcut.hidden,false);
+  assert.equal(frame.contentDocument.activeElement,shortcut,"closing compare lost the adopted shortcut");
   const launcher=dock.querySelector("#utilityButton");launcher.dispatchEvent({type:"click"});
   tray.focus();tray.dispatchEvent({type:"click"});assert.equal(compare.open,true);assert.equal(tray.ownerDocument,s.document);
   compare.close();assert.equal(tray.ownerDocument,frame.contentDocument);assert.equal(frame.contentDocument.activeElement,launcher,"closing compare lost the visible launcher");
@@ -636,6 +642,7 @@ async function confirmationSafety(){
 
 async function comparisonWorkspaceVisibility(){
   const s=compareSetup(),{ui,item}=s;ui.add(item("1"));
+  const shortcut=s.document.getElementById("utilityCompare");
   const tray=s.document.getElementById("fileCompareTray"),group=s.document.getElementById("fileCompareTrayGroup"),feedback=s.document.getElementById("fileCompareFeedback");
   const showPageSource=fs.readFileSync("vghks_bot/static/bot.js","utf8").match(/^function showPage\(name\)\{[\s\S]*?^\}/m)[0];
   Object.assign(s.context,{$$:()=>[],Choices:{sync(){}},updateReviewLayout(){},rememberAccountView(){},captureCataractScroll(){}});
@@ -645,12 +652,14 @@ async function comparisonWorkspaceVisibility(){
   for(const destination of ["approvals","earnings","surgery","operatingRoom","sheetManagement","tasks"]){
     navigate(destination);
     assert.equal(group.hidden,true,destination+" retained the comparison shortcut");assert.equal(tray.hidden,true);
+    assert.equal(shortcut.hidden,true,destination+" retained the one-click comparison button");
     assert.equal(feedback.hidden,true,destination+" retained an outpatient notification");
     assert.equal(ui.count(),1,destination+" cleared the retained queue");assert.equal(ui.has(item("1").digest),true);
     const modal=s.element("dialog");modal.showModal();s.flush();
     assert.equal(group.hidden,true,destination+" dialog reintroduced the comparison shortcut");
     ui.open();assert.equal(s.document.getElementById("fileCompareDialog").open,false,"hidden context opened a stale comparison");
     modal.close();s.flush();navigate("patients");assert.equal(group.hidden,false);assert.equal(tray.hidden,false);
+    assert.equal(shortcut.hidden,false);
     assert.equal(feedback.hidden,true,"returning to outpatient resurrected an expired notification");
   }
   navigate("earnings");ui.add(item("2"));
@@ -664,6 +673,7 @@ async function comparisonWorkspaceVisibility(){
   navigate("review");const clearing=ui.requestClear();assert.equal(s.prompt().open,true);
   navigate("earnings");assert.equal(s.prompt().open,false);assert.equal(await clearing,false);assert.equal(ui.count(),2,"system switch confirmed queue removal");
   navigate("review");assert.equal(group.hidden,false);assert.equal(feedback.hidden,true);
+  ui.context(accountA,"SYN002");assert.equal(shortcut.hidden,true,"patient change retained a comparison button");
   assert.equal(s.requests.length,0,"presentation changes issued attachment or mutation requests");
 }
 

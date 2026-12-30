@@ -463,7 +463,7 @@ async function restoreCataract(){
  resumeCataractFrame(frame);
  return true;
 }
-async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false,taskId=""}={}){
+async function openModule(cohort,module="retina",{focusMrn="",taskId=""}={}){
  const frame=module==="cataract"?$("#cataractFrame"):$("#moduleFrame");
  if(module==="cataract"&&frame.hasAttribute("src")&&(frame.dataset.account!==account||frame.dataset.cohort!==cohort))
    await flushCataractReviews("切換病人清單");
@@ -474,7 +474,7 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  $("#cataractFrame").hidden=module!=="cataract";$("#moduleFrame").hidden=module==="cataract";
  if(module==="cataract"&&frame.dataset.account===account&&frame.dataset.cohort===cohort&&frame.hasAttribute("src")){
    showPage("module");resumeCataractFrame(frame,!focusMrn);
-   if(focusMrn)frame.contentWindow?.postMessage({type:"bot:tool-focus",account,cohort,mrn:focusMrn,selected_only:selectedOnly},location.origin);
+   if(focusMrn)frame.contentWindow?.postMessage({type:"bot:tool-focus",account,cohort,mrn:focusMrn},location.origin);
    return;
  }
  if(module==="cataract")cataractScroll=null;
@@ -483,7 +483,6 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  if(module==="eyeExport"){
    if(taskId)query.set("task",taskId);
  }else if(focusMrn)query.set("focus",focusMrn);
- if(selectedOnly&&module!=="eyeExport")query.set("queue","selected");
  frame.src="/tools?"+query;
  showPage("module");
 }

@@ -81,13 +81,13 @@ async function main() {
   await resume();
   assert.deepEqual(enqueued(),[["start","TEST001"]]);
   respond=async()=>summary();
-  await ui.refreshStatus({force:true});await ui.autoStart({selectedOnly:true});
+  await ui.refreshStatus({force:true});await ui.autoStart();
   day="2026-02-03";
   respond=async path=>path==="cataract/status"?{
     members:summary().members.map(item=>({...item,ready:false,attempted:false})),
     queue:{state:phase,pending:[]}}:{};
   await resume();
-  assert.deepEqual(enqueued(),[["start","TEST001"],["selected","TEST001"]]);
+  assert.deepEqual(enqueued(),[["start","TEST001"],["start","TEST001"]]);
   phase="paused";day="2026-02-04";await resume();
   phase="completed";day="2026-02-05";context.sharedStatus={online:false};await resume();
   context.sharedStatus=null;context.config.read_only=true;await resume();
@@ -103,6 +103,29 @@ async function main() {
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(enqueued().at(-1),["selected","TEST002"]);
   $("#analysisPatient").value="TEST001";
+  // An append can keep the same frame and arrive before its status cache expires.
+  let admitted=false;
+  respond=async path=>{
+    if(path==="cataract/queue"){admitted=true;return {};}
+    return {members:summary().members.map(item=>({...item,ready:false,attempted:false})),
+      queue:{state:"waiting",pending:admitted?["TEST001","TEST002"]:["TEST001"]}};
+  };
+  const savedMembers=context.currentCohort.members;
+  context.currentCohort.members=savedMembers.slice(0,1);
+  const outdated=deferred(),fresh=respond;
+  respond=()=>outdated.promise;
+  const priorRead=ui.refreshStatus({force:true});
+  context.currentCohort.members=savedMembers;
+  const append=ui.autoStart();
+  $("#analysisPatient").value="TEST002";
+  respond=fresh;
+  outdated.resolve({members:[{mrn:"TEST001",ready:false}],queue:{state:"waiting",pending:["TEST001"]}});
+  await Promise.all([priorRead,append]);
+  assert.equal(admitted,true,"append during another patient's wait did not start the whole list");
+  assert.deepEqual(enqueued().at(-1),["start","TEST002"],"switching patients cancelled the batch");
+  $("#analysisPatient").value="TEST001";
+  const afterAppend=enqueued().length;
+  await ui.autoStart();assert.equal(enqueued().length,afterAppend,"already queued members started twice");
   updates.length=0;
 
   respond=async()=>({members:[{mrn:"TEST001",ready:true,data_revision:"r2"},{mrn:"TEST002",ready:true,data_revision:"r1"}],queue:{state:"completed",pending:[]}});

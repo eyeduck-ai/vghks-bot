@@ -5,10 +5,15 @@ if (toolWorkspace) {
   document.documentElement.dataset.density = "compact";
   window.addEventListener("message", event => {
     if(event.origin===location.origin&&event.source===parent&&event.data?.type==="bot:soap-updated")action(()=>loadSurgery());
-    if(event.origin===location.origin&&event.source===parent&&event.data?.type==="bot:worklist-updated"&&event.data.account===embeddedAccount)
-      action(()=>loadAnalysis(event.data.cohort));
-    if(event.origin===location.origin&&event.source===parent&&event.data?.type==="bot:tool-focus"&&event.data.account===embeddedAccount)
-      action(async()=>{await loadAnalysis(event.data.cohort,event.data.mrn);if($("#analysisView").value==="cataract")await window.CataractUI.autoStart({selectedOnly:!!event.data.selected_only});});
+    const data = event.data;
+    if (event.origin !== location.origin || event.source !== parent || data?.account !== embeddedAccount ||
+        !["bot:worklist-updated","bot:tool-focus"].includes(data.type) ||
+        data.cohort !== new URLSearchParams(location.search).get("cohort")) return;
+    const focus = data.type === "bot:tool-focus";
+    loadAnalysis(data.cohort, focus ? data.mrn : "").then(() => {
+      if (focus && currentCohort?.id === data.cohort && $("#analysisView").value === "cataract")
+        return window.CataractUI.autoStart();
+    }).catch(error => notify(error.message, true));
   });
 }
 
@@ -55,6 +60,6 @@ async function initializeToolWorkspace() {
     } finally {
       document.body.classList.remove("tool-starting");
     }
-    if (module === "cataract") await window.CataractUI.autoStart({selectedOnly:query.get("queue")==="selected"});
+    if (module === "cataract") await window.CataractUI.autoStart();
   });
 }

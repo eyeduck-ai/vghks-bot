@@ -10,7 +10,7 @@ from time import perf_counter, time
 
 from vghks_sdk import PortalCredentials
 
-from .connection_state import require_ready
+from .connection_state import require_ready, should_pause
 from .retina_capture import RetinaCapture
 from .retina_download.archive import checkpoints, filtered
 from .retina_download.clinic import ClinicPatient
@@ -142,11 +142,14 @@ class RetinaWorkbench:
             return (self.state["active"] or self.capture.worker is not None or
                     bool(self.lookups.worker and self.lookups.worker.is_alive()))
 
-    def _members(self, cohort):
+    def _members(self, cohort, *, handoff=False):
         if not self.app or not cohort:
             return []
-        members = self.app.analysis.store.document("analysis_cohorts", cohort)["members"]
-        return [m for m in members if m.get("account_id") in (self.app.account_id, "", None)]
+        source = self.app.analysis.store.document("analysis_cohorts", cohort)
+        if handoff and source.get("worklist_module") != "retina":
+            raise ValueError("背景加入僅適用於 IVI 待處理清單。")
+        owners = (self.app.account_id,) if handoff else (self.app.account_id, "", None)
+        return [m for m in source["members"] if m.get("account_id") in owners]
 
     def online(self):
         return bool(self.app and self.app.entered and self.app.gateway.online and not self.app.offline_mode)
@@ -178,20 +181,25 @@ class RetinaWorkbench:
             self.cancel = threading.Event()
 
             def run():
+                pause = False
                 try:
                     message = operation()
                     if self.cancel.is_set():
                         message = "已停止，先前完成的資料仍保留。"
                 except (Stopped, Cancelled):
+                    pause = True
                     message = "已停止，可稍後繼續。"
                 except Exception as exc:
                     from vghks_sdk.core.errors import SDKError, error_info
+                    pause = isinstance(exc, OSError) or isinstance(exc, SDKError) and should_pause(exc)
                     code = error_info(exc).code if isinstance(exc, SDKError) else type(exc).__name__
                     message = f"未能完成，已保留快取。請核對資料與連線後重試（{code}）。"
                 with self.lock:
                     self.live = None
                     self.state.update(active=False, message=message)
-                    if not self.cancel.is_set():
+                    if pause or self.cancel.is_set():
+                        self.queue.pause_all("作業已中斷，請確認連線後繼續背景下載。")
+                    else:
                         self.queue.idle()
 
             self.worker = threading.Thread(target=run, name="retina", daemon=True)
@@ -325,9 +333,10 @@ class RetinaWorkbench:
                 raise ValueError("請先選取 IVI 清單中的病人。")
             self.capture.stop(cohort, mrn)
             return {"ok": True}
-        members = self._members(values.get("cohort", ""))
+        members = self._members(values.get("cohort", ""), handoff=action == "queue" and values.get("background") is True)
         if action == "queue":
-            return self.queue.command(values.get("cohort"), members, values.get("command"), values.get("mrn"))
+            return self.queue.command(values.get("cohort"), members, values.get("command"), values.get("mrn"),
+                                      background=values.get("background", False))
         cohort = [m["mrn"] for m in members]
         if action == "list":
             stored = self.library.members()

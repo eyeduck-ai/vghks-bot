@@ -1,11 +1,11 @@
 "use strict";
-// One launcher follows the active native dialog, including same-origin tool
-// frames. Only the launcher is interactive while the details are collapsed.
+// The launcher and its comparison shortcut follow the active native dialog,
+// including same-origin tool frames.
 window.UtilityDock = (() => {
   const embedded = window.parent !== window;
   const documents = new Map(), slots = new Map(), meters = new Map();
   const inset = 14, size = 46, gap = 9;
-  let dock, button, panel, content, notices, clear, badge, face, live, count;
+  let dock, button, panel, content, notices, clear, badge, face, live, shortcut, count;
   let owner = "", position, drag, moved = false, unread = 0, issues = false, layoutFrame, snooze, iconState;
   const element = (tag, id, text) => {
     const node = document.createElement(tag);
@@ -137,14 +137,26 @@ window.UtilityDock = (() => {
     const {x,y,w,h} = area;
     const left = Math.round(x+w*(position?.x ?? 1));
     let top = Math.round(y+h*(position?.y ?? 1));
+    const centers = [left+size/2];
+    if (!shortcut.hidden) {
+      // Leave the drag handle under the pointer. Flip the shortcut at the
+      // edge, or stack it in a narrow frame with no room on either side.
+      const width = shortcut.offsetWidth, before = left-x, after = x+w-left;
+      const stacked = Math.max(before,after)<width+gap;
+      const dx = stacked ? clamp((size-width)/2,-before,size+after-width) :
+        before>=width+gap ? -width-gap : size+gap;
+      shortcut.style.left = dx+"px";
+      shortcut.style.top = (stacked ? (top-y>=h/2 ? -size-gap : size+gap) : 0)+"px";
+      if (!stacked) centers.push(left+dx+width/2);
+    }
     // Keep the default corner clear of the patient actions and report controls.
     // Never override a position deliberately selected by the user.
     if (!position) {
       const doc = dock.ownerDocument;
       for (let i=0;i<3 && doc.elementsFromPoint;i++) {
-        const hit = controlTop(doc,left+size/2,top+size/2);
-        if (hit===null) break;
-        const next = hit-gap-size;
+        const hits = centers.map(cx=>controlTop(doc,cx,top+size/2)).filter(hit=>hit!==null);
+        if (!hits.length) break;
+        const next = Math.min(...hits)-gap-size;
         if (next < y) break;
         top = next;
       }
@@ -246,9 +258,14 @@ window.UtilityDock = (() => {
     bell.append(path);
     face = element("span","utilityValue");
     badge = element("span","utilityBadge");
+    shortcut = element("button","utilityCompare","查看比較");
+    shortcut.hidden = true;
+    shortcut.setAttribute("aria-haspopup","dialog");
+    shortcut.addEventListener("click",event=>window.FileCompare.open(event));
     count = element("span","utilityCompareCount");
     for (const node of [face,badge,count]) node.setAttribute("aria-hidden","true");
-    button.append(bell,face,badge,count);
+    button.append(bell,face,badge);
+    shortcut.append(count);
     bindButton();
     live = element("span","utilityStatus");
     live.setAttribute("role","status");
@@ -294,7 +311,7 @@ window.UtilityDock = (() => {
     noticeHead.hidden = notices.hidden = true;
     content.append(noticeHead,notices);
     panel.append(head,content);
-    dock.append(button,live,panel);
+    dock.append(button,shortcut,live,panel);
   }
 
   function summary() {
@@ -323,7 +340,8 @@ window.UtilityDock = (() => {
     badge.hidden = !unread;
     badge.dataset.issue = String(issues);
     badge.textContent = issues ? "!" : unread>9 ? "9+" : String(unread);
-    count.hidden = !files;
+    shortcut.hidden = !files;
+    shortcut.setAttribute("aria-label","查看比較，已選 "+files+" 份檔案");
     count.textContent = String(files);
   }
   function resetNotices() {
@@ -379,9 +397,10 @@ window.UtilityDock = (() => {
     const wasHidden = dock.hidden;
     dock.hidden = !!snooze || !visible || target.dataset.utilityDock==="hide" || target.dataset.view==="diagnostics" ||
       target.id==="confirmDialog" || target.id==="sheetManagementFinalizeDialog";
-    if (dock.hidden) {close();return;}
+    const shortcutHidden = shortcut.hidden;
     summary();
-    if (changed || wasHidden) layout();
+    if (dock.hidden) {close();return;}
+    if (changed || wasHidden || shortcutHidden!==shortcut.hidden) layout();
   }
   function context(key) {
     if (key !== owner) {

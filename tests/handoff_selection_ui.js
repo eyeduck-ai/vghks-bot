@@ -24,10 +24,10 @@ function surface(){
  const node=(tag,text,cls)=>{const value=new Element(tag);value.textContent=text||"";value.className=cls||"";return value;};
  const calls=[],opened=[];
  context={$,node,$$:selector=>[...new Set([...nodes.values()].flatMap(value=>[value,...value.all()]))].filter(value=>value.className.split(/\s+/).includes(selector.slice(1))),document:{activeElement:null},
-  root:{read_only:false},account:"A",currentReview:"R1",reviewPatient:"P1",window:{ReviewNotesUI:{flushAll:async()=>true,sequence:()=>""}},DOMException,
+  root:{read_only:false},work:{online:true},account:"A",currentReview:"R1",reviewPatient:"P1",window:{ReviewNotesUI:{flushAll:async()=>true,sequence:()=>""}},DOMException,
   Option:function(text,value){const option=node("option",text);option.value=value;return option;},
   dialog:()=>{$("#handoffDialog").open=true;},act:run=>run(),refresh:async()=>{},say(){},
-  api:async(path,values)=>{calls.push({path,values});return {cohort:{id:"COHORT"},worklist:{id:"WORKLIST"},focus_mrn:values.mrns[0]};},
+  api:async(path,values)=>{calls.push({path,values});return {cohort:{id:"COHORT"},worklist:{id:"WORKLIST"},focus_mrn:values.mrns?.[0]};},
   openModule:async(...args)=>opened.push(args),labels:{completed:"完成"},badges:()=>node("span"),empty:text=>node("p",text),
   btn:(text,run,cls)=>{const button=node("button",text,cls);button.addEventListener("click",run);return button;},
   check:(label,checked,change)=>{const input=node("input");input.type="checkbox";input.checked=checked;input.setAttribute("aria-label",label);input.addEventListener("change",()=>change(input.checked));return input;},
@@ -71,9 +71,10 @@ async function run(){
  assert.deepEqual(Array.from(calls[1].values.mrns),["P1","P2"]);assert.equal(opened[0][2].focusMrn,"P1");
  ui.open(first);assert.equal($("#handoffSource").disabled,false);assert.equal($("#handoffSource").children.length,2);
  $("#handoffSource").value="SOAP1";await ui.send(false);assert.deepEqual(Array.from(calls[2].values.record_ids),["SOAP1"]);
+ assert.equal(calls[3].path,"/analysis/cataract/queue");
  const archives=[];c.window.ToolWorkspace={receivedHandoff(){},open:(...args)=>archives.push(args)};
  ui.openMany([first,second]);$("#handoffModule").value="eyeExport";await ui.send(true);
- assert.equal(calls[3].values.module,"eyeExport");assert.deepEqual(Array.from(calls[3].values.mrns),["P1","P2"]);
+ assert.equal(calls.at(-1).values.module,"eyeExport");assert.deepEqual(Array.from(calls.at(-1).values.mrns),["P1","P2"]);
  assert.deepEqual(archives,[["eyeExport",{id:"WORKLIST"}]]);assert.equal(opened.length,1);
  ui.openMany([first]);assert.equal($("#handoffSource").children.length,1,"one selected patient enabled individual source");
  c.root.read_only=true;ui.renderSelection();assert.equal($("#reviewHandoffSelected").disabled,true);
@@ -120,16 +121,44 @@ async function run(){
  await analysis.ui.send(false);
  assert.equal(analysis.calls[1].values.source_module,"surgery");
  assert.equal(analysis.calls[1].values.module,"retina");
+ assert.equal(analysis.calls[2].path,"/analysis/retina/queue");
+ assert.deepEqual({...analysis.calls[2].values},{command:"start",cohort:"COHORT",background:true});
  assert.equal(analysis.opened.length,0,"adding a worklist navigated away from the surgery editor");
  analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"surgery",cohort:"NEW"}});
  analysis.$("#handoffModule").value="eyeExport";
  await analysis.ui.send(true);
- assert.equal(analysis.calls[2].values.source_module,"surgery");
- assert.equal(analysis.calls[2].values.module,"eyeExport");
+ assert.equal(analysis.calls[3].values.source_module,"surgery");
+ assert.equal(analysis.calls[3].values.module,"eyeExport");
  assert.deepEqual(setup[1],["eyeExport",{id:"WORKLIST"}]);assert.equal(analysis.opened.length,0);
  ac.window.ToolWorkspace.currentKind=()=>"eyeExport";
  analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"eyeExport",cohort:"NEW"}});
  assert.equal(analysis.$("#handoffDialog").open,false,"archive progress allowed a transfer");
+ const staged=surface();
+ for(const module of ["cataract","glaucoma"]){
+  staged.ui.openMany([first,second]);staged.$("#handoffModule").value=module;
+  await staged.$("#handoffModule").emit("change");
+  assert.match(staged.$("#handoffStatus").textContent,/自動補抓/);
+  await staged.ui.send(false);
+  assert.equal(staged.calls.at(-1).path,"/analysis/"+module+"/queue");
+  assert.deepEqual({...staged.calls.at(-1).values},{action:"start",cohort_id:"COHORT",background:true});
+ }
+ assert.equal(staged.opened.length,0);
+ staged.context.work.online=false;
+ staged.ui.openMany([first,second]);staged.$("#handoffModule").value="cataract";
+ assert.doesNotMatch(staged.$("#handoffStatus").textContent,/自動補抓/);
+ await staged.ui.send(false);
+ assert.equal(staged.calls.at(-1).path,"/tools/handoff","offline worklist requested a download");
+ staged.context.work.online=true;
+ let notice;
+ staged.context.say=(text,warn)=>{notice={text,warn};};
+ const post=staged.context.api;
+ staged.context.api=async(path,values)=>{
+  if(path.endsWith("/queue"))throw new Error("synthetic");
+  return post(path,values);
+ };
+ staged.ui.open(first);staged.$("#handoffModule").value="glaucoma";await staged.ui.send(false);
+ assert.ok(notice.warn);assert.match(notice.text,/已加入.*未能確認背景下載/);
+ assert.equal(staged.$("#handoffDialog").open,false);
  process.stdout.write("Handoff selection UI checks passed\n");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

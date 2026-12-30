@@ -75,6 +75,11 @@ class CataractQueueTests(unittest.TestCase):
     def action(self, action="start", mrn="TEST001"):
         return self.queue.handle({"cohort_id": self.cohort["id"], "action": action, "mrn": mrn})
 
+    def stage(self, source, *mrns):
+        result = self.work.review.handoff({"source_module": "surgery", "source_cohort_id": source["id"],
+                                          "module": "cataract", "mrns": list(mrns)})
+        return result["cohort"]["id"]
+
     def wait(self, predicate):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -179,6 +184,63 @@ class CataractQueueTests(unittest.TestCase):
         self.assertTrue(all(m["ready"] for m in self.run_queue()))
         self.assertEqual(store.step("TEST001", SCOPE_KEY)["payload"]["scope"], ORDER_SCOPE)
         self.assertFalse(any(c[1] in {"report", "pdf"} for c in QueueSDK.calls))
+
+    def test_appending_to_waiting_handoff_keeps_priority_and_queues_each_patient_once(self):
+        source = self.work.analysis.save_cohort({"source": "manual", "account_id": self.key,
+                                                "name": "source", "mrns": "TEST001 TEST002 TEST003"})
+        target = self.stage(source, "TEST001", "TEST002")
+        request = {"cohort_id": target, "action": "start", "background": True}
+        self.queue.handle(request)
+        self.wait(lambda: self.queue.snapshot()["state"] == "waiting")
+        self.assertEqual(self.stage(source, "TEST001", "TEST003"), target)
+        for _ in range(2):
+            state = self.queue.handle(request)
+            self.assertEqual(state["state"], "waiting")
+            self.assertEqual(state["pending"], ["TEST002", "TEST003"])
+        self.queue.handle({"cohort_id": target, "action": "prioritize", "mrn": "TEST003"})
+        self.wait(lambda: self.queue.snapshot()["pending"] == ["TEST002"])
+        self.advance()
+        self.wait(lambda: self.queue.snapshot()["state"] == "completed")
+        self.assertEqual([row[2] for row in QueueSDK.calls if row[1] == "numeric-history"],
+                         ["TEST001", "TEST003", "TEST002"])
+
+    def test_handoff_waits_for_current_list_then_rechecks_members_and_respects_delay(self):
+        source = self.work.analysis.save_cohort({"source": "manual", "account_id": self.key,
+                                                "name": "source", "mrns": "TEST003 TEST004 TEST005"})
+        self.action()
+        self.wait(lambda: self.queue.snapshot()["state"] == "waiting")
+        target = self.stage(source, "TEST003", "TEST004")
+        request = {"cohort_id": target, "action": "start", "background": True}
+        self.assertEqual(self.queue.handle(request)["state"], "queued")
+        self.assertEqual(target, self.stage(source, "TEST005"))
+        self.queue.handle(request)
+        self.work.review.remove_handoff({"module": "cataract", "mrns": ["TEST004"]})
+        self.assertEqual(self.queue.snapshot()["pending"], ["TEST002"])
+        self.advance()
+        self.wait(lambda: self.queue.snapshot()["pending"] == ["TEST003", "TEST005"])
+        self.assertEqual(self.queue.snapshot()["state"], "waiting")
+        self.assertFalse(self.numeric_calls("TEST003"))
+        self.assertEqual(self.queue.snapshot(self.cohort["id"])["state"], "completed")
+        self.advance()
+        self.wait(lambda: self.queue.snapshot()["pending"] == ["TEST005"])
+        self.advance()
+        self.wait(lambda: self.queue.snapshot()["state"] == "completed")
+        self.assertEqual([row[2] for row in QueueSDK.calls if row[1] == "numeric-history"],
+                         ["TEST001", "TEST002", "TEST003", "TEST005"])
+
+    def test_handoff_append_during_pause_waits_for_resume(self):
+        target = self.stage(self.cohort, "TEST001")
+        self.queue.handle({"cohort_id": target, "action": "pause"})
+        self.assertEqual(target, self.stage(self.cohort, "TEST002"))
+        self.assertEqual(self.queue.snapshot()["pending"], ["TEST001"])
+        self.queue.delay.return_value = 0
+        self.queue.handle({"cohort_id": target, "action": "resume"})
+        self.wait(lambda: self.queue.snapshot()["state"] == "completed")
+        self.assertEqual([row[2] for row in QueueSDK.calls if row[1] == "numeric-history"], ["TEST001", "TEST002"])
+        with self.assertRaises(ValueError):
+            self.queue.handle({"cohort_id": self.cohort["id"], "action": "start", "background": True})
+        with self.assertRaises(ValueError):
+            self.queue.handle({"cohort_id": target, "action": "start", "mrn": "TEST001", "background": True})
 
     def test_background_wait_releases_worker_then_priority_bypasses_wait(self):
         self.action()

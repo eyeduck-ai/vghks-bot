@@ -134,6 +134,60 @@ def check_scrolled(page, surface, collapse, expand):
     surface.evaluate("el=>{el.style.minHeight='';window.scrollTo(0,0)}")
 
 
+def check_cataract_handoff(page):
+    """The first checked patient gets focus, but the entire worklist must be fetched."""
+    from playwright.sync_api import expect
+
+    first = page.locator(".review-handoff-check:checked").get_attribute("data-mrn")
+    page.locator(".review-patient-row.is-selected .review-handoff-check").check()
+    expect(page.locator("#reviewSelectionCount")).to_have_text("已選 2 位")
+    extra = page.locator(".review-handoff-check:not(:checked)").first.get_attribute("data-mrn")
+    page.locator("#reviewHandoffSelected").click()
+    page.locator("#handoffModule").select_option("cataract")
+    page.locator("#handoffOpen").click()
+    pane = page.frame_locator("#cataractFrame")
+    current = pane.locator('.cataract-patient[aria-current="true"]')
+    expect(current).to_have_attribute("data-patient-mrn", first)
+    status = pane.locator(".cataract-patient-status")
+    expect(status).to_have_text(["已保存"] * 2, timeout=15000)
+    expect(current).to_have_attribute("data-patient-mrn", first)
+    source = page.locator("#cataractFrame").get_attribute("src")
+
+    page.locator('[data-tool="review"]').click()
+    expect(page.locator("#reviewSelectionCount")).to_have_text("已選 2 位")
+    page.locator("#reviewSelectionClear").click()
+    page.locator(f'.review-handoff-check[data-mrn="{extra}"]').check()
+    page.locator("#reviewHandoffSelected").click()
+    page.locator("#handoffModule").select_option("cataract")
+    with page.expect_response("**/tools/handoff") as saved:
+        page.locator("#handoffAdd").click()
+    assert saved.value.ok and saved.value.request.post_data_json["mrns"] == [extra]
+    cohort = saved.value.json()["cohort"]["id"]
+    expect(page.locator("#handoffDialog")).to_be_hidden()
+    page.wait_for_function("""async id => {
+        const state = await api("/analysis/cataract/status", {cohort_id:id});
+        return state.members.length === 3 && state.ready;
+    }""", arg=cohort, polling=250, timeout=15000)
+    check_navigation(page, "review")
+    page.locator('[data-tool="cataract"]').click()
+    expect(status).to_have_text(["已保存"] * 3)
+    expect(current).to_have_attribute("data-patient-mrn", first)
+
+    # Repeat the open path with the existing frame and two more unprocessed patients.
+    page.locator('[data-tool="review"]').click()
+    page.locator("#reviewSelectionClear").click()
+    checks = page.locator(".review-handoff-check")
+    focus = checks.nth(4).get_attribute("data-mrn")
+    checks.nth(4).check()
+    checks.nth(3).check()
+    page.locator("#reviewHandoffSelected").click()
+    page.locator("#handoffModule").select_option("cataract")
+    page.locator("#handoffOpen").click()
+    expect(current).to_have_attribute("data-patient-mrn", focus)
+    expect(status).to_have_text(["已保存"] * 5, timeout=15000)
+    expect(page.locator("#cataractFrame")).to_have_attribute("src", source)
+
+
 def browser_test(preview):
     from playwright.sync_api import expect, sync_playwright
 
@@ -184,6 +238,9 @@ def browser_test(preview):
                     page.mouse.move(4, 100)
                     page.screenshot(path=preview / "sidebar-review.png")
                     page.locator("#sidebarExpand").click()
+                    page.locator("#reviewPatientsToggle").click()
+                if width == 1440:
+                    check_cataract_handoff(page)
                 page.locator('[data-page="patients"]').click()
                 page.locator('[data-use-tool="cataract"]').click()
                 page.locator("#toolStart").click()
@@ -202,7 +259,7 @@ def browser_test(preview):
                         page.mouse.move(300, 0)
                         page.screenshot(path=preview / "sidebar-cataract.png")
                 page.close()
-            print("PASS: navigation, task history, current patient and restore controls on desktop, tablet and narrow screens")
+            print("PASS: cataract handoff and background append, navigation, task history and patient rails on three screens")
         finally:
             browser.close()
 
@@ -226,6 +283,7 @@ def main():
         try:
             key = app.login({"username": "TEST", "password": "synthetic", "remember": True})["account"]["id"]
             work = app.workspace(key)
+            work.analysis.cataract_queue.delay = lambda *_: 0
             cohort = work.analysis.save_cohort({"source": "manual", "account_id": key,
                 "name": "合成術前清單", "mrns": "\n".join(ACTIVITY_MRNS)})
             for target in [{"mrn": mrn} for mrn in ACTIVITY_MRNS] + [{}]:

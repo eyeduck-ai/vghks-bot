@@ -111,6 +111,24 @@ class GlaucomaQueueTests(unittest.TestCase):
     def reports(self):
         return [report for day in handle(self.work, "read", self.scope)["dates"] for report in day["reports"]]
 
+    def test_background_handoff_downloads_all_members_without_opening_a_patient(self):
+        self.group(f"{MRN} {OTHER}")
+        result = self.work.review.handoff({"source_module": "cataract", "source_cohort_id": self.scope["cohort_id"],
+                                           "module": "glaucoma", "mrns": [MRN, OTHER]})
+        scope = {"cohort_id": result["cohort"]["id"]}
+        self.queue.handle({**scope, "action": "pause"})
+        request = {**scope, "action": "start", "background": True}
+        self.assertEqual(self.queue.handle(request)["state"], "paused")
+        self.assertFalse(self.calls("orders"))
+        self.queue.handle({**scope, "action": "resume"})
+        self.finish()
+        self.assertTrue(self.queue.status(scope)["ready"])
+        self.assertEqual({row[0] for row in self.calls("image")}, {MRN, OTHER})
+        before = list(EyeSDK.calls)
+        self.queue.handle(request)
+        self.finish()
+        self.assertEqual(EyeSDK.calls, before)
+
     @requires_node
     def test_overnight_patient_selection_and_manual_range_controls(self):
         run_node_ui("glaucoma_intake_ui.js", timeout=10)
