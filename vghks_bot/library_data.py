@@ -229,6 +229,8 @@ class LibraryData:
                 sources = biometry_sources(preview["requested_categories"], categories)
                 self.app.analysis.biometry.invalidate(mrns=selected, sources=sources)
                 if "analysis" in categories:
+                    if hasattr(self.app, "glaucoma_capture"):
+                        self.app.glaucoma_capture.invalidate(mrns=selected)
                     purge_sources(db, mrns=selected)
                     if db.execute("SELECT 1 FROM sqlite_master WHERE name='surgery_drafts'").fetchone():
                         db.execute("DELETE FROM surgery_drafts WHERE json_extract(payload,'$.fields.mrn') "

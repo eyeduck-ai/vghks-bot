@@ -10,13 +10,14 @@ import threading
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
-from time import monotonic
+from time import monotonic, time
 
 from . import biometry
 from .analysis_store import identifier
 from .scanner import Cancelled, safe_failure
 
 ACTIVE = {"queued", "running"}
+BACKGROUND_SECONDS = 5 * 60
 REVIEW_FIELD = re.compile(
     r"(?:eyes\.(?:OD|OS)\.(?:al|acd|lt|cct|wtw|pupil|mean_k|corneal_astigmatism(?:_axis)?|"
     r"(?:k[12]|tk[12])\.(?:power|axis))|iol_calculations\.[0-9]+\."
@@ -64,6 +65,10 @@ class _Extraction:
     submitted: float = field(default_factory=monotonic)
     finished: float | None = None
 
+    def progress(self, finished_at=0):
+        return {"id": self.id, "state": self.state, "done": self.processed,
+                "total": len(self.documents), "finished_at": finished_at}
+
     def snapshot(self):
         # Include time in the queue. Reopening the dialog keeps the original clock.
         end = self.finished if self.finished is not None else monotonic()
@@ -80,8 +85,24 @@ class CataractBiometry:
         self.lock = threading.Lock()
         self.pending = deque()
         self.latest = {}
+        self.recent = deque(maxlen=20)
         self.worker = None
         self.closed = False
+
+    def background(self):
+        """Read only in-memory counters. Never load documents or review drafts for the shell."""
+        with self.lock:
+            now = time()
+            active = [job.progress() for job in self.latest.values()
+                      if job.state in ACTIVE and not job.cancel.is_set()]
+            return active + [row.copy() for _, row in self.recent
+                             if 0 <= now - row["finished_at"] <= BACKGROUND_SECONDS]
+
+    def _finish(self, job):
+        # Keep the notice even if another extraction replaces this scope before the next poll.
+        job.finished = monotonic()
+        if not job.cancel.is_set():
+            self.recent.append((job.scope, job.progress(time())))
 
     def _scope(self, values):
         cohort = identifier(values.get("cohort_id"))
@@ -358,7 +379,7 @@ class CataractBiometry:
                 if failures or partial:
                     job.message = f"{failures + partial} 份 PDF 擷取未完成，請查看擷取結果與原因。"
                 job.result = {"schema_version": 1, "source": source, "category": job.category, "documents": rows}
-                job.finished = monotonic()
+                self._finish(job)
 
     def _work(self):
         while True:
@@ -374,19 +395,23 @@ class CataractBiometry:
                 with self.lock:
                     job.state = "failed"
                     job.message = "擷取工作發生錯誤，請重新執行。"
-                    job.finished = monotonic()
+                    self._finish(job)
             with self.lock:
                 if job.cancel.is_set():
                     job.state = "cancelled"
                     job.finished = monotonic()
 
     def _invalidate(self, *, mrns=None, sources=None, cohort=None):
-        for key, job in list(self.latest.items()):
+        def matches(key):
             cohort_id, mrn, source = key
-            if (mrns is None or mrn in mrns) and (sources is None or source in sources) and (
-                    cohort is None or cohort_id == cohort):
+            return ((mrns is None or mrn in mrns) and (sources is None or source in sources)
+                    and (cohort is None or cohort_id == cohort))
+
+        for key, job in list(self.latest.items()):
+            if matches(key):
                 job.cancel.set()
                 del self.latest[key]
+        self.recent = deque(((key, row) for key, row in self.recent if not matches(key)), maxlen=self.recent.maxlen)
         self.pending = deque(job for job in self.pending if not job.cancel.is_set())
 
     def invalidate(self, *, mrns=None, sources=None, cohort=None):

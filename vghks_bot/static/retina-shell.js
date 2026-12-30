@@ -310,16 +310,16 @@
     }
   }
   function renderCapture(state) {
-    const current = state && canCapture() && state.mrn === picker.value;
+    const current = state && !capturePaused && canCapture() && state.mrn === picker.value;
     capturing = !!(current && state.active);
     capturePanel.hidden = !capturing;
     showElapsed(capturePanel,capturing && state);
     if (capturing) {
       const progress = capturePanel.querySelector("progress");
       // count is the page being processed. Never show 100% before it completes.
-      capturePanel.querySelector("span").textContent = state.total ?
+      capturePanel.querySelector("span").textContent = state.queued ? "等待擷取…" : state.count && state.total ?
         "擷取中 · 第 "+state.count+" / "+state.total+" 張" : "準備擷取…";
-      if (state.total) {progress.max=state.total; progress.value=state.count-1;}
+      if (state.total) {progress.max=state.total; progress.value=Math.max(0,state.count-1);}
       else progress.removeAttribute("value");
     }
     if (!current || state.revision === captureRevision) return;
@@ -328,18 +328,22 @@
     reloadCurrent();
   }
   function captureSelection(manual = false) {
-    if (!captureReady || !canCapture() || !manual && (capturePaused || queue?.paused || !data.capture_key)) return;
-    const mrn = picker.value, key = mrn + "/" + data.capture_key;
-    if (!manual && key === captureKey) return;
-    captureKey = key;
+    if (!captureReady || !canCapture() || !manual && (capturePaused || queue?.paused)) return;
+    // Register even before the first image arrives. The server follows later
+    // publications without requiring this frame to remain open or polling.
+    const mrn = picker.value;
+    if (!manual && mrn === captureKey) return;
+    captureKey = mrn;
     capturePaused = false;
     return schedule(async () => {
-      if (!canCapture() || key !== captureKey || mrn !== picker.value || capturePaused) return;
+      if (!canCapture() || mrn !== captureKey || mrn !== picker.value || capturePaused) return;
       startingCapture = true;
       try {
         const state = await api("capture",{mrn,manual});
-        if (key !== captureKey || mrn !== picker.value || capturePaused) return;
-        captureRevision = state.revision;
+        if (state.active && window.parent !== window)
+          window.parent.postMessage({type:"bot:capture-started",account},location.origin);
+        if (mrn !== captureKey || mrn !== picker.value || capturePaused) return;
+        if (state.active) captureRevision = state.revision;
         renderCapture(state);
       } finally {startingCapture = false;}
     });
@@ -348,7 +352,8 @@
     captureKey = "";
     if (!capturing && !startingCapture) return;
     renderCapture(null);
-    return schedule(() => api("capture_stop"));
+    const mrn = picker.value;
+    return schedule(() => api("capture_stop",{mrn}));
   }
   captureStop.onclick = () => {
     capturePaused = true;
@@ -379,7 +384,9 @@
     if (keep && deferReload()) return;
     const ticket = ++version, mrn = picker.value;
     if (!keep) {
-      stopCapture();
+      captureKey = "";
+      captureRevision = 0;
+      renderCapture(null);
       capturePaused = false;
       pendingReload = false;
       timeline?.destroy();
@@ -576,9 +583,9 @@
   }
   function poll() {
     return schedule(async () => {
-      if (!pendingStart) return applyStatus(await api("status",{cursor:queue?.cursor||""}));
+      if (!pendingStart) return applyStatus(await api("status",{cursor:queue?.cursor||"",mrn:picker.value}));
       try {
-        const state = await api("status");
+        const state = await api("status",{mrn:picker.value});
         if (state.active && state.kind !== "queue") return applyStatus(state);
         if (busyMrn) await applyStatus(state);
         pendingStart = false;

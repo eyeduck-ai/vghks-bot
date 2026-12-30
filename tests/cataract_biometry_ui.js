@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {surface, tick, deferred} = require("./review_ui.js");
 
 function setup(request, options = {}) {
-  const ui = surface(), timers = new Map(), editors = [], previews = [];
+  const ui = surface(), timers = new Map(), editors = [], previews = [], messages = [];
   const prototype = Object.getPrototypeOf(ui.node("select"));
   const append = prototype.append;
   prototype.append = function (...nodes) {
@@ -15,6 +15,8 @@ function setup(request, options = {}) {
   ui.context.document.body = ui.$("#body");
   let sequence = 0, workspace;
   Object.assign(ui.context, {
+    embedded: true, embeddedAccount: "test-account", location: {origin: "http://localhost"},
+    parent: {postMessage(data, origin) { messages.push([structuredClone(data), origin]); }},
     el(tag, text, className) {
       const node = ui.node(tag, text, className);
       if (tag === "select") node.value = "selected";
@@ -56,7 +58,7 @@ function setup(request, options = {}) {
   const findButton = label => [...control.element.querySelectorAll("button"), ...(workspace?.querySelectorAll("button") || [])]
     .find(node => node.textContent === label);
   const switchMode = async value => {workspace.querySelector("select").value = value; await workspace.querySelector("select").emit("change");};
-  return {control, editors, previews, get workspace() {return workspace;}, findButton, switchMode, ui, timers,
+  return {control, editors, previews, messages, get workspace() {return workspace;}, findButton, switchMode, ui, timers,
     async poll() {
       const pending = [...timers.values()];
       timers.clear();
@@ -66,6 +68,7 @@ function setup(request, options = {}) {
 
 const click = async node => { assert.ok(node); await node.emit("click"); await tick(); };
 const ready = {state: "idle"};
+const startedMessage = [{type: "bot:capture-started", account: "test-account"}, "http://localhost"];
 const docs = [{id: "order-1", digest: "a".repeat(64), date: "2026-01-10", label: "DBR · 檔案 1"},
   {id: "order-2", digest: "b".repeat(64), date: "2026-02-10", label: "DBR · 檔案 2"}];
 const exported = {schema_version: 1, source: "orders", category: "iol", documents: [docs[0], {...docs[1], pages: [2, 3]}]};
@@ -103,6 +106,7 @@ async function orderSelections() {
     {id: docs[1].id, digest: docs[1].digest, pages: [2, 3]}]);
   await s.poll();
   assert.equal(calls.at(-1).job_id, "job-1");
+  assert.deepEqual(s.messages, [startedMessage]);
   assert.equal(s.workspace.querySelector(".cataract-biometry-selection").hidden, true, "completed results take priority");
   assert.equal(s.workspace.querySelector("textarea"), null, "raw JSON must not be shown");
   await tick();
@@ -155,6 +159,7 @@ async function scanScopeAndReset() {
   assert.equal(s.workspace.parentElement, null);
   assert.equal(s.editors.length, 0);
   assert.equal(s.timers.size, 0);
+  assert.deepEqual(s.messages, []);
 }
 
 async function retryWithoutInvalidatedJobId() {
@@ -279,6 +284,7 @@ async function inlineSinglePdf() {
   submission.resolve({job_id: "latest-job", view: "inline", state: "running"});
   assert.equal(await started, true);
   await s.poll();
+  assert.deepEqual(s.messages, [startedMessage]);
   assert.equal(state.at(-1).busy, false);
   assert.equal(state.at(-1).hasResult, true);
   assert.equal(state.at(-1).origin, "inline");
@@ -292,6 +298,18 @@ async function inlineSinglePdf() {
   const emitted = state.length;
   s.control.clear();
   assert.equal(state.length, emitted);
+}
+
+async function standaloneAndRejectedStarts() {
+  const s = setup(async () => {
+    if (s.ui.context.embedded) throw Error("擷取佇列已滿");
+    return {job_id: "standalone", state: "queued", total: 1, processed: 0};
+  });
+  s.control.setDocuments(docs);
+  assert.equal(await s.control.startDocument(docs[0]), false);
+  s.ui.context.embedded = false;
+  assert.equal(await s.control.startDocument(docs[0]), true);
+  assert.deepEqual(s.messages, []);
 }
 
 async function singleDocumentDialog() {
@@ -490,6 +508,7 @@ async function staleReviewConflict() {
   await retryWithoutInvalidatedJobId();
   await scanIdentityAndPolling();
   await inlineSinglePdf();
+  await standaloneAndRejectedStarts();
   await singleDocumentDialog();
   await persistentDocumentDraft();
   await distinctBatchDraftsAndDelayedSource();

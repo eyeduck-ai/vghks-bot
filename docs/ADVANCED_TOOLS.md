@@ -114,7 +114,9 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 青光眼與白內障共用 `cataract_queue.EyeAnalysisQueue` 的排程、暫停和續跑。各子類別定義工具名稱、日期和完成條件，在同一帳號排程器內逐人派送。青光眼另存 `glaucoma-coverage` 描述下載範圍與缺漏，切換清單仍能讀取近期的部分結果。狀態輪詢只讀索引及修訂摘要，選人後才載入該人病程。
 
-**已下載影像的數據擷取**　主程式 OCR 版先顯示當前病人的本機資料，再處理未辨識的附件。IVI 由 `RetinaCapture` 合併同帳號的新圖通知，切換或停止會撤銷待辦，寫入前重驗病人。青光眼由 `GlaucomaCapture` 逐份呼叫帳號範圍的 `extract`，暫停後不派下一份，切換時捨棄舊回應。兩者共用 `ImageAnalysis`、本機模型和 `ClinicalImageViewer` 的左右核對模式。辨識不向院內發出新請求。進度依已處理的附件計數，使用 `ClinicalUI.elapsed` 顯示耗時，結束或切換時釋放計時器。
+**已下載影像的數據擷取**　主程式 OCR 版顯示本機資料後，向帳號工作區登記已開啟的清單與病人。即使尚無附件也能登記。IVI 的 `RetinaCapture` 和青光眼的 `GlaucomaCapture` 各以單一背景執行緒處理該帳號的待辦。下載寫入後再通知，合併同一病人的更新，沿用同版結果。兩者共用 `ImageAnalysis`、本機模型和 `ClinicalImageViewer` 的左右核對模式。辨識不向院內發出新請求。
+
+換人、離開工具或切換帳號時，只清理畫面計時器和過期回應。保留已排工作與後續新圖通知，寫入前重驗授權及來源。暫停批次會暫停該批自動辨識。登出、撤銷成員或清除相關資料時取消對應待辦。主程式從既有狀態查詢取得各工具的記憶體計數和近期通知，包含白內障手動開始的 PDF 擷取。其他已開啟的帳號只合併為匿名狀態，不夾帶工具、病人、來源、錯誤內容或可操作的識別碼。
 
 **IVI 九區厚度**　`retina_vision.py` 以版型、眼別及印刷文字定位，核對表格與圖中同區讀值，鼻顳側隨眼別鏡像。中央與八區獨立採信。人工值依影像、單眼與欄位覆寫，不改原始候選。`RetinaTrend.reading` 共用眼別、單位及數值檢查，趨勢圖的分區勾選只影響顯示及輸出時的初始圖表，不裁掉入選影像的厚度。
 
@@ -146,6 +148,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 同日追加、重開、跨日及手動更新 | 完成者無重複批次讀取，未完成或未涵蓋的範圍仍可補查。單人更新不重啟全批。 | `test_cataract_queue.py`、`test_glaucoma_queue.py`、`test_retina_queue.py`、`test_review_incremental.py` |
 | 病歷檢閱與進階工具雙向轉送，間隔超過 60 秒 | 已驗證的完整歷史 SOAP 與單次數值各新增 **0 次**院內讀取。允許身分及近期索引查詢。 | `test_retina_shared.py`、`test_order_index_reuse.py` |
 | 同資源多讀者、跨日補執行、照片更版 | 相同範圍可重用，不同帳號互不混用。缺一張只補該張，下載中斷仍保留可讀照片。 | `test_resource_policy.py`、`test_retina_projection.py` |
+| 本機辨識中切換病人、工具或帳號 | 先前開啟的病人接續處理新圖，未開啟者不加入。窄螢幕可見進度與通知，取消不誤報完成。 | `test_capture_status.py`、`test_retina_capture.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py` |
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |

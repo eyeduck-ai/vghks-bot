@@ -43,7 +43,12 @@ window.UtilityDock = (() => {
     // On the patient list, task status and shortcuts share one sticky surface.
     // Normal flow keeps them apart even when actions wrap or progress expands.
     const collection = document.querySelectorAll("#patientsPage .collection-bar")[0];
-    return collection?.getClientRects().length ? collection : document.body;
+    if (!collection?.getClientRects().length) return document.body;
+    // On narrow screens the collection actions scroll with the list. Keep
+    // a time-limited capture notice in view even at the top of the page.
+    const capture = slots.get("capture")?.node;
+    if (capture && !capture.hidden && getComputedStyle(collection).position === "static") return document.body;
+    return collection;
   }
   function reserve() {
     if (!dock || !previousHost) return;

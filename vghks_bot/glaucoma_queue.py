@@ -24,7 +24,10 @@ class GlaucomaQueue(EyeAnalysisQueue):
 
     def handle(self, values):
         if values.get("action") != "refresh":
-            return super().handle(values)
+            result = super().handle(values)
+            if values.get("action") in ("pause", "resume"):
+                self.app.glaucoma_capture.batch_pause(values["cohort_id"], result["state"] == "paused")
+            return result
         if not self.online():
             raise ValueError("請先登入可編輯的帳號。")
         # A one-patient manual update is a normal account job and does not
@@ -51,6 +54,9 @@ class GlaucomaQueue(EyeAnalysisQueue):
         queue = self.snapshot(cohort_id)
         store = self.analysis.store
         period = self.period()
+        # Read the worker state before the DB snapshot. If it has finished,
+        # this snapshot must include its final write even when offline.
+        captures = self.app.glaucoma_capture.states(cohort_id)
         with store.library.read_snapshot() as db:
             cohort = store.document("analysis_cohorts", cohort_id)
             members = {member["mrn"]: member for member in cohort["members"]
@@ -107,6 +113,7 @@ class GlaucomaQueue(EyeAnalysisQueue):
                 elif mrn in pending:
                     status = "paused" if queue["state"] == "paused" else "queued"
                 rows.append({**{key: member.get(key, "") for key in ("mrn", "name", "age", "birthday", "sex")},
+                             "capture": captures.get(mrn, "idle"),
                              "ready": ready and mrn not in active,
                              "attempted": cleared or ready or (covered and fresh(saved, CACHE.today_seconds)),
                              "cache_cleared": cleared, "active_run_id": active.get(mrn, ""),

@@ -598,6 +598,9 @@ window.CataractBiometry = (() => {
         const next = await send({action: "start", ...range(), ...values});
         if (revision === requestRevision && attached()) {
           acceptJob(next);
+          if (embedded && account === embeddedAccount && next.job_id) {
+            parent.postMessage({type: "bot:capture-started", account: embeddedAccount}, location.origin);
+          }
           return true;
         }
       } catch (failure) {

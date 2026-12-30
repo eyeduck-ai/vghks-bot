@@ -234,6 +234,7 @@ class RetinaQueue:
         for batch in self.batches.values():
             if batch.next_mrn():
                 batch.paused, batch.reason = True, reason
+                self.work.capture.stop(batch.cohort, pause=True)
                 # Even a disk-full error must stop the worker.
                 with suppress(OSError, sqlite3.Error):
                     self._save(batch)
@@ -336,7 +337,7 @@ class RetinaQueue:
                         item.period = (dates["start"], dates["end"])
             if command == "pause":
                 batch.paused, batch.reason = True, "已暫停，可繼續未完成的病人。"
-                work.capture.stop(cohort)
+                work.capture.stop(cohort, pause=True)
                 # Do not revoke the account token. Let the in-flight resource
                 # reach the shared cache, then stop before sending another.
                 if work.live and work.state.get("cohort") == cohort:
@@ -344,6 +345,7 @@ class RetinaQueue:
             else:
                 if command == "resume":
                     batch.paused, batch.reason = False, ""
+                    work.capture.resume(cohort)
                 if command == "refresh":
                     item = batch.items[mrn]
                     if item.state in {"pending", "running"}:
@@ -497,6 +499,7 @@ class RetinaQueue:
                 if (batch and not work.cancel.is_set() and work.online()
                         and work.live and not work.live.stopping.is_set()):
                     batch.paused, batch.reason = True, "工作階段或資料已變更，請繼續以重新核對。"
+                    work.capture.stop(batch.cohort, pause=True)
         except Exception:
             message = "下載中斷，請檢查院內連線與本機儲存空間後繼續。"
             with work.lock:

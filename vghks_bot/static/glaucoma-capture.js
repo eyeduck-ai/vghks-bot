@@ -29,60 +29,48 @@ window.GlaucomaCapture = (() => {
     node.type = "button"; node.onclick = run;
     return node;
   }
-  function create({api,trigger,status,current,render,open,reloadOnClose}) {
-    let session, busy, paused = false, reviewing, clock;
+  function create({api,trigger,status,current,render,open,reloadOnClose,scheduled}) {
+    let session, paused = false, reviewing, clock;
     const live = s => s && s === session && current(s.course);
+    const active = s => !paused && ["queued","running"].includes(s?.work.state);
     function update() {
       const s = session;
       trigger.hidden = status.hidden = !s?.items.length;
-      if (clock && (trigger.hidden || !s.active || paused)) {
+      const pending = s?.items.filter(missing) || [];
+      const running = active(s) && pending.length;
+      if (clock && !running) {
         clock.dispose();
         clock = null;
       }
       if (trigger.hidden) {status.replaceChildren(); return;}
-      const pending = s.items.filter(missing);
-      const count = s.items.length - pending.length;
-      const failures = s.items.filter(({key})=>s.failed.has(key)).length;
-      const running = s.active && !paused;
-      status.textContent = (running ? "擷取中 " : s.active || s.view.capturePaused ? "已暫停 " : "已處理 ")+
-        count+" / "+s.items.length+(failures ? " · "+failures+" 份未完成" : "");
-      if (pending.length > failures) status.append(" · 待處理 "+(pending.length-failures)+" 份");
-      if (s.error) status.textContent += " · "+s.error;
+      const count = s.items.length - pending.length, held = paused || s.work.state==="paused";
+      status.textContent = (running ? "擷取中 " : held && pending.length ? "已暫停 " : "已處理 ")+count+" / "+s.items.length;
+      if (pending.length) status.append(" · 待處理 "+pending.length+" 份");
+      if (s.work.state==="failed") status.append(" · 本機擷取未完成，可重試");
       if (running) {
         clock ??= ClinicalUI.elapsed();
         status.append(" · 已用 ",clock);
       }
       trigger.textContent = running ? "暫停擷取" : s.course.ocr?.enabled && pending.length ?
-        (s.view.capturePaused ? "繼續擷取" : "數據擷取") : "核對數據";
-      trigger.disabled = paused && !!pending.length;
+        (held ? "繼續擷取" : "數據擷取") : "核對數據";
+      trigger.disabled = s.work.posting || paused && !!pending.length;
     }
-    async function advance() {
+    async function submit(command) {
       const s = session;
-      if (!live(s) || !s.active || paused || busy) return;
-      const task = s.items.find(item=>!s.failed.has(item.key) && missing(item));
-      if (!task) {s.active = false; update(); return;}
-      busy = task;
-      const {report,file,key} = task;
+      if (!live(s) || s.work.posting) return;
+      const work = s.work;
+      work.posting = true;
+      if (command !== "pause") work.state = "queued";
       update();
-      reviewing?.refresh(key);
       try {
-        const response = await api("extract",{mrn:s.course.mrn,report_id:report.id,id:file.digest});
-        if (!live(s)) return;
-        file.capture = response.capture;
-        if (missing(task)) s.failed.add(key);
-        render();
-      } catch (error) {
-        // A denied or disconnected session must not fan out to the remaining files.
-        if (live(s)) {
-          s.failed.add(key);
-          s.error = error.message || "無法擷取本機附件。";
-          s.active = false;
-          s.view.capturePaused = true;
-        }
+        const response = await api("capture",{mrn:s.course.mrn,command});
+        work.state = response.state;
+        if (session?.work===work && live(session)) scheduled?.();
+      } catch (_) {
+        work.state = "failed";
       } finally {
-        busy = null;
-        if (live(s)) {update(); reviewing?.refresh(key);}
-        advance();
+        work.posting = false;
+        if (session?.work===work && live(session)) update();
       }
     }
     function attach(course,view) {
@@ -96,33 +84,43 @@ window.GlaucomaCapture = (() => {
               (course.ocr?.enabled || file.capture)) items.push({report,file,key:keyFor(report,file)});
         }
         const prior = previous?.view === view ? previous : null;
-        const active = !!(course.ocr?.enabled && !view.capturePaused && (course.ocr.auto || prior?.active));
-        session = {course,view,items,active,failed:prior?.failed || new Set()};
+        session = {course,view,items,work:prior?.work || {state:"idle",posting:false}};
+        // Register even before the first image is available. The account worker
+        // watches later publications and survives patient and frame changes.
+        if (!prior && course.ocr?.enabled && course.ocr.auto) void submit("select");
       }
       update();
-      advance();
     }
     trigger.onclick = () => {
       const s = session;
       if (!live(s) || !s.items.length) return;
       const next = s.items.find(missing);
       if (!s.course.ocr?.enabled || !next) {
-        // A study can have many unrelated OCT pages before its first labelled table.
         const target = s.items.find(({file})=>file.capture?.metrics?.some(m=>!m.verified)) ||
           s.items.find(({file})=>file.capture?.metrics?.length) || s.items[0];
         const values = target.file.capture?.metrics || [];
         return open(target.report,target.file,values.find(m=>!m.verified) || values[0]);
       }
-      s.view.capturePaused = s.active;
-      s.active = !s.active;
-      if (s.active) {s.failed.clear(); s.error="";}
-      update();
-      advance();
+      void submit(active(s) ? "pause" : "resume");
     };
-    function pause(value) {
+    function pause(value,state) {
+      const running = active(session);
       paused = value;
+      if (session && state && !session.work.posting) session.work.state = state;
+      if (running !== active(session)) reviewing?.refresh();
       update();
-      advance();
+    }
+    function sync(course) {
+      const s = session;
+      if (!live(s) || s.course.mrn!==course.mrn) return;
+      const files = new Map();
+      for (const day of course.dates) for (const report of day.reports)
+        for (const file of report.images) if (file.capture) files.set(keyFor(report,file),file.capture);
+      for (const task of s.items) if (missing(task) && files.has(task.key) && !s.view.captureDrafts?.has(task.key)) {
+        task.file.capture = files.get(task.key);
+        reviewing?.refresh(task.key);
+      }
+      update();
     }
     function review(dialog,report,file,metric,asset) {
       const s = session;
@@ -131,12 +129,12 @@ window.GlaucomaCapture = (() => {
       if (first<0) return;
       const editor = reviewDialog({dialog,items:s.items,first,metric,asset,api,course:s.course,reloadOnClose,
         drafts:s.view.captureDrafts ??= new Map(), valid:()=>live(s) && dialog.open,
-        waiting:task=>busy===task || (s.active && !paused && missing(task) && !s.failed.has(task.key)),
+        waiting:task=>active(s) && missing(task),
         changed:()=>{render(); update();}});
       reviewing = editor;
       return {...editor,dispose() {reviewing = null; editor.dispose();}};
     }
-    return {attach,pause,review,eligible:(report,file)=>eligible(report,file) &&
+    return {attach,pause,review,sync,eligible:(report,file)=>eligible(report,file) &&
       !!(session?.course.ocr?.enabled || file.capture)};
   }
 
@@ -315,7 +313,7 @@ window.GlaucomaCapture = (() => {
       }
     });
     return {locked:()=>saving,discard:()=>{},dispose() {request?.abort(); viewer.dispose();},
-      refresh(key) {if (valid() && task.key===key && !saving) draw();}};
+      refresh(key) {if (valid() && !saving && (key ? task.key===key : missing(task))) draw();}};
   }
   return {create};
 })();

@@ -734,6 +734,8 @@ class PatientCollector:
                 partial = {**row, **metadata, "status": "partial", "obsolete_through": boundary}
                 self.store.save_step(self.mrn, "collected-order:" + key, "order", partial,
                                      self.settings.username, version=False)
+                if glaucoma and partial.get("assets"):
+                    self.review.app.glaucoma_capture.updated(self.mrn)
 
             if previous and not cached and not reviewed and classify_order_execution(order.get("status", "")) != "NOT_EXECUTED":
                 preview({"assets": list(previous.values()), "retained_assets": list(previous),
@@ -755,6 +757,8 @@ class PatientCollector:
                 value["assets"].extend(previous[sha] for sha in value["retained_assets"])
             value.update(metadata)
             self.store.save_step(self.mrn, "collected-order:" + key, "order", value, self.settings.username)
+            if glaucoma and value.get("assets"):
+                self.review.app.glaucoma_capture.updated(self.mrn)
 
     def latest_eye_soap(self, visits):
         """Save the newest readable eye SOAP without changing a review task or its tags."""

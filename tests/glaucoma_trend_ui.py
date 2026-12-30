@@ -274,11 +274,11 @@ def verify_metrics(page):
 
 
 def verify_capture_queue(page):
-    """Drop superseded work and respect the selected patient's pause and access state."""
+    """The server owns prior selections. The active tool follows only its own progress."""
     page.add_script_tag(path=STATIC / "clinical-ui.js")
     page.add_script_tag(path=STATIC / "glaucoma-capture.js")
     page.evaluate("""() => {
-      const make = (mrn,enabled=true)=>({mrn,ocr:{enabled,auto:enabled,editable:enabled},dates:[{reports:[
+      window.make = (mrn,enabled=true)=>({mrn,ocr:{enabled,auto:enabled,editable:enabled},dates:[{reports:[
         {kind:'vf',id:'vf',images:['a','b'].map(digest=>({digest,mime:'image/jpeg'}))},
         {kind:'oct',id:'oct',images:[{digest:'c',mime:'application/pdf',capture:{stale:true}}]},
         {kind:'oct',id:'prior',images:[{digest:'d',mime:'image/jpeg',capture:{status:'ok',
@@ -289,42 +289,52 @@ def verify_capture_queue(page):
       status.id="status";
       document.body.append(trigger,status);
       window.calls=[];
-      window.published=[];
+      window.notices=0;
       const session=window.capture=GlaucomaCapture.create({trigger,status,current:()=>true,
         open:(_report,file,m)=>{window.chosen=[file.digest,m.name];},
+        scheduled:()=>notices++,
         api:async (op,values)=>{
-          calls.push([op,values.mrn,values.id]);
-          await new Promise(resolve=>{window.release=resolve;});
-          return {capture:{status:'ok'}};
-        },render:()=>published.push(calls.at(-1).slice(1))});
-      session.attach(make('first'),{});
+          calls.push([op,values.mrn,values.command]);
+          if(values.mrn==="first") await new Promise(resolve=>{window.release=resolve;});
+          return {state:values.command==="pause"?"paused":"queued"};
+        }});
+      session.attach({...make('first'),dates:[]},{});
       session.attach(null);
-      session.attach(make('second'),{capturePaused:true});
-      window.readOnly=()=>session.attach(make('readonly',false),{});
+      window.view={};
+      session.attach(make('second'),view);
       window.start=()=>trigger.click();
       release();
     }""")
-    assert page.evaluate("calls") == [["extract", "first", "a"]]
-    assert page.evaluate("published") == []
+    assert page.evaluate("calls") == [["capture", "first", "select"], ["capture", "second", "select"]]
+    assert page.evaluate("notices") == 1
     clock = page.locator("#status .clinical-loading-elapsed")
-    expect(clock).to_have_count(0)
-    page.evaluate("start()")
     expect(page.locator("#status")).to_contain_text("待處理 3 份")
     expect(clock).to_have_count(1)
     expect(clock).not_to_have_text("0 秒")
-    page.evaluate("start(); release()")
+    page.evaluate("start()")
     expect(clock).to_have_count(0)
-    assert page.evaluate("calls.at(-1)") == ["extract", "second", "a"]
-    assert page.evaluate("published") == [["second", "a"]]
-    page.evaluate("start(); release()")
-    expect(page.locator("#status")).to_contain_text("待處理 1 份")
+    assert page.evaluate("calls.at(-1)") == ["capture", "second", "pause"]
+    page.evaluate("capture.attach(make('second'),view); start()")
     expect(clock).to_have_count(1)
-    assert page.evaluate("calls.at(-1)") == ["extract", "second", "c"]
-    page.evaluate("release()")
+    assert page.evaluate("calls.at(-1)") == ["capture", "second", "resume"]
+    page.evaluate("""() => {
+      const result=make('second');
+      for(const report of result.dates[0].reports.slice(0,2))
+        for(const file of report.images) file.capture={status:'unknown'};
+      capture.sync({...result,mrn:'first'});
+    }""")
+    expect(page.locator("#status")).to_contain_text("待處理 3 份")
+    page.evaluate("""() => {
+      const result=make('second');
+      for(const report of result.dates[0].reports.slice(0,2))
+        for(const file of report.images) file.capture={status:'unknown'};
+      capture.pause(false,"idle");
+      capture.attach(result,view);
+    }""")
     expect(clock).to_have_count(0)
-    assert page.evaluate("published") == [["second", "a"], ["second", "b"], ["second", "c"]]
+    expect(page.locator("#status")).to_contain_text("4 / 4")
     assert page.evaluate("start(); chosen") == ["d", "RNFL"]
-    assert page.evaluate("chosen=null; readOnly(); start(); chosen") == ["d", "RNFL"]
+    assert page.evaluate("chosen=null; capture.attach(make('readonly',false),{}); start(); chosen") == ["d", "RNFL"]
     assert page.evaluate("calls.length") == 4
 
 

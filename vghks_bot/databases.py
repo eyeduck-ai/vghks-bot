@@ -249,7 +249,10 @@ class DatabaseManager:
             return
         for work in self.current.workspaces.values():
             if (not work.idle.is_set() or work.review.foreground or work.analysis.sheet_busy
-                    or work.retina.busy()):
+                    or work.retina.busy()
+                    or any(job["state"] in {"queued", "running"}
+                           for source in (work.glaucoma_capture, work.analysis.biometry)
+                           for job in source.background())):
                 raise ValueError("請先暫停所有帳號的任務，並等待目前查詢完成，再操作資料庫。")
 
     def entry(self, key):

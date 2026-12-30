@@ -24,3 +24,21 @@ dialog:modal,dialog::backdrop{overscroll-behavior:contain}dialog::backdrop{overf
 @media(max-width:780px){.utility-dock{right:8px;bottom:max(8px,env(safe-area-inset-bottom));width:min(330px,calc(100vw - 16px));gap:5px}}
 @media(max-width:520px){.utility-dock.utility-dock-modal{padding:5px 8px;gap:5px}.utility-dock-modal>.floating-job-progress{flex:1 1 150px}.utility-dock-modal .floating-job-progress:not(.minimized){max-height:min(22dvh,180px)}.utility-dock-modal .compare-tray-group .compare-tray{padding:4px 8px;font-size:12px}.utility-dock-modal .compare-clear{width:30px;min-width:30px}}
 @media(prefers-reduced-motion:reduce){.clinical-loading-icon{animation:none!important}}
+.utility-dock .capture-progress{flex:1 1 232px;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;color:var(--ui-ink);background:var(--ui-surface);border:1px solid var(--ui-border);border-radius:10px;box-shadow:0 4px 18px #172b431c;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
+.utility-dock .capture-progress [hidden],.utility-dock .capture-progress[hidden]{display:none}
+.utility-dock-modal .capture-progress,.utility-dock-inline .capture-progress{max-width:420px;box-shadow:none}
+.capture-progress .capture-toggle,.capture-progress .capture-dismiss{display:flex;align-items:center;gap:10px;min-width:0;min-height:32px;height:auto;padding:6px 12px;margin:0;background:transparent;color:var(--ui-accent);border:0;box-shadow:none;font:inherit;cursor:pointer}
+.capture-progress .capture-toggle{width:100%;justify-content:space-between}
+.capture-progress .capture-toggle:hover,.capture-progress .capture-dismiss:hover{background:var(--ui-subtle)}
+.capture-progress .capture-toggle:focus-visible,.capture-progress .capture-dismiss:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-3px}
+.capture-toggle::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 2px 3px 0}
+.capture-toggle[aria-expanded=true]::after{transform:rotate(225deg);margin:3px 2px 0 0}
+.capture-progress .capture-label{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left}
+.capture-progress .capture-count{margin-left:auto;font-size:12px;color:var(--ui-muted);white-space:nowrap}
+.capture-progress .capture-meter{display:block;width:100%;height:4px;accent-color:var(--ui-focus);margin:0;border:0}
+.capture-progress .capture-details{display:grid;gap:3px;padding:8px 12px;max-height:20dvh;overflow:auto}
+.capture-progress .capture-line{display:flex;justify-content:space-between;gap:4px}
+.capture-progress .capture-details small{font-size:12px;color:var(--ui-muted)}
+.capture-progress .capture-notice{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--ui-accent-soft);padding-left:12px;color:var(--ui-accent);font-weight:600}
+.capture-progress .capture-notice[data-issue=true]{background:var(--ui-danger-soft);color:var(--ui-danger)}
+.capture-progress .capture-dismiss{font-size:18px;line-height:1;color:inherit}

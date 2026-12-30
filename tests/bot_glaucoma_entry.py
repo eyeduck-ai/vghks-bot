@@ -488,7 +488,7 @@ def check_events(find, screenshot):
 def browser_test(preview):
     from playwright.sync_api import expect, sync_playwright
 
-    origin, token, readonly = json.load(sys.stdin)
+    origin, token, readonly, release = json.load(sys.stdin)
     assert urlsplit(origin).hostname == "127.0.0.1"
     errors = []
     with sync_playwright() as client:
@@ -501,7 +501,7 @@ def browser_test(preview):
                 if req.resource_type in ("script", "fetch") and req.failure != "net::ERR_ABORTED" else None)
         if readonly:
             page.on("request", lambda req: errors.append("unexpected write in read-only mode")
-                    if req.url.endswith(("/glaucoma/queue", "/glaucoma/extract", "/glaucoma/verify")) else None)
+                    if req.url.endswith(("/glaucoma/queue", "/glaucoma/capture", "/glaucoma/extract", "/glaucoma/verify")) else None)
         page.on("response", lambda res: errors.append((res.status, urlsplit(res.url).path)) if res.status >= 400 else None)
         frame = page.frame_locator("#moduleFrame")
         find = frame.locator
@@ -538,6 +538,28 @@ def browser_test(preview):
             expect(page.locator("#toolWorkspaceLabel")).to_have_text("青光眼分析")
             page.locator("#toolStart").click()
             expect(find("#r-queue span")).to_contain_text("2 / 2", timeout=30000)
+            # Hold local inference until the operator has left the viewer.
+            # The shell alone must report the remaining work and completion.
+            card = page.locator("#captureProgress")
+            expect(card.locator(".capture-toggle")).to_contain_text("青光眼 OCR", timeout=15000)
+            page.locator('[data-page="patients"]').click()
+            expect(page.locator("#modulePage")).to_be_hidden()
+            expect(card).to_be_in_viewport(ratio=0.98)
+            card.locator(".capture-toggle").click()
+            expect(card.locator(".capture-details")).to_contain_text("切換功能後仍會繼續")
+            assert FIRST not in card.inner_text() and SECOND not in card.inner_text()
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(card).to_be_in_viewport(ratio=0.98)
+            assert card.evaluate("e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1")
+            screenshot("background-capture")
+            Path(release).touch()
+            expect(card.locator(".capture-message")).to_contain_text("青光眼 OCR 已完成", timeout=20000)
+            expect(card).to_be_in_viewport(ratio=0.98)
+            expect(page.locator("#modulePage")).to_be_hidden()
+            card.locator(".capture-dismiss").click()
+            expect(card).to_be_hidden()
+            page.set_viewport_size({"width": 1480, "height": 920})
+            page.locator('[data-tool="glaucoma"]').click()
             expect(find(".g-day")).to_have_count(4)
             expect(find(".g-rx").filter(has_text="慢箋").first).to_be_visible()
             expect(find('.g-cell[data-column=oct] .g-photo img').first).to_have_js_property("complete", True)
@@ -802,7 +824,7 @@ def main():
                     cmd = [args.browser_python, "-B", __file__, "--browser"]
                     if args.preview_dir:
                         cmd.extend(["--preview-dir", str(args.preview_dir)])
-                    subprocess.run(cmd, check=True, input=json.dumps([server.origin, app.launch_token, readonly]),
+                    subprocess.run(cmd, check=True, input=json.dumps([server.origin, app.launch_token, readonly, str(release)]),
                                    text=True, timeout=90)
                 finally:
                     server.shutdown()
@@ -810,9 +832,18 @@ def main():
         finally:
             app.close()
 
-    with TemporaryDirectory() as tmp, patch("vghks_bot.image_analysis.ImageAnalysis.glaucoma", side_effect=synthetic_capture):
-        run(tmp, False)
-        run(tmp, True)
+    with TemporaryDirectory() as tmp:
+        from async_helpers import wait_until
+
+        release = Path(tmp) / "left-viewer"
+
+        def held_capture(*args, **kwargs):
+            wait_until(release.exists, label="operator left the viewer", timeout=45)
+            return synthetic_capture(*args, **kwargs)
+
+        with patch("vghks_bot.image_analysis.ImageAnalysis.glaucoma", side_effect=held_capture):
+            run(tmp, False)
+            run(tmp, True)
 
 
 if __name__ == "__main__":

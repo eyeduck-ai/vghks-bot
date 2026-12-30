@@ -131,7 +131,7 @@ def _source(reports, values):
     raise ValueError("找不到此病人的 OCT 或 VF 附件。")
 
 
-def handle(app, action, values):
+def handle(app, action, values, *, validate=None):
     """No database transaction or workspace lock is held during inference."""
     from .glaucoma import _manual_state, _member, _visits
     from .glaucoma import _reports as reports
@@ -141,6 +141,8 @@ def handle(app, action, values):
 
     def active():
         app._available()
+        if validate:
+            validate()
         if not app.entered or app.root.read_only or app.root.context_token != context:
             raise ValueError("目前無法擷取或編修資料。")
 

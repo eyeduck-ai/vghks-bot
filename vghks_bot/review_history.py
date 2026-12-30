@@ -731,6 +731,8 @@ class ReviewHistory:
                 task["progress"] = copy.deepcopy(value["progress"])
                 self.review.db.update_task(task["id"], {"progress": value["progress"],
                     "message": value["progress"]["stage"]})
+        if snapshot["assets"] and (not snapshot.get("processing") or snapshot["assets"] != previous.get("assets")):
+            self.app.glaucoma_capture.updated(mrn)
         if state:
             state.update(progress=value["progress"], message=value["progress"]["stage"])
 

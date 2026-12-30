@@ -408,6 +408,8 @@ def _course(app, mrn):
 def handle(app, action, values):
     from . import glaucoma_capture
 
+    if action == "capture":
+        return app.glaucoma_capture.handle(values)
     if action in ("extract", "verify"):
         return glaucoma_capture.handle(app, action, values)
     library = app.store.library

@@ -53,6 +53,10 @@
   const api = (name, fields={}) => request("/analysis/glaucoma/" + name, fields);
   const capture = GlaucomaCapture.create({
     api,trigger:$("#g-capture"),status:$("#g-capture-status"),render,open:openCapture,
+    scheduled:()=>{
+      if (embedded) parent.postMessage({type:"bot:capture-started",account},location.origin);
+      schedule(250);
+    },
     reloadOnClose:()=>{pending=true;},
     current:snapshot=>course===snapshot && snapshot.mrn===current && people.has(current) &&
       (!embedded || window.frameElement?.isConnected)
@@ -192,13 +196,13 @@
       people = new Map(next.members.map(row => [row.mrn,row]));
       online = next.online && !config.read_only;
       queue = next.queue;
-      capture.pause(queue.state==="paused");
+      capture.pause(queue.state==="paused",people.get(current)?.capture);
       renderPeople();
       if (!people.has(current)) {
         select(people.has(preferred) ? preferred : people.keys().next().value || "");
         preferred = "";
       } else if (revision !== people.get(current).data_revision) {
-        if (loading || source.open || exporting) pending = true;
+        if (loading || source.open && !source.classList.contains("clinical-capture") || exporting) pending = true;
         else load();
       }
       progress();
@@ -206,7 +210,8 @@
         await command("start",current);
         return;
       }
-      if (online && (queue.state !== "paused" && queue.pending.length ||
+      if (["queued","running"].includes(people.get(current)?.capture)) schedule(750);
+      else if (online && (queue.state !== "paused" && queue.pending.length ||
           next.members.some(row => row.active_run_id))) schedule(1300);
     } catch (e) {
       if (seq === commandSeq) {
@@ -282,7 +287,10 @@
     try {
       const result = await api("read",{mrn:current});
       if (ticket !== generation || current !== result.mrn) return;
-      if (!first && source.open) {pending = true; return;}
+      if (!first && source.open) {
+        capture.sync(result);
+        revision = token; pending = true; return;
+      }
       revision = token; course = result;
       capture.attach(course,view);
       $("#g-toolbar").hidden = false;

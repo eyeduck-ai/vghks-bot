@@ -184,10 +184,82 @@ class CataractBiometryTests(unittest.TestCase):
             try:
                 wait_event(entered, label="parser started")
                 self.work.library_data.delete({"mrns": [self.scope["mrn"]], "categories": ["analysis"]}, compatibility=True)
+                self.assertEqual(self.analysis.biometry.background(), [])
             finally:
                 release.set()
             wait_until(lambda: self.analysis.biometry.worker is None, label="deleted parser stopped")
         self.assertEqual(self.request("load", documents=[selection]), {"state": "missing"})
+        self.assertEqual(self.analysis.biometry.background(), [])
+
+    def test_background_summarizes_batch_and_inline_across_account_switch_without_reads(self):
+        other = self.app.login({"username": "OTHER", "password": "synthetic"})["account"]["id"]
+        self.app.activate(self.work.account_id)
+        batch = [{"id": order["id"], "digest": order["attachments"][0]["digest"], "pages": [page]}
+                 for page, order in enumerate(self.orders, 1)]
+        order = self.analysis.cataract_orders("TEST002")[0]
+        inline = {"id": order["id"], "digest": order["attachments"][0]["digest"]}
+        entered, release = threading.Event(), threading.Event()
+        progress = self.analysis.biometry.background
+
+        def parse(_path, pages, _category):
+            if pages == [2]:
+                entered.set()
+                wait_event(release, label="release second batch PDF")
+                raise ValueError("TEST001")
+            return {"eyes": {}}, {}
+
+        with (patch("vghks_bot.biometry.extract_for_review", side_effect=parse) as extract,
+              patch("vghks_bot.cataract_biometry.time", return_value=1800000000) as now):
+            first = self.request("start", mode="selected", documents=batch)
+            try:
+                wait_event(entered, label="second batch PDF started")
+                second = self.request("start", mrn="TEST002", mode="selected", view="inline", documents=[inline])
+                running = {"id": first["job_id"], "state": "running", "done": 1, "total": 2, "finished_at": 0}
+                queued = {"id": second["job_id"], "state": "queued", "done": 0, "total": 1, "finished_at": 0}
+                self.app.activate(other)
+                self.assertEqual(self.app.workspace(other).analysis.biometry.background(), [])
+                with (patch("sqlite3.connect", side_effect=AssertionError("unexpected database read")),
+                      patch.object(self.analysis.store, "asset", side_effect=AssertionError("unexpected file read"))):
+                    self.assertEqual(progress(), [running, queued])
+            finally:
+                release.set()
+            self.wait_for_result(second, mrn="TEST002")
+            self.assertEqual(extract.call_count, 3)
+            done = [{**running, "state": "partial", "done": 2, "finished_at": now.return_value},
+                    {**queued, "state": "completed", "done": 1, "finished_at": now.return_value}]
+            self.assertEqual(progress(), done)
+            progress()[0].clear()
+            self.assertEqual(progress(), done)
+            self.analysis.biometry.invalidate(mrns={"TEST001"})
+            self.assertEqual(progress(), done[1:])
+            now.return_value += 301
+            self.assertEqual(progress(), [])
+            self.assertEqual(self.request("status", mrn="TEST002")["state"], "completed")
+
+    def test_logout_removes_running_queued_and_completed_extractions(self):
+        _, previous = self.capture_order()
+        entered, release = threading.Event(), threading.Event()
+
+        def parse(*_):
+            entered.set()
+            wait_event(release, label="release parse after logout")
+            return {"eyes": {}}, {}
+
+        with patch("vghks_bot.biometry.extract_for_review", side_effect=parse) as extract:
+            self.request("start", mode="all")
+            try:
+                wait_event(entered, label="batch after inline extraction started")
+                self.request("start", mode="all", mrn="TEST002")
+                jobs = self.analysis.biometry.background()
+                self.assertCountEqual((row["state"] for row in jobs), ["running", "queued", "completed"])
+                self.assertIn(previous["capture_id"], {row["id"] for row in jobs})
+                self.app.logout(self.work.account_id)
+                self.assertEqual(self.analysis.biometry.background(), [])
+            finally:
+                release.set()
+            wait_until(lambda: self.analysis.biometry.worker is None, label="logged-out parser stopped")
+            extract.assert_called_once()
+        self.assertEqual(self.analysis.biometry.background(), [])
 
     def test_basic_edition_rejects_extraction_before_queueing(self):
         with patch("vghks_bot.biometry.biometry_variant", return_value="basic"):
@@ -369,6 +441,7 @@ class CataractBiometryTests(unittest.TestCase):
                                           source="scans")
             parse.assert_not_called()
         self.assertEqual(result["state"], "failed")
+        self.assertEqual(self.analysis.biometry.background()[0]["state"], "failed")
         self.assertIn("PDF 內容已變更", result["result"]["documents"][0]["error"])
 
     def test_preview_shares_active_download_with_extraction(self):

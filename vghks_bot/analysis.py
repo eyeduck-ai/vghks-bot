@@ -280,7 +280,12 @@ class Analysis:
             saved = self.store.save_document("analysis_cohorts", cohort)
             if revoked:
                 self.biometry.invalidate(mrns=revoked, cohort=saved["id"])
-            return public_document(saved)
+                if hasattr(self.app, "glaucoma_capture"):
+                    self.app.glaucoma_capture.invalidate(mrns=revoked, cohort=saved["id"])
+        if revoked and hasattr(self.app, "retina"):
+            for mrn in revoked:
+                self.app.retina.capture.stop(saved["id"], mrn)
+        return public_document(saved)
 
     def delete_cohort(self, values):
         key = identifier(values.get("id"))
@@ -290,8 +295,12 @@ class Analysis:
             for queue in self.eye_queues:
                 queue.discard(key)
             self.biometry.invalidate(cohort=key)
+            if hasattr(self.app, "glaucoma_capture"):
+                self.app.glaucoma_capture.invalidate(cohort=key)
             with self.store.library.connect() as db:
                 db.execute("DELETE FROM analysis_cohorts WHERE id=?", (key,))
+        if hasattr(self.app, "retina"):
+            self.app.retina.capture.stop(key)
         return {"ok": True}
 
     @staticmethod

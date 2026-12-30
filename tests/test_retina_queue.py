@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import retina_demo as demo
+from async_helpers import wait_event, wait_until
 from vghks_sdk import RequestError
 from vghks_sdk.models.review import ReviewCaseFilter
 
@@ -97,6 +98,66 @@ class IntakeTests(unittest.TestCase):
         self.image.side_effect = delay
         self.cmd("start")
         self.assertTrue(self.ready.wait(5), self.tool.status())
+
+    def test_first_and_later_images_follow_selected_patients_without_frame_polling(self):
+        arrived, release = Event(), Event()
+        self.addCleanup(release.set)
+        def recognize(*args, **kwargs):
+            arrived.set()
+            wait_event(release, label="finish recognition after final download")
+            return {"status": "ok", "eye": "OD"}
+
+        with patch("vghks_bot.retina_vision.analyze", side_effect=recognize) as reader:
+            self.hold_first()
+            self.assertEqual(self.tool.handle("capture", {"cohort": COHORT, "mrn": A}), {})
+            self.assertEqual(self.tool.capture.background(), [])
+            self.proceed.set()
+            try:
+                wait_event(arrived, label="first image recognized from backend publication")
+                self.tool.handle("capture", {"cohort": COHORT, "mrn": B})
+                self.assertEqual(self.wait()["done"], 3)
+                self.assertEqual(reader.call_count, 1)
+            finally:
+                release.set()
+            wait_until(lambda: self.tool.capture.worker is None, label="finish both selected charts")
+            self.assertEqual(reader.call_count, 24)
+            for mrn in (A, B):
+                self.assertNotIn("capture_key", self.tool.library.read(mrn))
+            self.assertIn("capture_key", self.tool.library.read(C))
+            self.assertEqual(len(self.tool.capture.background()), 2)
+
+    def test_capture_stop_affects_one_patient_and_batch_pause_resumes_only_selected(self):
+        ready, proceed = Event(), Event()
+        self.addCleanup(proceed.set)
+
+        def recognize(*args, **kwargs):
+            ready.set()
+            wait_event(proceed, label="release paused capture")
+            return {"status": "ok", "eye": "OD"}
+
+        self.cmd("start")
+        self.assertEqual(self.wait()["done"], 3)
+        with patch("vghks_bot.retina_vision.analyze", side_effect=recognize) as reader:
+            try:
+                for mrn in (A, B):
+                    self.tool.handle("capture", {"cohort": COHORT, "mrn": mrn})
+                wait_event(ready, label="start first selected chart")
+                self.tool.handle("capture_stop", {"cohort": COHORT, "mrn": B})
+                self.assertTrue(self.tool.capture.status(COHORT, A)["active"])
+                self.assertIsNone(self.tool.capture.status(COHORT, B))
+                self.cmd("pause")
+                self.assertEqual([row["state"] for row in self.tool.capture.background()], ["paused", "paused"])
+                self.assertEqual(self.tool.handle("capture", {"cohort": COHORT, "mrn": B}), {})
+            finally:
+                proceed.set()
+            wait_until(lambda: self.tool.capture.worker is None, label="pause at safe write boundary")
+            self.assertIn("capture_key", self.tool.library.read(A))
+            self.cmd("resume")
+            wait_until(lambda: self.tool.capture.worker is None, label="resume selected patient")
+            self.assertEqual(reader.call_count, 13)
+            self.assertNotIn("capture_key", self.tool.library.read(A))
+            self.assertIn("capture_key", self.tool.library.read(B))
+            self.assertIn("capture_key", self.tool.library.read(C))
 
     def test_idle_reviews_follow_clinical_batch_and_prioritize_an_opened_case(self):
         # Keep this fixture's two visits in range, with the intake ending today.

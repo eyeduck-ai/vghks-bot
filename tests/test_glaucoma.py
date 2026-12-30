@@ -1,5 +1,6 @@
 """Verified local glaucoma projections over synthetic shared clinical resources."""
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+from async_helpers import HOLD_TIMEOUT, wait_event, wait_until
 from bot_http import serve_bot
 from vghks_sdk.models import (
     BinaryAsset,
@@ -432,6 +434,125 @@ class GlaucomaTests(unittest.TestCase):
             self.work.library_data.delete({"mrns": [MRN], "categories": ["analysis"]}, compatibility=True)
             self.assertFalse(self.store.steps(MRN, "glaucoma_capture"))
 
+    def capture(self, command="select", **changes):
+        return handle(self.work, "capture", {**self.scope, "command": command, **changes})
+
+    def wait_capture(self):
+        worker = self.work.glaucoma_capture
+        wait_until(lambda: worker.worker is None, label="glaucoma OCR idle", state=worker.background)
+        return worker.background()
+
+    def test_capture_selection_survives_switch_and_coalesces_late_images_offline(self):
+        other = self.login("SECOND")
+        self.app.offline(self.work.account_id)
+        worker = self.work.glaucoma_capture
+        BotSyntheticSDK.calls.clear()
+        images = [self.image("first"), self.image("second")]
+        report = self.order(VF)
+        self.report(report, images[:1])
+        worker.updated(MRN)
+        self.assertEqual(self.wait_capture(), [])
+        entered, release = threading.Event(), threading.Event()
+
+        def recognize(*args, **kwargs):
+            entered.set()
+            wait_event(release, label="finish initial OCR", timeout=HOLD_TIMEOUT)
+            return {"status": "unknown", "metrics": []}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=recognize) as reader:
+            self.capture()
+            try:
+                wait_event(entered, label="first attachment")
+                first, = worker.background()
+                self.assertEqual(set(first), {"id", "done", "total", "state", "finished_at"})
+                self.assertEqual((first["done"], first["total"], first["state"]), (0, 1, "running"))
+                self.capture(mrn=OTHER)
+                self.assertEqual([row["state"] for row in worker.background()], ["running", "queued"])
+                self.app.activate(other.account_id)
+                self.assertEqual(other.glaucoma_capture.background(), [])
+                self.report(report, images)
+                worker.updated(MRN)
+                worker.updated(MRN)
+            finally:
+                release.set()
+            original, = self.wait_capture()
+            self.assertEqual(original["id"], first["id"])
+            self.assertEqual((original["done"], original["total"]), (2, 2))
+            self.report(report, [*images, self.image("third")])
+            worker.updated(MRN)
+            _, later = self.wait_capture()
+            self.assertNotEqual(original["id"], later["id"])
+            for row in (original, later):
+                self.assertEqual((row["state"], row["done"]), ("completed", row["total"]))
+                self.assertGreater(row["finished_at"], 0)
+            self.capture()
+            self.assertEqual(self.wait_capture(), [original, later])
+            self.assertEqual(reader.call_count, 3)
+            self.assertEqual(BotSyntheticSDK.calls, [])
+            with patch("vghks_bot.glaucoma_worker.time.time", return_value=later["finished_at"] + 301):
+                self.assertEqual(worker.background(), [])
+
+    def test_capture_waits_for_first_report_and_respects_both_pauses(self):
+        worker = self.work.glaucoma_capture
+        self.capture()
+        self.assertEqual(self.wait_capture(), [])
+        self.capture("pause")
+        self.report(self.order(VF), [self.image("one"), self.image("two")])
+        worker.updated(MRN)
+        self.assertEqual(self.capture()["state"], "paused")
+        self.assertEqual(self.wait_capture(), [])
+        entered, release = threading.Event(), threading.Event()
+
+        def recognize(*args, **kwargs):
+            entered.set()
+            wait_event(release, label="finish paused OCR", timeout=HOLD_TIMEOUT)
+            return {"status": "unknown", "metrics": []}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=recognize) as reader:
+            self.capture("resume")
+            try:
+                wait_event(entered, label="paused attachment")
+                worker.batch_pause(self.scope["cohort_id"], True)
+            finally:
+                release.set()
+            paused, = self.wait_capture()
+            self.assertEqual((paused["state"], paused["done"], paused["total"]), ("paused", 1, 2))
+            self.assertEqual(reader.call_count, 1)
+            worker.batch_pause(self.scope["cohort_id"], False)
+            done, = self.wait_capture()
+            self.assertEqual((done["id"], done["done"], done["state"]), (paused["id"], 2, "completed"))
+            self.assertEqual(reader.call_count, 2)
+
+    def test_capture_rechecks_review_version_and_invalidation_before_save(self):
+        params = self.report(self.order(VF), [self.image("verified")])
+        report = self.read()["dates"][0]["reports"][0]
+        review = {**params, "version": report["capture_version"], "page": 1,
+                  "metrics": [{"name": "MD", "value": -3, "eye": "OD"}]}
+        worker = self.work.glaucoma_capture
+
+        def verify(*args, **kwargs):
+            handle(self.work, "verify", review)
+            return {"status": "unknown", "metrics": []}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=verify):
+            self.capture()
+            failed, = self.wait_capture()
+            self.assertEqual(failed["state"], "failed")
+            saved, = self.store.steps(MRN, "glaucoma_capture")
+            self.assertEqual(saved["payload"]["reviewed"]["1"][0]["value"], -3)
+
+        def revoke(*args, **kwargs):
+            worker.invalidate(cohort=self.scope["cohort_id"], mrns={MRN})
+            return {"status": "unknown", "metrics": []}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=revoke) as reader:
+            self.capture("resume")
+            self.assertEqual(self.wait_capture(), [failed])
+            worker.updated(MRN)
+            self.assertEqual(self.wait_capture(), [failed])
+            reader.assert_called_once()
+            self.assertEqual(self.store.steps(MRN, "glaucoma_capture"), [saved])
+
     def test_fovea_states_and_upgrade_preserve_old_manual_review(self):
         from vghks_bot.image_analysis import Processor
 
@@ -556,7 +677,8 @@ class GlaucomaTests(unittest.TestCase):
         other = self.login("OTHER")
 
         def denied(work):
-            for action, values in (("read", self.scope), ("soap", soap), ("extract", params), ("verify", params)):
+            for action, values in (("read", self.scope), ("soap", soap), ("extract", params), ("verify", params),
+                                   ("capture", dict(params, command="select"))):
                 with self.assertRaises(ValueError):
                     handle(work, action, values)
             with self.assertRaises(ValueError):
@@ -586,5 +708,7 @@ class GlaucomaTests(unittest.TestCase):
         self.assertTrue(asset(self.work, params)[0].is_file())
         with self.assertRaises(ValueError):
             self.work.analysis.glaucoma_queue.handle(self.scope)
+        with self.assertRaises(ValueError):
+            self.capture()
         self.assertEqual(before, self.store.patient_revision(MRN))
         self.assertEqual(BotSyntheticSDK.calls, [])

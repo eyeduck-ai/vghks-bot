@@ -69,6 +69,7 @@ py -3.11 -m venv .venv
 ### 辨識與 PACS
 
 - `image_analysis.py` 以內容、版本和範圍識別處理結果。白內障掃描擷取另核對來源索引、PDF 雜湊、指定頁及類別。預覽與辨識共用下載。人工草稿以病人、附件、雜湊保存，寫入核驗擷取代碼與修訂版本，清除相依資料時同步清除。Biometry-Clip 批次 schema 1 保留原始解析依據。
+- 青光眼與 IVI 的自動辨識由 `glaucoma_worker.py`、`retina_capture.py` 在帳號內排程。外框用 `/status?capture=1` 取得 `capture_status.py` 彙整的計數與五分鐘內最多 32 筆通知，無須讀取影像或重新啟動工作。`capture-progress.js` 依資料庫、取樣順序及通知代碼忽略失效或重複的回應。以 `tests/bot_glaucoma_entry.py` 暫停合成辨識，離開工具後才放行，驗證進度、完成提示與返回後的結果。
 - 白內障複製與下載 JSON 時，依核對視窗綁定的病人填入 `documents[].data.patient_id`。若原始值不同或缺漏，以字串寫入 `candidate_value`，`value` 留空，保留 `unverified` 與原始 `parsed_data`。不得把主程式帶入的值標記為解析器已交叉驗證。相同的辨識結果保留原驗證狀態。
 - PDFium 在程序內序列執行，背景擷取占用期間由短生命週期的獨立程序查頁數。白內障開啟擷取視窗才查頁數，計時從排入背景作業起算。驗收時用 `tests/bot_biometry_entry.py` 核對單份與批次選頁、關閉再開的進度、來源定位及病歷號不符提示。IVI 地端模型接口見[研究模型](RETINA_ANALYSIS.md#接地端研究模型)。
 - `pacs.py` 只接受已核對清單的指定醫囑。明確 POST 至 `/reviews/pacs/open` 後，先唯讀預檢 DownloadApp，沿用帳號 SDK 序列鎖查原生參照。舊資料只補明細或文字，不重抓 JPG。不可將 JPEG 參照轉作原生參照，有多份時由使用者選擇。
@@ -94,6 +95,7 @@ py -3.11 -m venv .venv
 .venv/Scripts/python.exe tools/run_checks.py --tests-only
 .venv/Scripts/python.exe tools/run_checks.py --source-only
 # 青光眼和 IVI 擷取、授權、取消及人工修訂
+.venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_capture_status.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_glaucoma*.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_retina*.py"
 # 合成瀏覽器驗收及手動測試工作區

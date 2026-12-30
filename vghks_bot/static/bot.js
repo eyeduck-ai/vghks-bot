@@ -171,6 +171,7 @@ function loginFields(key="",reveal=true){
 }
 function showEntry(key="",reveal=true){
  window.WorkspaceFocus?.leave();
+ window.CaptureProgress?.reset();
  window.AccountSwitcher?.close(false);
  window.TaskActivityUI?.reset();
  window.Approvals?.reset();
@@ -277,6 +278,7 @@ function selectSavedLogin(key){
 }
 async function loadAccount(key){
  window.WorkspaceFocus?.leave();
+ window.CaptureProgress?.reset();
  window.JobProgress?.context(key,!!root?.read_only);window.LibraryDataUI?.reset();
  cataractScroll=null;
  collapsedDays.clear();manualLookup.reset();manualErrors.clear();
@@ -490,7 +492,8 @@ async function refresh({light=false}={}){
  const watch=[currentReview,extensionTask,...(window.ToolWorkspace?.watched()||[])].filter(Boolean);
  const trackedRuns=[watchedListRun,...(window.JobProgress?.watchedRuns(account)||[]),...(window.WorkspacePoll?.watched()||[])];
  const runs=[...new Set(trackedRuns.filter(Boolean))].slice(0,20);
- const value=await api("/status?"+new URLSearchParams({watch:watch.join(","),run:runs.join(",")}));
+ const {local_capture,...value}=await api("/status?"+new URLSearchParams({watch:watch.join(","),run:runs.join(","),capture:"1"}));
+ if(local_capture)window.CaptureProgress?.update(local_capture,root.context);
  window.WorkspacePoll?.publish(value,account);
  if(!work||!light||catalogRevision!==value.catalog_revision){
   work=await api("/workbench?compact=1");catalogRevision=value.catalog_revision;categoryOptions();renderSets();
@@ -1222,6 +1225,13 @@ window.addEventListener("message",event=>{
  if(event.origin!==location.origin||!frames.some(frame=>event.source===frame.contentWindow))return;
  if(event.data?.type==="bot:analysis-handoff"){window.ReviewHandoff?.receiveAnalysis(event);return;}
  if(!root)return;
+ if(event.data?.type==="bot:capture-started"){
+  if(event.data.account===account&&frames.some(frame=>frame.contentWindow===event.source&&frame.dataset.account===account)
+     &&!document.hidden&&!stopped&&!pollBusy){
+   clearTimeout(pollTimer);pollTimer=setTimeout(poll,250);
+  }
+  return;
+ }
  window.JobProgress.receive(event,frames,account,root.read_only);
  if(event.data?.type==="bot:task-started")act(refresh);
  else if(page==="module"&&event.source===activeModuleFrame().contentWindow){
@@ -1240,7 +1250,7 @@ window.addEventListener("jobprogressaction",event=>act(async()=>{
 async function poll(){
  clearTimeout(pollTimer);if(stopped||document.hidden)return;
  if(account&&!pollBusy){pollBusy=true;try{await refresh({light:true});await maybeRecoverConnection();if(page==="approvals")await window.Approvals?.poll();if(page==="earnings")await window.Earnings?.poll();if(page==="surgery")await window.SurgerySystem?.poll();applyReadonly();}catch(e){if(e.name!=="AbortError")say(e.message,true);}finally{pollBusy=false;}}
- if(!stopped)pollTimer=setTimeout(poll,window.WorkspacePoll?.active()?2000:10000);
+ if(!stopped)pollTimer=setTimeout(poll,window.WorkspacePoll?.active()||window.CaptureProgress?.active()?2000:10000);
 }
 document.addEventListener("visibilitychange",()=>{window.WorkspacePoll?.visibility();clearTimeout(pollTimer);if(!document.hidden&&!pollBusy&&!stopped)void poll();});
 async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);for(const id of ["version","sidebarVersion"])ClinicalUI.renderVersion($("#"+id),root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}

@@ -43,8 +43,10 @@ class Workspace(Application):
         self.launch_token, self.session_token, self.csrf_token = root.launch_token, root.session_token, root.csrf_token
         self.analysis.sheet_lock = root.sheet_lock
         self.review = Review(self)
+        from .glaucoma_worker import GlaucomaCapture
         from .retina_workbench import RetinaWorkbench
 
+        self.glaucoma_capture = GlaucomaCapture(self)
         self.retina = RetinaWorkbench(self.store.directory / "Retina-workspace", self)
         self._migrate_default_tags()
         self.scans = ScanArchive(self)
@@ -121,7 +123,9 @@ class Workspace(Application):
 
     def _login(self, password, info):
         if self.retina.busy():
-            self.retina.stop()
+            # A reconnect only renews this workspace's hospital session.
+            # The local image reader remains authorized until actual logout.
+            self.retina.stop(keep_capture=True)
         self.resources.reset()
         settings = replace(self.settings, username=self.username, password=password)
         self.gateway.login(settings)
@@ -144,6 +148,7 @@ class Workspace(Application):
             self.gateway.online = False
             self.entered = False
             self.analysis.biometry.invalidate()
+            self.glaucoma_capture.invalidate()
             self.resources.reset()
             for state in self.states.values():
                 if not state.data.get("analysis_background"):
@@ -195,6 +200,8 @@ class Workspace(Application):
         return {**result, "categories": self.settings.public()["categories"], "stats": self.store.library.stats()}
 
     def request_close(self):
+        if hasattr(self, "glaucoma_capture"):
+            self.glaucoma_capture.close()
         if hasattr(self, "retina"):
             self.retina.stop()
         if hasattr(self, "resources"):
@@ -211,6 +218,7 @@ class Workspace(Application):
         self.gateway.close(wait=True)
         self.resources.close(wait=True)
         self.analysis.biometry.close(wait=True)
+        self.glaucoma_capture.close(wait=True)
         with self.review.lock:
             threads = list(self.review.threads.values())
         for thread in threads:

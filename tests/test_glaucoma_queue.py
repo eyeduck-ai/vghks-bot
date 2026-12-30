@@ -436,6 +436,32 @@ class GlaucomaQueueTests(unittest.TestCase):
         self.assertEqual(len(self.calls("image")), 8)
         self.assertTrue(all(report["complete"] for report in self.reports()))
 
+    def test_selected_patient_capture_keeps_running_as_more_images_arrive(self):
+        self.group(f"{MRN} {OTHER}")
+        entered, release = threading.Event(), threading.Event()
+        worker = self.work.glaucoma_capture
+
+        def recognize(*args, **kwargs):
+            entered.set()
+            wait_event(release, label="release OCR", timeout=HOLD_TIMEOUT)
+            return {"status": "unknown", "metrics": []}
+
+        with patch("vghks_bot.glaucoma_vision.analyze", side_effect=recognize) as reader:
+            handle(self.work, "capture", dict(self.scope, command="select"))
+            self.action()
+            try:
+                wait_event(entered, label="first image OCR")
+                # Even a blocked model must not hold the download queue or the writer.
+                self.finish()
+                self.assertEqual(len(self.calls("image")), 16)
+                self.assertEqual(self.queue.status(self.scope)["members"][0]["capture"], "running")
+            finally:
+                release.set()
+            wait_until(lambda: worker.worker is None, label="all new images processed")
+            self.assertEqual(reader.call_count, 6)
+            self.assertFalse(self.analysis.store.steps(OTHER, "glaucoma_capture"))
+            self.assertEqual(self.queue.status(self.scope)["members"][0]["capture"], "idle")
+
     def test_priority_and_two_focus_owners_cooperate_at_read_boundaries(self):
         self.group(f"{MRN} {OTHER}")
         entered, release = threading.Event(), threading.Event()

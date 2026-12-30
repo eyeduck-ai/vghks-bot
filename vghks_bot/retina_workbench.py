@@ -124,7 +124,7 @@ class RetinaWorkbench:
         self.capture = RetinaCapture(self)
         self.lookups = ReviewLookups(self)
 
-    def stop(self, wait=False):
+    def stop(self, wait=False, *, keep_capture=False):
         with self.lock:
             self.queue.stop_timer()
             self.cancel.set()
@@ -132,7 +132,7 @@ class RetinaWorkbench:
                 self.live.action("exit", {})
             worker = self.worker
             reviews = self.lookups.stop()
-            capture = self.capture.stop()
+            capture = None if keep_capture else self.capture.stop()
         for thread in (worker, reviews, capture):
             if wait and thread and thread.is_alive():
                 thread.join(timeout=10)
@@ -151,11 +151,11 @@ class RetinaWorkbench:
     def online(self):
         return bool(self.app and self.app.entered and self.app.gateway.online and not self.app.offline_mode)
 
-    def status(self, cohort="", cursor=None):
+    def status(self, cohort="", cursor=None, mrn=None):
         with self.lock:
             state = dict(self.state)
-            if self.capture.target and self.capture.target[0] == cohort:
-                state["capture"] = dict(self.capture.state)
+            if capture := self.capture.status(cohort, mrn):
+                state["capture"] = capture
             state["repair_scheduled"] = bool(self.queue.timer)
             snapshot = None
             if self.live:
@@ -200,6 +200,12 @@ class RetinaWorkbench:
 
     def analyze(self, mrn):
         ocr = supports_cst()
+        # A manual local chart may follow an in-progress selected-patient job.
+        # Finish the reader before starting another one on the same account.
+        while worker := self.capture.worker:
+            if self.cancel.is_set():
+                raise Stopped()
+            worker.join(.1)
 
         def progress(n, total):
             with self.lock:
@@ -252,7 +258,10 @@ class RetinaWorkbench:
         cohort = self.state.get("cohort") if self.state["kind"] == "refresh" else ""
         if cohort and not any(row["mrn"] == patient.mrn for row in self._members(cohort)):
             raise Stopped()
+        projected = None
         def milestones(data):
+            nonlocal projected
+            projected = data
             meter = self.library.performance
             if not meter or not hasattr(patient, "started_at"):
                 return
@@ -271,6 +280,8 @@ class RetinaWorkbench:
             options["repaired"] = patient.gaps.attempted - patient.gaps.failed.keys()
         changed = self.library.save_live(filtered(patient.result(), export=True), cache.root, partial=partial,
                                          incremental=patient.recent_only, **options)
+        if changed and projected is not None:
+            self.capture.published(patient.mrn, projected)
         if not partial and hasattr(patient, "gaps"):
             self.queue.gaps.commit(patient.mrn, patient.gaps)
         if not partial and patient.new_coverage:
@@ -289,7 +300,7 @@ class RetinaWorkbench:
 
     def handle(self, action, values):
         if action == "status":
-            return self.status(values.get("cohort", ""), values.get("cursor"))
+            return self.status(values.get("cohort", ""), values.get("cursor"), values.get("mrn"))
         if action == "stop":
             with self.lock:
                 if self.state["active"] and self.state["kind"] == "queue":
@@ -309,7 +320,10 @@ class RetinaWorkbench:
             cohort = values.get("cohort")
             if not isinstance(cohort, str) or not cohort:
                 raise ValueError("請選取 IVI 清單。")
-            self.capture.stop(cohort)
+            mrn = values.get("mrn")
+            if mrn is not None and (not isinstance(mrn, str) or not mrn):
+                raise ValueError("請先選取 IVI 清單中的病人。")
+            self.capture.stop(cohort, mrn)
             return {"ok": True}
         members = self._members(values.get("cohort", ""))
         if action == "queue":
@@ -343,9 +357,7 @@ class RetinaWorkbench:
                 view = self.library.read(mrn, review_preview=preview, lazy_evidence=lazy)
             return _timeline_summary(view) if lazy else view
         if action == "analyze":
-            with self.lock:
-                self.capture.stop()
-                return self.start(mrn, lambda: self.analyze(mrn), kind="analyze")
+            return self.start(mrn, lambda: self.analyze(mrn), kind="analyze")
         if action == "refresh" and self.online() and mrn in cohort and mrn.isdigit():
             start, end = values["start"], values["end"]
             period = None
@@ -398,7 +410,9 @@ class RetinaWorkbench:
                             raise ValueError("檔案傳輸不完整。")
                         out.write(block)
                         length -= len(block)
-                return {"loaded": self.library.import_zip(path)}
+                loaded = self.library.import_zip(path)
+                self.capture.stop()
+                return {"loaded": loaded}
 
     def asset(self, params):
         key = params.get("id", "")

@@ -295,6 +295,8 @@ class Review:
                     self.app.analysis.store.save_document("analysis_cohorts", cohort)
                 if module == "cataract":
                     self.app.analysis.biometry.invalidate(mrns=removed, cohort=cohort["id"])
+                elif module == "glaucoma":
+                    self.app.glaucoma_capture.invalidate(mrns=removed, cohort=cohort["id"])
                 return public_document({"worklist": group, "cohort": cohort,
                         "focus_mrn": group["members"][0]["mrn"] if group["members"] else ""})
 
@@ -302,7 +304,11 @@ class Review:
             return self.app.analysis.cataract_queue.remove_members(pointer["cohort_id"], removed, update)
         if module == "glaucoma":
             return self.app.analysis.glaucoma_queue.remove_members(pointer["cohort_id"], removed, update)
-        return update()
+        result = update()
+        if module == "retina":
+            for mrn in removed:
+                self.app.retina.capture.stop(pointer["cohort_id"], mrn)
+        return result
 
     def save_set(self, values):
         if values.get("id"):

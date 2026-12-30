@@ -106,6 +106,7 @@ class BotHandler(Handler):
                   "/scan-browser.js": ("scan-browser.js", "text/javascript; charset=utf-8"),
                   "/file-compare.js": ("file-compare.js", "text/javascript; charset=utf-8"),
                   "/utility-dock.js": ("utility-dock.js", "text/javascript; charset=utf-8"),
+                  "/capture-progress.js": ("capture-progress.js", "text/javascript; charset=utf-8"),
                   "/utility-dock.css": ("utility-dock.css", "text/css; charset=utf-8"),
                   "/report-gallery.js": ("report-gallery.js", "text/javascript; charset=utf-8"),
                   "/report-gallery.css": ("report-gallery.css", "text/css; charset=utf-8"),
@@ -186,7 +187,12 @@ class BotHandler(Handler):
             if path == "/api/workbench":
                 self.reply(200, snapshot(workspace, compact=params.get("compact") == "1"))
             elif path == "/api/status":
-                self.reply(200, status(workspace, params.get("watch", "").split(","), params.get("run", "")))
+                value = status(workspace, params.get("watch", "").split(","), params.get("run", ""))
+                if params.get("capture") == "1":
+                    from .capture_status import summary
+
+                    value["local_capture"] = summary(workspace)
+                self.reply(200, value)
             elif path == "/api/activity":
                 self.reply(200, search_activity(workspace, params))
             elif path == "/api/sheet-sync/status":
@@ -257,7 +263,8 @@ class BotHandler(Handler):
                     raise ValueError("目前是唯讀檢閱；請建立可編輯副本後操作。")
                 if local in {"/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap",
                              "/api/analysis/glaucoma/source", "/api/analysis/glaucoma/save",
-                             "/api/analysis/glaucoma/extract", "/api/analysis/glaucoma/verify"}:
+                             "/api/analysis/glaucoma/extract", "/api/analysis/glaucoma/verify",
+                             "/api/analysis/glaucoma/capture"}:
                     from .glaucoma import handle
 
                     self.reply(200, handle(workspace, local.rsplit("/", 1)[1], self.read_json()))
