@@ -10,6 +10,7 @@ function environment() {
   class Target {
     constructor(){this.listeners=new Map();}
     addEventListener(type,callback,options={}){const list=this.listeners.get(type)||[];list.push({callback,once:!!options.once});this.listeners.set(type,list);}
+    removeEventListener(type,callback){this.listeners.set(type,(this.listeners.get(type)||[]).filter(value=>value.callback!==callback));}
     dispatchEvent(event){event.target ||= this;event.currentTarget=this;for(const item of [...(this.listeners.get(event.type)||[])]){if(item.once)this.listeners.set(event.type,(this.listeners.get(event.type)||[]).filter(value=>value!==item));item.callback(event);}return true;}
   }
   class Element extends Target {
@@ -20,6 +21,8 @@ function environment() {
     }
     get textContent(){return this._text+this.children.map(child=>child.textContent).join("");}
     set textContent(value){this.replaceChildren();this._text=String(value);writes.push(this);}
+    get lastElementChild(){return this.children.at(-1)||null;}
+    setPointerCapture(id){this.pointer=id;}
     get firstElementChild(){return this.children[0]||null;}
     get isConnected(){return this===this.ownerDocument.body||!!this.parentElement?.isConnected;}
     get open(){return this._open;}
@@ -72,10 +75,12 @@ function environment() {
   class Document extends Target {
     constructor(){super();this.body=new Element("body",this);this.activeElement=this.body;this.documentElement={clientWidth:1280,clientHeight:900};this.defaultView={innerWidth:1280,innerHeight:900};}
     createElement(tag){return new Element(tag,this);}
+    createElementNS(ns,tag){return this.createElement(tag);}
     querySelectorAll(selector){return this.body.querySelectorAll(selector);}
     getElementById(id){return this.body.all().find(value=>value.id===id)||null;}
   }
   const document=new Document(),window=new Target();window.parent=window;
+  window.requestAnimationFrame=callback=>{callback();return 0;};
   class Clock extends Date {static now(){return wall;}}
   const context={window,parent:window,document,Date:Clock,Intl,URL,URLSearchParams,Set,Map,AbortController,
     performance:{now:()=>monotonic},location:{origin:"http://synthetic.invalid",pathname:"/",search:"",href:"http://synthetic.invalid/"},
@@ -125,20 +130,19 @@ function dockPlacement(){
   const comparison=s.element("div"),progress=s.element("div"),feedback=s.element("div"),focus=s.document.createElement("button");comparison.append(focus);comparison.id="selection";progress.id="progress";feedback.id="feedback";feedback.hidden=true;
   dockUI.attach("comparison",comparison,20);dockUI.attach("progress",progress,10);dockUI.attach("feedback",feedback,30);
   const dock=s.document.getElementById("utilityDock");
-  assert.deepEqual([...dock.children].sort((a,b)=>Number(a.style.order)-Number(b.style.order)).map(value=>value.id),["progress","selection","feedback"]);
+  const panel=dock.querySelector("#utilityPanel");assert.equal(panel.hidden,true);
+  assert.deepEqual([...panel.querySelector("#utilityContent").children].filter(n=>n.style.order).sort((a,b)=>Number(a.style.order)-Number(b.style.order)).map(value=>value.id),["progress","selection","feedback"]);
   assert.equal(dock.parentElement,s.document.body);assert.equal(dock.hidden,false);
-  comparison.scrollTop=87;focus.focus();dockUI.sync();assert.equal(s.document.activeElement,focus);assert.equal(dock.children.find(value=>value.id==="selection"),comparison);
+  comparison.scrollTop=87;focus.focus();dockUI.sync();assert.equal(s.document.activeElement,focus);assert.equal(dock.querySelector("#selection"),comparison);
   const reader=s.element("dialog"),nested=s.element("dialog");reader.id="reader";nested.id="nested";
   reader.rect={left:200,top:100,right:800,bottom:600,width:600,height:500};
   reader.showModal();s.flush();assert.equal(dock.parentElement,reader);focus.focus();
-  assert.equal(reader.children.at(-1),dock,"modal controls must occupy a dedicated trailing footer");
-  assert.equal(dock.classList.contains("utility-dock-modal"),true);
-  assert.equal(reader.classList.contains("utility-dock-active"),true);
-  assert.equal(dock.style.right,undefined);assert.equal(dock.style.bottom,undefined);assert.equal(dock.style.maxWidth,undefined,"fixed modal coordinates would overlay report content");
-  const reserve=reader.style["--utility-dock-height"];assert.match(reserve,/^[1-9]\d*px$/);
+  assert.equal(reader.children.at(-1),dock);
+  assert.equal(reader.style["--utility-dock-height"],undefined,"the launcher must not shrink the report");
+  dock.querySelector("#utilityButton").dispatchEvent({type:"click"});
+  assert.equal(panel.hidden,false);
   nested.showModal();s.flush();assert.equal(dock.parentElement,nested,"controls did not follow the most recently opened modal");
-  assert.equal(reader.classList.contains("utility-dock-active"),false,"underlying reader cannot retain an active footer after it moves");
-  assert.equal(reader.style["--utility-dock-height"],reserve,"an overlay collapsed the still-open reader's reserved area");
+  assert.equal(panel.hidden,true,"nested modal retained the underlying panel");
   assert.equal(comparison.scrollTop,87,"moving the dock recreated or reset its contents");
   focus.focus();dockUI.sync();assert.equal(s.document.activeElement,focus,"unchanged host update lost focus");
   nested.close();s.flush();assert.equal(dock.parentElement,reader);assert.equal(s.document.activeElement,focus,"same-document move lost the existing focused control");
@@ -152,24 +156,24 @@ function dockPlacement(){
   observer.callback([{target:reader,attributeName:"data-view"}]);
   assert.equal(dock.hidden,false,"switching the same dialog back to a report lost its controls");
   const confirmation=s.element("dialog");confirmation.id="confirmDialog";confirmation.showModal();s.flush();
-  assert.equal(dock.hidden,true,"confirmation left clinical controls actionable above it");assert.equal(reader.style["--utility-dock-height"],reserve);
-  confirmation.close();s.flush();assert.equal(dock.hidden,false);assert.equal(dock.parentElement,reader);assert.equal(dock.children.find(value=>value.id==="selection"),comparison);
+  assert.equal(dock.hidden,true,"confirmation left clinical controls actionable above it");assert.equal(reader.style["--utility-dock-height"],undefined);
+  confirmation.close();s.flush();assert.equal(dock.hidden,false);assert.equal(dock.parentElement,reader);assert.equal(dock.querySelector("#selection"),comparison);
   reader.close();s.flush();assert.equal(dock.parentElement,s.document.body);assert.equal(reader.style["--utility-dock-height"],undefined);assert.equal(reader.classList.contains("utility-dock-host"),false);
   assert.equal(dock.classList.contains("utility-dock-modal"),false,"body dock retained its modal flow layout");
   assert.equal(dock.style.right,undefined);assert.equal(dock.style.bottom,undefined);assert.equal(dock.style.maxWidth,undefined,"dialog bounds leaked into the body dock");
-  comparison.hidden=progress.hidden=feedback.hidden=true;dockUI.sync();assert.equal(dock.hidden,true);assert.equal(s.document.body.style["--utility-dock-height"],"0px");
+  comparison.hidden=progress.hidden=feedback.hidden=true;dockUI.sync();assert.equal(dock.hidden,true);assert.equal(s.document.body.style["--utility-dock-height"],undefined);
 
   const iframe=s.element("iframe");iframe.id="moduleFrame";iframe.dataset.account=accountA;iframe.contentDocument=new s.Document();
   const inner=iframe.contentDocument.createElement("dialog");iframe.contentDocument.body.append(inner);inner.showModal();progress.hidden=false;
   dockUI.context(accountB);assert.equal(dock.parentElement,s.document.body,"a different account's frame captured the dock");
-  dockUI.context(accountA);assert.equal(dock.parentElement,inner,"same-origin active tool modal did not receive the dock");assert.equal(dock.children.find(value=>value.id==="selection"),comparison);
+  dockUI.context(accountA);assert.equal(dock.parentElement,inner,"same-origin active tool modal did not receive the dock");assert.equal(dock.querySelector("#selection"),comparison);
   inner.close();s.flush();assert.equal(dock.parentElement,s.document.body);assert.equal(inner.style["--utility-dock-height"],undefined);
   inner.showModal();s.flush();const oldDocument=iframe.contentDocument,oldObserver=s.observers.find(observer=>observer.target===oldDocument.body);
-  assert.equal(inner.isConnected,true);assert.equal(inner.open,true);assert.ok(inner.style["--utility-dock-height"]);
+  assert.equal(inner.isConnected,true);assert.equal(inner.open,true);assert.equal(inner.style["--utility-dock-height"],undefined);
   iframe.contentDocument=new s.Document();const replacement=iframe.contentDocument.createElement("dialog");iframe.contentDocument.body.append(replacement);replacement.showModal();dockUI.sync();
   assert.equal(oldObserver.disconnected,true,"navigated iframe document retained its MutationObserver");
   assert.equal(inner.style["--utility-dock-height"],undefined,"old but connected iframe document retained its layout reservation");
-  assert.equal(inner.classList.contains("utility-dock-host"),false);assert.equal(dock.parentElement,replacement);assert.equal(dock.children.find(value=>value.id==="selection"),comparison);
+  assert.equal(inner.classList.contains("utility-dock-host"),false);assert.equal(dock.parentElement,replacement);assert.equal(dock.querySelector("#selection"),comparison);
   inner.close();s.flush();assert.equal(dock.parentElement,replacement,"retired iframe mutation displaced the live dock");
 
   replacement.close();s.flush();
@@ -198,23 +202,55 @@ function patientDockPlacement(){
   const progress=s.element("aside"),comparison=s.element("div");
   ui.attach("progress",progress,10);ui.attach("comparison",comparison,20);
   const dock=s.document.getElementById("utilityDock");
-  assert.equal(dock.parentElement,collection,"patient progress did not share the shortcut surface");
-  assert.equal(collection.firstElementChild,dock,"progress must precede shortcuts even on the mobile block layout");
-  assert.equal(dock.classList.contains("utility-dock-inline"),true);
-  assert.equal(summary.parentElement,collection);assert.equal(launch.parentElement,actions);
-  page.hidden=true;s.flush();assert.equal(dock.parentElement,s.document.body,"navigation left utilities in a hidden patient page");
-  assert.equal(dock.classList.contains("utility-dock-inline"),false);
-  assert.equal(collection.classList.contains("utility-dock-host"),false);
-  assert.equal(collection.style["--utility-dock-height"],undefined);
-  page.hidden=false;s.flush();assert.equal(dock.parentElement,collection);
-  assert.equal(s.document.body.classList.contains("utility-dock-host"),false,"returning to inline status retained floating padding");
-  assert.equal(s.document.body.style["--utility-dock-height"],undefined);
+  assert.equal(dock.parentElement,s.document.body);
+  assert.equal(collection.firstElementChild,summary,"progress shifted the patient actions");
+  assert.equal(launch.parentElement,actions);
+  for (const value of [true,false]) {
+    page.hidden=value;s.flush();assert.equal(dock.parentElement,s.document.body);
+    assert.equal(s.document.body.style["--utility-dock-height"],undefined);
+  }
   const reader=s.element("dialog");reader.showModal();s.flush();assert.equal(dock.parentElement,reader);
-  assert.equal(dock.classList.contains("utility-dock-inline"),false);assert.equal(dock.classList.contains("utility-dock-modal"),true);
-  reader.close();s.flush();assert.equal(dock.parentElement,collection);assert.equal(collection.firstElementChild,dock);
+  reader.close();s.flush();assert.equal(dock.parentElement,s.document.body);
   const settings=s.element("dialog");settings.dataset.utilityDock="hide";settings.showModal();s.flush();assert.equal(dock.hidden,true);
-  settings.close();s.flush();assert.equal(dock.parentElement,collection);assert.equal(dock.hidden,false);
-  progress.hidden=comparison.hidden=true;ui.sync();assert.equal(dock.hidden,true);assert.equal(collection.classList.contains("utility-dock-host"),false);
+  settings.close();s.flush();assert.equal(dock.hidden,false);
+  progress.hidden=comparison.hidden=true;ui.sync();assert.equal(dock.hidden,true);
+}
+
+function utilityInteraction(){
+  const s=environment();s.load("vghks_bot/static/utility-dock.js");
+  const ui=s.window.UtilityDock;ui.context(accountA);
+  const get=id=>s.document.getElementById(id);
+  const dock=get("utilityDock"),button=get("utilityButton"),panel=get("utilityPanel"),badge=get("utilityBadge");
+  const card=s.element("div");ui.attach("capture",card,1);
+  ui.update("capture",{active:true,label:"合成辨識",done:1,total:4});
+  assert.equal(panel.hidden,true);assert.equal(get("utilityValue").textContent,"25%");
+  ui.update("progress",{active:true,label:"抓取",done:8,total:9});
+  assert.equal(get("utilityValue").hidden,true,"mixed units were aggregated into a percentage");
+  assert.equal(button.dataset.state,"working");
+  const pointer=(type,clientX,clientY)=>button.dispatchEvent({type,clientX,clientY,pointerId:1,button:0,detail:1});
+  dock.rect={left:1220,top:840};
+  pointer("pointerdown",1240,860);pointer("pointermove",-20,510);pointer("pointerup",-20,510);pointer("click",-20,510);
+  assert.equal(dock.style.left,"14px");assert.equal(dock.style.top,"490px");
+  assert.equal(panel.hidden,true,"drag opened the panel");
+  ui.notify("已擷取",{source:"capture"});ui.notify("已擷取",{source:"capture"});
+  assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);
+  ui.notify("部分完成",{issue:true});assert.equal(badge.textContent,"!");
+  pointer("pointerdown",34,510);pointer("pointerup",34,510);pointer("click",34,510);
+  assert.equal(panel.hidden,false);assert.equal(badge.hidden,true);assert.equal(panel.style.left,"14px");
+  assert.equal(get("utilityNotices").children.length,2);
+  let prevented=false;
+  s.document.dispatchEvent({type:"keydown",key:"Escape",preventDefault(){prevented=true;},stopImmediatePropagation(){}});
+  assert.ok(prevented);assert.equal(s.document.activeElement,button);assert.equal(panel.hidden,true);
+  pointer("click",34,510);s.document.dispatchEvent({type:"pointerdown",target:s.document.body});
+  assert.equal(panel.hidden,true);
+  for(let i=0;i<25;i++)ui.notify("本機完成 "+i);
+  assert.equal(get("utilityNotices").children.length,20);
+  pointer("click",34,510);get("utilityHide").dispatchEvent({type:"click"});
+  assert.equal(dock.hidden,true);ui.sync();assert.equal(dock.hidden,true);
+  [...s.timeouts.values()].find(timer=>timer.delay===15000).callback();
+  assert.equal(dock.hidden,false);assert.equal(panel.hidden,true);
+  ui.context(accountB);assert.equal(get("utilityNotices").textContent,"");assert.equal(badge.hidden,true);
+  assert.equal(s.requests.length,0);
 }
 
 function progressClockCleanup(){
@@ -223,7 +259,9 @@ function progressClockCleanup(){
   progress.publish({id:"SYNTHETIC",kind:"history",name:"合成報告",status:"running",created_at:new Date(s.now()).toISOString(),progress:{done:0,total:1}},accountA);
   const card=s.document.getElementById("floatingJobProgress"),firstClock=card.querySelector(".clinical-loading-elapsed");
   assert.equal(card.hidden,false);assert.equal(s.intervals.size,1);s.advance(1000);assert.equal(firstClock.textContent,"1 秒");
-  const expand=card.querySelector("button");expand.focus();
+  s.document.getElementById("utilityButton").dispatchEvent({type:"click"});
+  assert.ok(card.querySelector(".floating-job-row"));assert.ok(!card.classList.contains("minimized"));
+  card.querySelector("button").focus();
   progress.publish({id:"SYNTHETIC",status:"running",progress:{done:1,total:2}},accountA);
   const currentClock=card.querySelector(".clinical-loading-elapsed");assert.notEqual(currentClock,firstClock);assert.equal(s.intervals.size,1,"rebuilding a job card leaked its previous elapsed timer");
   assert.equal(s.document.activeElement,card.querySelector("button"),"job status refresh dropped keyboard focus");
@@ -551,8 +589,9 @@ async function confirmationSafety(){
   const tray=group.querySelector(".compare-tray"),compare=s.document.getElementById("fileCompareDialog");
   // Native dialog restoration can lose focus when its old trigger has been adopted.
   compare.beforeClose=()=>{s.document.activeElement=s.document.body;frame.contentDocument.activeElement=frame.contentDocument.body;};
+  const launcher=dock.querySelector("#utilityButton");launcher.dispatchEvent({type:"click"});
   tray.focus();tray.dispatchEvent({type:"click"});assert.equal(compare.open,true);assert.equal(tray.ownerDocument,s.document);
-  compare.close();assert.equal(tray.ownerDocument,frame.contentDocument);assert.equal(frame.contentDocument.activeElement,tray,"closing compare lost the original adopted tray trigger");
+  compare.close();assert.equal(tray.ownerDocument,frame.contentDocument);assert.equal(frame.contentDocument.activeElement,launcher,"closing compare lost the visible launcher");
   assert.equal(group.querySelector(".compare-tray"),tray,"restoring focus recreated the original comparison control");
   tray.dispatchEvent({type:"click"});ui.context(accountA,"SYN002");
   assert.equal(compare.open,false);assert.notEqual(frame.contentDocument.activeElement,tray,"patient switch restored focus to an old patient's trigger");
@@ -592,4 +631,4 @@ async function comparisonWorkspaceVisibility(){
   assert.equal(s.requests.length,0,"presentation changes issued attachment or mutation requests");
 }
 
-(async()=>{await clocksWhilePending();dockPlacement();patientDockPlacement();progressClockCleanup();await comparisonPatientDetails();comparisonZoomReset();comparisonFitModes();comparisonSwitchFocus();await scanPreviewLifecycle();await scanArchiveSelection();await confirmationSafety();await comparisonWorkspaceVisibility();process.stdout.write("Utility control clocks, dock placement, confirmations and selection isolation checks passed\nModal footer, native PDF zoom guidance and persistent image zoom reset checks passed\nComparison patient detail switching, shortcut visibility and retained selection checks passed\nPatient progress and shortcut surface lifecycle checks passed\n");})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await clocksWhilePending();dockPlacement();patientDockPlacement();utilityInteraction();progressClockCleanup();await comparisonPatientDetails();comparisonZoomReset();comparisonFitModes();comparisonSwitchFocus();await scanPreviewLifecycle();await scanArchiveSelection();await confirmationSafety();await comparisonWorkspaceVisibility();process.stdout.write("Utility control clocks, dock placement, confirmations and selection isolation checks passed\nFloating launcher, native PDF zoom guidance and persistent image zoom reset checks passed\nComparison patient detail switching, shortcut visibility and retained selection checks passed\nPatient progress and shortcut surface lifecycle checks passed\n");})().catch(error=>{console.error(error);process.exitCode=1;});

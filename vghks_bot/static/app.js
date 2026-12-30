@@ -35,6 +35,10 @@ function button(text, action, className) {
   return node;
 }
 function notify(message, error = false) {
+  if (embedded && !error) {
+    parent.postMessage({type:"bot:utility-notice",account:embeddedAccount,message},location.origin);
+    return;
+  }
   if (error) {
     $("#notice").textContent = message;
     $("#notice").hidden = false;

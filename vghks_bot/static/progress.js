@@ -17,10 +17,30 @@ window.JobProgress = (() => {
     if(!embedded||event.origin!==location.origin||event.source!==parent||event.data?.account!==scopedAccount||event.data.type!=="bot:workspace-visibility")return;
     workspaceVisible=!!event.data.visible;resumeVisible();
   });
-  let owner=scopedAccount||"local",card=null,cardSignature="",minimized=true,expanded=false,serial=0,readOnly=false;
+  let owner=scopedAccount||"local",card=null,cardSignature="",minimized=true,serial=0,readOnly=false,view=0;
   const dialogStack=[];
   const taskNames={list:"門診清單",review:"病歷檢閱",resolve:"病人基本資料",profile:"病人基本資料",history:"歷史資料",analysis:"進階工具",surgery_schedule:"手術排程",approval_sync:"審查同步",approval_case:"審查明細",earnings_capture:"薪資業績",earnings_options:"薪資期別"};
-  function publish(run,account=owner){
+  const results={completed:"已完成",partial:"部分完成",failed:"失敗",interrupted:"已中斷",paused:"已暫停",
+    cancelled:"已暫停",forbidden:"權限不足",waiting_authorization:"等待授權"};
+  // Notifications and the collapsed icon use fixed labels. Names, stages,
+  // errors and user-entered text stay in the account's detailed view.
+  const taskLabel=kind=>Object.hasOwn(taskNames,kind)?taskNames[kind]:"資料抓取";
+  function notify(next,old){
+    if(!old||old._view!==view||!activeStatuses.has(old.status)||!Object.hasOwn(results,next.status))return;
+    const result=next._needsAccess?"等待授權":results[next.status];
+    window.UtilityDock?.notify?.(taskLabel(next.kind)+result,{source:"progress",
+      issue:next._needsAccess||!["completed","cancelled"].includes(next.status)});
+  }
+  function updateDock(rows){
+    const active=rows.filter(run=>activeStatuses.has(run.status));
+    const counts=active.map(value);
+    const known=counts.every(p=>p.unit===counts[0].unit&&Number.isSafeInteger(p.total)&&p.total>0);
+    const total=known?counts.reduce((sum,p)=>sum+p.total,0):0;
+    const done=known?counts.reduce((sum,p)=>sum+Math.min(p.total,Number.isSafeInteger(p.done)&&p.done>0?p.done:0),0):0;
+    const label=active.length>1?"資料抓取 "+active.length+" 項":taskLabel(active[0]?.kind);
+    window.UtilityDock?.update?.("progress",{active:!!active.length,done,total,label});
+  }
+  function publish(run,account=owner,observedView=view){
     if(!run?.id||!account)return;
     prune();
     const key=account+":"+run.id,old=tasks.get(key);
@@ -46,6 +66,7 @@ window.JobProgress = (() => {
     }
     const started=Date.parse(run.created_at||"");
     const next={...old,_owner:account,_ended:ended,_clockStart:old?._clockStart??(Number.isFinite(started)?started:Date.now())};
+    next._needsAccess=terminal&&run.status!=="completed"&&(run.error_code==="PRQ_ACCESS_REVIEW_REQUIRED"||run._needsAccess===true);
     for(const field of ["id","name","kind","status","source","message","created_at","finished_at","updated_at","revision","read_only","_pending","_claimed"])
       if(field in run)next[field]=run[field];
     if(run.progress)next.progress={done:run.progress.done,total:run.progress.total,failed:run.progress.failed,unit:run.progress.unit,stage:run.progress.stage};
@@ -58,6 +79,12 @@ window.JobProgress = (() => {
       if(retained||old||(terminal&&(!previous||newer)))parent.postMessage({type:"bot:progress",account,runs:[next]},location.origin);
       return;
     }
+    // A response sent before switching away and back can still carry this
+    // account's ID. It must not arm or deliver notifications in the new view.
+    if(account===owner&&observedView===view&&retained){
+      if(terminal)notify(next,old);
+      else next._view=view;
+    }
     renderCard();
   }
   function watchedRuns(account=owner){
@@ -68,7 +95,11 @@ window.JobProgress = (() => {
     const run={id:"pending-"+(++serial)+"-"+Date.now(),name,status:"queued",created_at:new Date().toISOString(),_pending:true,progress:{done:0,total:null,unit:"項",stage}};
     publish(run,account);return run;
   }
-  function context(account,readonly=false){owner=account;readOnly=readonly;minimized=true;expanded=false;window.UtilityDock?.context(account);renderCard();}
+  function context(account,readonly=false){
+    if(owner!==account||readOnly!==readonly)view++;
+    owner=account;readOnly=readonly;minimized=true;
+    window.UtilityDock?.context(account);renderCard();
+  }
   function live(run){return activeStatuses.has(run.status)||Date.now()-(run._ended||0)<(run.status==="completed"?5000:15000);}
   function prune(){for(const [key,run] of tasks)if(!live(run))tasks.delete(key);}
   function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
@@ -91,28 +122,39 @@ window.JobProgress = (() => {
   function renderCard(){
     prune();if(embedded)return;
     const rows=[...tasks.values()].filter(run=>run._owner===owner&&live(run)).sort((a,b)=>Number(activeStatuses.has(b.status))-Number(activeStatuses.has(a.status)));
-    const signature=JSON.stringify([owner,minimized,expanded,readOnly,rows.map(run=>[run.id,run.name,run.kind,run.status,run._pending,run.read_only,run.progress,run.counts,run.message])]);
+    const docked=typeof window.UtilityDock?.update==="function",collapsed=!docked&&minimized;
+    const signature=JSON.stringify([owner,docked,collapsed,readOnly,rows.map(run=>[run.id,run.name,run.kind,run.status,run._pending,run._needsAccess,run.read_only,run.progress,run.counts,run.message])]);
     if(card&&cardSignature===signature){window.UtilityDock?.sync();return;}
     mountCard();if(!card)return;cardSignature=signature;
-    card.hidden=!rows.length;if(!rows.length){for(const clock of card.querySelectorAll(".clinical-loading-elapsed"))clock.dispose?.();card.replaceChildren();window.UtilityDock?.sync();return;}
+    card.hidden=!rows.length;
+    if(docked)updateDock(rows);
+    if(!rows.length){for(const clock of card.querySelectorAll(".clinical-loading-elapsed"))clock.dispose?.();card.replaceChildren();window.UtilityDock?.sync();return;}
     const focused=card.ownerDocument.activeElement;
     const focus=card.contains(focused)?focused.dataset.action:null;
     for(const clock of card.querySelectorAll(".clinical-loading-elapsed"))clock.dispose?.();
-    card.replaceChildren();card.classList.toggle("minimized",minimized);
+    card.replaceChildren();card.classList.toggle("minimized",collapsed);
     const head=element("div",undefined,"floating-job-head");
-    const title=control((rows[0].name||taskNames[rows[0].kind]||"資料抓取")+(rows.length>1?` · ${rows.length} 項`:""),()=>{minimized=!minimized;expanded=!minimized;renderCard();});
-    title.dataset.action="expand";title.setAttribute("aria-expanded",String(!minimized));
-    head.append(title);
+    const toggleCard=()=>{minimized=!minimized;renderCard();};
+    if(docked)head.append(element("strong","資料抓取 · "+rows.length+" 項"));
+    else{
+      const title=control((rows[0].name||taskLabel(rows[0].kind))+(rows.length>1?` · ${rows.length} 項`:""),toggleCard);
+      title.dataset.action="expand";title.setAttribute("aria-expanded",String(!collapsed));
+      head.append(title);
+    }
     if(activeStatuses.has(rows[0].status)){
       const icon=element("span",undefined,"clinical-loading-icon");icon.setAttribute("aria-hidden","true");head.append(icon);
       if(window.ClinicalUI?.elapsed)head.append(window.ClinicalUI.elapsed({startedAt:rows[0]._clockStart}));
-    }else head.append(element("small",({completed:"完成",partial:"部分完成",failed:"失敗",paused:"已暫停"})[rows[0].status]||rows[0].status));
-    const toggle=control(minimized?"＋":"−",()=>{minimized=!minimized;expanded=!minimized;renderCard();});toggle.dataset.action="minimize";toggle.setAttribute("aria-label",minimized?"展開抓取進度":"縮小抓取進度");head.append(toggle);card.append(head);
-    if(!minimized)for(const run of (expanded?rows:rows.slice(0,1))){
+    }else head.append(element("small",rows[0]._needsAccess?"等待授權":results[rows[0].status]||rows[0].status));
+    if(!docked){
+      const toggle=control(collapsed?"＋":"−",toggleCard);toggle.dataset.action="minimize";
+      toggle.setAttribute("aria-label",collapsed?"展開抓取進度":"縮小抓取進度");head.append(toggle);
+    }
+    card.append(head);
+    if(!collapsed)for(const run of rows){
       const row=element("div",undefined,"floating-job-row");row.dataset.taskId=run.id;
-      if(expanded)row.append(element("strong",run.name||taskNames[run.kind]||"資料抓取"));
+      row.append(element("strong",run.name||taskLabel(run.kind)));
       row.append(create(run));
-      const status=element("small",({queued:"排隊中",running:"執行中",cancelling:"暫停中",completed:"完成",partial:"部分完成",failed:"失敗",paused:"待續跑",interrupted:"待續跑",cancelled:"已暫停"})[run.status]||run.status);
+      const status=element("small",run._needsAccess?"等待授權":({queued:"排隊中",running:"執行中",cancelling:"暫停中",completed:"完成",paused:"待續跑",interrupted:"待續跑"})[run.status]||results[run.status]||run.status);
       const actions=element("div",undefined,"floating-job-actions");actions.append(status);
       const action=(label,type)=>{const button=control(label,()=>window.dispatchEvent(new CustomEvent("jobprogressaction",{detail:{action:type,run}})));button.dataset.action=type+run.id;actions.append(button);};
       if(!run._pending&&!readOnly&&!run.read_only){if(activeStatuses.has(run.status))action("暫停","stop");else if(run.status!=="completed"&&run.kind!=="list")action("續跑","resume");}
@@ -155,6 +197,7 @@ window.JobProgress = (() => {
     const match=url.pathname.match(/^\/api\/accounts\/([a-f0-9]{32})(\/.*)$/);
     const account=match?.[1]||scopedAccount||"local",path=match?.[2]||url.pathname.replace(/^\/api/,"");
     const local=url.origin===location.origin&&url.pathname.startsWith("/api/");
+    const dispatched=view,observe=run=>publish(run,account,dispatched);
     const watchedAtDispatch=new Map();
     if(local&&path==="/status"){
       for(const id of (url.searchParams.get("run")||"").split(",").slice(0,20)){
@@ -179,14 +222,14 @@ window.JobProgress = (() => {
             const ids=data.run_ids||[data.task_id||data.id].filter(Boolean);
             for(const id of ids){
               if(tasks.has(account+":"+id))continue;
-              publish({id,kind,name,status:"queued",created_at:placeholder.created_at,source:path==="/tasks/start"?"bot":"run",progress:{done:0,total:null,unit:"項",stage:"任務已送出"}},account);
+              observe({id,kind,name,status:"queued",created_at:placeholder.created_at,source:path==="/tasks/start"?"bot":"run",progress:{done:0,total:null,unit:"項",stage:"任務已送出"}});
             }
-          }else publish({...placeholder,status:"failed",finished_at:new Date().toISOString(),progress:{done:0,total:null,stage:data.error||"操作未完成"}},account);
+          }else observe({...placeholder,status:"failed",finished_at:new Date().toISOString(),progress:{done:0,total:null,stage:data.error||"操作未完成"}});
         }
         if(response.ok){
-          for(const run of data.runs||[])if(run.kind!=="bot")publish({...run,source:"run"},account);
-          for(const run of data.tasks||[])publish({...run,source:"bot"},account);
-          if(path==="/tasks/detail")publish({...data,source:"bot"},account);
+          for(const run of data.runs||[])if(run.kind!=="bot")observe({...run,source:"run"});
+          for(const run of data.tasks||[])observe({...run,source:"bot"});
+          if(path==="/tasks/detail")observe({...data,source:"bot"});
           if(path==="/status"&&data.missing_run_ids?.length){
             for(const id of data.missing_run_ids){
               const key=account+":"+id;
@@ -197,7 +240,7 @@ window.JobProgress = (() => {
         }
       }
       return response;
-    }catch(error){if(placeholder)publish({...placeholder,status:"failed",finished_at:new Date().toISOString(),progress:{done:0,total:null,stage:error.message||"連線未完成"}},account);throw error;}
+    }catch(error){if(placeholder)observe({...placeholder,status:"failed",finished_at:new Date().toISOString(),progress:{done:0,total:null,stage:error.message||"連線未完成"}});throw error;}
   };
   function removePending(id,account=owner){tasks.delete(account+":"+id);if(embedded)parent.postMessage({type:"bot:progress-remove",account,id},location.origin);renderCard();}
   function receive(event,frames,account,readOnly=false){

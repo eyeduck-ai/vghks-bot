@@ -115,7 +115,15 @@ window.WorkspaceFocus=(()=>{
  return {sync,leave};
 })();
 
-function say(message,error=false){const n=$(error?"#notice":"#toast");n.textContent=message;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,error?9000:3500);}
+function say(message,error=false){
+ if(account&&$("#entry").hidden&&window.UtilityDock?.notify){
+  window.UtilityDock.notify(message,{issue:error});
+  if(!error)return;
+ }
+ const n=$(error?"#notice":"#toast");
+ n.textContent=message;n.hidden=false;clearTimeout(toastTimer);
+ toastTimer=setTimeout(()=>n.hidden=true,error?9000:3500);
+}
 function applyReadonly(){window.SheetManagement?.readonly();window.DatabaseUI?.readonly();window.ReviewHandoff?.renderSelection();}
 async function act(callback,source=document.activeElement){$("#notice").hidden=true;const revision=epoch,control=source?.tagName==="BUTTON"?source:null;if(control?.dataset.busy)return;const wasDisabled=control?.disabled;if(control){control.dataset.busy="true";control.setAttribute("aria-busy","true");control.disabled=true;}try{return await callback();}catch(e){if(e.name!=="AbortError")say(e.message||"操作未完成",true);}finally{if(control){delete control.dataset.busy;control.removeAttribute("aria-busy");if(control.isConnected&&revision===epoch)control.disabled=!!wasDisabled;}}}
 async function request(path, body, scoped=true, options={}){
@@ -299,6 +307,7 @@ async function loadAccount(key){
 }
 function updateReviewLayout(){document.body.classList.toggle("review-result-compact",page==="review"&&!!reviewData&&!reviewSetupExpanded);}
 function showPage(name){
+ if(page!==name)window.UtilityDock?.close();
  if(page==="module"&&name!=="module")captureCataractScroll();
  page=name;
  document.body.classList.toggle("module-workspace",name==="module");
@@ -1225,6 +1234,13 @@ window.addEventListener("message",event=>{
  if(event.origin!==location.origin||!frames.some(frame=>event.source===frame.contentWindow))return;
  if(event.data?.type==="bot:analysis-handoff"){window.ReviewHandoff?.receiveAnalysis(event);return;}
  if(!root)return;
+ if(event.data?.type==="bot:utility-notice"){
+  if(page==="module"&&event.source===activeModuleFrame().contentWindow&&activeModuleFrame().dataset.account===account&&
+     event.data.account===account&&typeof event.data.message==="string"){
+   window.UtilityDock?.notify(event.data.message,{source:"module"});
+  }
+  return;
+ }
  if(event.data?.type==="bot:capture-started"){
   if(event.data.account===account&&frames.some(frame=>frame.contentWindow===event.source&&frame.dataset.account===account)
      &&!document.hidden&&!stopped&&!pollBusy){

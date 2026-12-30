@@ -61,6 +61,8 @@ window.FileCompare = (() => {
     mrn = nextMrn || "";
     patientName = nextName || "";
     compareTrigger = null;
+    clearTimeout(feedbackTimer);
+    if (feedbackNode) feedbackNode.hidden = true;
     selectionRevision++;
     items = [];
     activeIndex = 0;
@@ -90,13 +92,17 @@ window.FileCompare = (() => {
     }
     render();
   }
-  function announce(value) {
+  function announce(value,issue=false) {
     if (embedded) {
       window.dispatchEvent(new CustomEvent("filecomparemessage", {detail:value}));
       return;
     }
     const feedback = feedbackNode;
     if (!feedback || !outpatient) return;
+    if (issue && window.UtilityDock?.notify) {
+      window.UtilityDock.notify(value,{source:"comparison",issue:true});
+      return;
+    }
     feedback.textContent = value;
     feedback.hidden = false;
     clearTimeout(feedbackTimer);
@@ -110,8 +116,8 @@ window.FileCompare = (() => {
       return;
     }
     if (account !== value.account || mrn !== value.mrn) throw new Error("病人或帳號已切換，請從目前畫面重新選取檔案。");
-    if (items.some(item => item.digest === value.digest)) {announce("此檔案已在比較清單中。"); return false;}
-    if (items.length >= limit) {announce("比較清單最多可加入 6 份檔案。"); throw new Error("比較清單最多可加入 6 份檔案。");}
+    if (items.some(item => item.digest === value.digest)) {announce("此檔案已在比較清單中。",true); return false;}
+    if (items.length >= limit) {announce("比較清單最多可加入 6 份檔案。",true); throw new Error("比較清單最多可加入 6 份檔案。");}
     items.push({...value, zoom:1, fit:"width", selectionOrder:Math.max(0, ...items.map(item => item.selectionOrder)) + 1});
     selectionRevision++;
     activeIndex = items.length - 1;
@@ -180,10 +186,10 @@ window.FileCompare = (() => {
     const trayGroup = make("div", undefined, "compare-tray-group");
     trayGroupNode = trayGroup;
     trayGroup.id = "fileCompareTrayGroup";trayGroup.hidden = true;
-    const clearSelection = button("×", () => {void requestClear();});
+    const clearSelection = button(window.UtilityDock ? "清除比較" : "×", () => {void requestClear();});
     clearSelection.id = "fileCompareClear";clearSelection.className = "compare-clear";
     clearSelection.setAttribute("aria-label", "清除比較");clearSelection.title = "清除比較";
-    const clearLabel = make("span", "清除比較", "compare-clear-label");clearSelection.append(clearLabel);
+    if (!window.UtilityDock) clearSelection.append(make("span", "清除比較", "compare-clear-label"));
     trayGroup.append(tray, clearSelection);
     const feedback = make("div", "", "compare-feedback");
     feedbackNode = feedback;
@@ -281,7 +287,7 @@ window.FileCompare = (() => {
         const confirmed = prompt.returnValue === "clear";prompt.returnValue = "";clearing = null;
         const same = account === selectedAccount && mrn === selectedMrn && selectionRevision === revision;
         if (confirmed && same) {clear();announce("已清除比較佇列，已保存附件仍保留。");}
-        else if (confirmed) announce("比較清單已更新，請重新確認清除。");
+        else if (confirmed) announce("比較清單已更新，請重新確認清除。",true);
         window.UtilityDock?.sync();resolve(confirmed && same);
       }, {once:true});
     });
@@ -295,6 +301,10 @@ window.FileCompare = (() => {
     const dialog = document.getElementById("fileCompareDialog");
     if (!dialog.open) {
       compareTrigger = event?.currentTarget || trayNode?.ownerDocument?.activeElement || document.activeElement;
+      if (compareTrigger===trayNode && window.UtilityDock) {
+        compareTrigger = trayNode.ownerDocument.getElementById("utilityButton");
+        window.UtilityDock.close(true);
+      }
       dialog.showModal();
     }
     render();
@@ -581,6 +591,7 @@ window.FileCompare = (() => {
     mount();
     const tray = trayNode;
     tray.hidden = !outpatient || !items.length;
+    trayGroupNode.dataset.count = String(items.length);
     tray.textContent = `查看比較 · ${items.length} / ${limit}`;
     trayGroupNode.hidden = !outpatient || !items.length;
     document.getElementById("fileCompareClearAll").disabled = !items.length;

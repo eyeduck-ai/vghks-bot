@@ -83,6 +83,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 快速判讀 | `ClinicalUI` 提供姓名、病歷號、年齡和比例元件。低頻選項收進設定，警示用數字或可存取圖示。參考 `progress.js` 區分等待、部分完成、無資料及失敗。只更新變動列，延遲回應須比對目前帳號、病人、條件與請求序號。 |
 | 開啟來源 | 沿用 `report-gallery.js`、`file-compare.js`、`soap-view.js`。單欄圖片不可裁切，放大後仍能切換同份報告。關閉詳細來源後回原列，保留捲動、篩選、勾選和未儲存草稿。外部文字用 `textContent`。 |
 
+**進度與通知**　由主程式的 `UtilityDock` 集中顯示。用 `attach` 登記明細、`update` 更新已完成數與總量，狀態轉換時用 `notify` 傳入簡短文字。不同單位分開呈現。圖示與進度通知使用固定名稱，避免帶入病人識別或原始錯誤。工具頁沿用既有帳號驗證及輪詢。切換帳號時清除通知，切換對話框只移動共用容器，保留報告尺寸、捲動與工作。確認、登入與診斷視窗維持原本的隱藏規則。
+
 獨立頁面與工具框架須各自載入色票。單檔研討報告會內嵌色票，白內障術前 ZIP 則在 `_viewer/` 內附上同一份色票。驗收時請斷開外部連線，檢查解壓後的首頁和病人頁、單檔報告與趨勢圖。
 
 ### IVI 與青光眼共用的檢閱流程
@@ -149,6 +151,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 病歷檢閱與進階工具雙向轉送，間隔超過 60 秒 | 已驗證的完整歷史 SOAP 與單次數值各新增 **0 次**院內讀取。允許身分及近期索引查詢。 | `test_retina_shared.py`、`test_order_index_reuse.py` |
 | 同資源多讀者、跨日補執行、照片更版 | 相同範圍可重用，不同帳號互不混用。缺一張只補該張，下載中斷仍保留可讀照片。 | `test_resource_policy.py`、`test_retina_projection.py` |
 | 本機辨識中切換病人、工具或帳號 | 先前開啟的病人接續處理新圖，未開啟者不加入。窄螢幕可見進度與通知，取消不誤報完成。 | `test_capture_status.py`、`test_retina_capture.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py` |
+| 懸浮圖示與報告 | 拖移後原位置可操作。浮窗留在可見範圍，收合與展開不改變影像尺寸。比較與清除確認可跨視窗使用。 | `test_utility_controls.py`、`test_job_progress.py`、`bot_glaucoma_entry.py` |
 | 前景插隊、暫停、取消、登出 | 背景能續跑，寫入不被越過，調閱等待不占名額。 | `test_request_scheduler.py`、`test_task_focus.py`、`test_cataract_queue.py` |
 | 換人、勾選、重複轉送、成員撤銷 | 選取與焦點獨立，舊回應不覆蓋目前病人，失效清單不可用。 | `test_tool_handoff.py`、`test_handoff_selection_ui.py` |
 | 實際外框、窄視窗、開圖、返回及離線 | 單欄無裁切，核對草稿保留，普通版與 OCR 版可各自運作。 | `bot_retina_entry.py`、`test_retina_lazy.py` |

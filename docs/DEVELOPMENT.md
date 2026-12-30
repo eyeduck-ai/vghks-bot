@@ -95,6 +95,8 @@ py -3.11 -m venv .venv
 .venv/Scripts/python.exe tools/run_checks.py --tests-only
 .venv/Scripts/python.exe tools/run_checks.py --source-only
 # 青光眼和 IVI 擷取、授權、取消及人工修訂
+.venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_utility_controls.py"
+.venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_job_progress.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_capture_status.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_glaucoma*.py"
 .venv/Scripts/python.exe -B -m unittest discover -s tests -p "test_retina*.py"
