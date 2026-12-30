@@ -9,11 +9,11 @@ from vghks_sdk.models import BinaryAsset
 
 from .analysis_fetch import model, order_identity, validate_case_report, validate_patient
 from .analysis_store import digest
-from .eye_archive import SCHEMA, clinical
+from .eye_archive import LEGACY_SCHEMA, SCHEMA, clinical
 from .eye_oct import is_oct
-from .eye_patient import ASSET_GROUPS, order_attachments, pick
+from .eye_patient import ASSET_GROUPS, ORDER_OPTIONS, order_parts, pick
 from .ophthalmic_orders import SCOPE_KEY, eye_visit_signature, is_eye_visit
-from .order_display import display_group
+from .order_display import ORDER_TYPES, order_category
 from .order_indexes import OrderIndexes
 from .report_cache import order_revision, result_complete
 from .retina_download.archive import filtered
@@ -47,7 +47,7 @@ def _observed(value):
 def _order(row):
     order = pick(row, "mrn", "case_type", "case_no", "name", "order_date", "execution_date", "status", "requester")
     if (not all(isinstance(value, str) for value in order.values()) or not isinstance(row["sequence_no"], str)
-            or not display_group(order["name"])["ophthalmic"] or row["ophthalmic"] is not True):
+            or row["ophthalmic"] is not True):
         raise ValueError("離線醫囑不在眼科檢查範圍。")
     # Recompute the original identity, without reconstructing any navigation link.
     # An explicit empty sequence on a detail reference and a missing
@@ -76,8 +76,9 @@ class _Restore:
                 raise ValueError("資料不在這次勾選的範圍。")
         self.issues = self.patient["issues"]
         self.gaps = {(i["part"], i.get("position")) for i in self.issues}
-        self.legacy = patient.get("schema") != SCHEMA and not (any("lookup_mrn" in row for row in self.patient["visits"])
-                           or any("case" in row for row in self.patient["orders"]))
+        self.legacy = patient.get("schema", LEGACY_SCHEMA) == LEGACY_SCHEMA and not (
+            any("lookup_mrn" in row for row in self.patient["visits"])
+            or any("case" in row for row in self.patient["orders"]))
         self.profile = {}
         self.visits, self.notes, self.files, self.contexts = {}, {}, {}, {}
         self.retina = {"mrn": self.mrn, "visits": [], "orders": [], "files": []}
@@ -166,10 +167,9 @@ class _Restore:
         self.notes[key] = record["date"]
         view["soap"] = note
 
-    def attachments(self, row, owner, *, retina, surgery=False):
+    def attachments(self, row, owner, *, retina, allowed, surgery=False):
         assets, files = [], []
         for source in row["attachments"]:
-            allowed = self.options["surgery_files"] if surgery else order_attachments(self.options, row["name"])
             if not allowed:
                 raise ValueError("離線附件不在打包範圍內。")
             sha, mime = source["sha256"], source["mime"]
@@ -197,7 +197,8 @@ class _Restore:
             category = _category(row["procedure"], *row["titles"]) or "other"
             if row["category"] != category or category == "other" and not self.options["all_surgeries"]:
                 raise ValueError("離線手術分類或範圍不符。")
-            assets, files = self.attachments(row, ["surgery", i], surgery=True, retina=category != "other")
+            assets, files = self.attachments(row, ["surgery", i], surgery=True, retina=category != "other",
+                                             allowed=self.options["surgery_files"])
             item = pick(row, "procedure", "titles", "surgery_date", "category", "surgery_record_available")
             issues = ["SURGERY_NOTE_UNAVAILABLE"] if self.missing("surgery_files", position=i) else []
             rows.append({**item, "refs": [], "assets": assets, "issues": issues})
@@ -231,7 +232,7 @@ class _Restore:
         if source not in allowed:
             raise ValueError("離線醫囑不在病人已核對的就診範圍。")
 
-    def report(self, row, order, position):
+    def report(self, row, order, position, include_text, include_files):
         key = row["id"]
         if row["report_status"] not in {"ready", "partial", "missing", "no_links", "no_data", "not_executed", "complete"}:
             raise ValueError("離線醫囑報告狀態不符。")
@@ -246,11 +247,11 @@ class _Restore:
                 report[name].append({**pick(part, "text", "status", "text_extraction_notes"), "fields": fields})
         # Keep cataract and field studies out of the IVI image queue.
         selected = default_selected(order["name"]) or is_oct(order["name"])
-        assets, files = self.attachments(row, ["order", key], retina=selected)
+        assets, files = self.attachments(row, ["order", key], retina=selected, allowed=include_files)
         report["assets"] = assets
         if (self.missing("order_files", "report", position=position)
-                or not order_attachments(self.options, order["name"]) and report["status"] not in {"no_links", "not_executed"}
-                or not self.options["orders"]
+                or not include_files and report["status"] not in {"no_links", "not_executed"}
+                or not include_text
                 or report["status"] == "missing" and not row.get("report_saved_at")
                 or not result_complete(report, self.store)):
             report.update(status="partial", issues=[{"branch": "report", "code": "OFFLINE_PARTIAL",
@@ -268,14 +269,17 @@ class _Restore:
         orders = {}
         for i, row in enumerate(self.patient["orders"], 1):
             order = _order(row)
-            if not self.options["orders"] and (not self.options["oct"] or not is_oct(order["name"])
-                                                or row.get("texts") or row.get("details")):
+            category = order_category(order["name"])
+            if not category or self.patient.get("schema") == SCHEMA and row.get("order_type") != category:
+                raise ValueError("離線醫囑分類與檢查名稱不符。")
+            include_text, include_files = order_parts(self.options, category)
+            if not include_text and (not include_files or row.get("texts") or row.get("details")):
                 raise ValueError("醫囑不在打包範圍。")
             if row["id"] in orders:
                 raise ValueError("離線醫囑重複。")
             self.order_case(row, order, allowed)
             orders[row["id"]] = order
-            self.report(row, order, i)
+            self.report(row, order, i, include_text, include_files)
         rows = list(self.visits.values())
         if not self.patient.get("visits_checked_at") and not rows:
             return
@@ -295,7 +299,8 @@ class _Restore:
         self.save("orders-history:*", "order_index", list(orders.values()), observed, complete=False,
                   query_selector_sha256=indexes.selector, scope="eye_export")
         counts = self.patient["counts"]
-        complete = (self.options["orders"] and not self.missing("visits", "orders", "order_index", "patient")
+        complete = (all(self.options[f"order_{category}_text"] for category in ORDER_TYPES)
+                    and not self.missing("visits", "orders", "order_index", "patient")
                     and counts.get("order_queries", 0) >= 2
                     and counts.get("orders") == len(orders)
                     and counts.get("order_queries_done") == counts["order_queries"])
@@ -321,8 +326,8 @@ class _Restore:
                 if reviews := eye_approvals.restore(self.mrn, self.patient["approvals"]):
                     self.retina["reviews"] = reviews
         partial = (self.issues or self.patient["status"] == "partial" or
-                   not all(self.options[k] for k in ("soap", "numeric", "numeric_history", "orders", "oct",
-                                                     "order_files", "surgeries", "surgery_files")))
+                   not all(self.options[k] for k in ("soap", "numeric", "numeric_history", *ORDER_OPTIONS,
+                                                     "surgeries", "surgery_files")))
         self.retina.update(files=list(self.files.values()), issues=self.issues,
                            status="partial" if partial else "collected")
         library = self.work.retina.library

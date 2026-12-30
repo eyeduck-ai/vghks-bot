@@ -19,8 +19,16 @@ from .bot import BotApplication
 from .bot_store import Registry
 from .database_format import manifest
 from .downloads import EXTENSIONS
-from .eye_archive import LEGACY_SCHEMA, MAX_ARCHIVE, MAX_ASSET, MAX_FILES, MAX_JSON, SCHEMA
-from .eye_patient import LEGACY_OPTIONS, OPTIONS, options
+from .eye_archive import (
+    LEGACY_SCHEMA,
+    MAX_ARCHIVE,
+    MAX_ASSET,
+    MAX_FILES,
+    MAX_JSON,
+    SCHEMA,
+    V2_SCHEMA,
+)
+from .eye_patient import LEGACY_OPTIONS, OPTIONS, V2_OPTIONS, options
 from .eye_restore import restore_patient
 from .review import record_case
 from .review_history import ARCHIVE_MIMES
@@ -28,6 +36,7 @@ from .settings import timestamp, today
 from .tags import classification
 
 INVALID = "眼科 ZIP 格式、資料歸屬或檔案校驗不符。請重新取得完整的原始 ZIP。"
+SCHEMA_OPTIONS = {LEGACY_SCHEMA: LEGACY_OPTIONS, V2_SCHEMA: V2_OPTIONS, SCHEMA: OPTIONS.keys()}
 
 
 def _require(condition):
@@ -44,7 +53,7 @@ def _object(pairs):
 def _json(data):
     result = json.loads(data.decode("utf-8"), object_pairs_hook=_object,
                         parse_constant=lambda _: _require(False))
-    _require(isinstance(result, dict) and result.get("schema") in (LEGACY_SCHEMA, SCHEMA))
+    _require(isinstance(result, dict) and result.get("schema") in SCHEMA_OPTIONS)
     return result
 
 
@@ -65,7 +74,7 @@ class EyePackage:
                  and self.index["patient_count"] == len(rows))
         scope = self.index["options"]
         legacy = self.index["schema"] == LEGACY_SCHEMA
-        fields = LEGACY_OPTIONS if legacy else OPTIONS.keys()
+        fields = SCHEMA_OPTIONS[self.index["schema"]]
         _require(isinstance(scope, dict) and set(scope) == fields | {"contacts"} and type(scope["contacts"]) is bool)
         self.scope = {**options(scope, legacy=legacy), "contacts": scope["contacts"]}
         _require(not self.scope["contacts"] or self.scope["profile"])

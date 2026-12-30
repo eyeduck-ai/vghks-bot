@@ -25,7 +25,7 @@ from vghks_bot.retina_download.job import Job
 from vghks_bot.retina_download.orders import collect_orders, scan_orders
 from vghks_bot.settings import Settings
 
-OCT_ONLY = {**dict.fromkeys(OPTIONS, False), "oct": True}
+OCT_ONLY = {**dict.fromkeys(OPTIONS, False), "order_oct_files": True}
 EXAM = ClinicalOrder(MRN, "ONE", "O", "Micro sonography (both)", "2026-01-01", "2026-01-04", status="已執行")
 STUDY = PacsStudyRef(MRN, "EYE1")
 

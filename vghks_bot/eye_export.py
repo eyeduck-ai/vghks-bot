@@ -225,6 +225,7 @@ class EyeExport:
             header = ({**{key: task[key] for key in ("id", "message", "status", "progress")},
                        **options(task)} if task else None)
             return {"task": header, "options": options(task or {}), "stats": stats,
+                    "order_breakdown": bool(task and "order_oct_text" in task),
                     "revision": revision, "cleared": bool(cleared),
                     "online": self.app.gateway.online, "read_only": self.app.root.read_only,
                     "roster_revision": digest(list(members)), "roster_count": len(members),

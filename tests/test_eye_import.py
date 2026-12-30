@@ -165,7 +165,7 @@ class EyeImportTests(unittest.TestCase):
 
         def legacy(files, patients, index):
             index["schema"] = "vghks-eye-export-v1"
-            index["options"] = {k: index["options"][k] for k in ("order_files", "surgery_files", "all_surgeries", "contacts")}
+            index["options"] = {"order_files": True, "surgery_files": True, "all_surgeries": False, "contacts": False}
             for patient in patients:
                 patient.update(schema=index["schema"])
                 patient.pop("approvals", None)
@@ -174,6 +174,7 @@ class EyeImportTests(unittest.TestCase):
             for visit in patients[0]["visits"]:
                 visit.pop("lookup_mrn")
             for order in patients[0]["orders"]:
+                order.pop("order_type")
                 order.pop("case", None)
             patients[0].update(status="partial", issues=[{"part": "patient", "code": "INCOMPLETE_TASK"}])
             patients[1].update(status="forbidden", issues=[{"part": "patient", "code": "READ_FAILED"}])
@@ -189,6 +190,21 @@ class EyeImportTests(unittest.TestCase):
         task, = review.db.task_summaries()
         loaded, = review.results({"id": task["id"]})["patients"]
         self.assertEqual(loaded["status"], "partial")
+        self.factory.assert_not_called()
+
+    def test_v2_import_with_separate_oct_file_flag(self):
+        def v2(files, patients, index):
+            index["schema"] = "vghks-eye-export-v2"
+            scope = {k: v for k, v in index["options"].items() if not k.startswith("order_")}
+            index["options"] = dict(scope, orders=True, order_files=True, oct=True)
+            for patient in patients:
+                patient["schema"] = index["schema"]
+                for order in patient["orders"]:
+                    order.pop("order_type")
+
+        body = self.edited(v2)
+        result = self.manager.import_eye(io.BytesIO(body), len(body))
+        self.assertEqual(result["summary"], {"patients": 2, "records": 7, "partial": 0, "skipped": 0})
         self.factory.assert_not_called()
 
     def test_paused_before_any_data_does_not_open_empty_charts(self):

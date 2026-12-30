@@ -101,7 +101,7 @@ class EyeRestoreTests(unittest.TestCase):
         for order in data["orders"]:
             del order["case"]
             order["attachments"] = []
-        self.restore(data, order_files=False)
+        self.restore(data, **{key: False for key in OPTIONS if key.startswith("order_") and key.endswith("_files")})
         order, = self.work.analysis.cataract_orders(MRN)
         self.assertTrue(order["report_loaded"])
         self.assertFalse(order["report_complete"])

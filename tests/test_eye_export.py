@@ -33,7 +33,7 @@ from vghks_bot import eye_archive
 from vghks_bot.bot import BotApplication
 from vghks_bot.encoding import _report_attachment_scope
 from vghks_bot.eye_archive import SCHEMA
-from vghks_bot.eye_patient import OPTIONS
+from vghks_bot.eye_patient import OPTIONS, ORDER_OPTIONS, options
 from vghks_bot.settings import Settings
 from vghks_bot.tool_policy import FAMILIES, OWNER
 
@@ -198,13 +198,16 @@ class EyeExportTests(unittest.TestCase):
     def test_choose_categories_before_fetch_and_narrow_after_fetch(self):
         none = dict.fromkeys(OPTIONS, False)
         profile = dict(none, profile=True)
-        for scope in (none, dict(profile, orders=1), dict(profile, surgery_files=True), dict(profile, order_files=True)):
+        incomplete = dict(profile)
+        del incomplete["order_oct_text"]
+        for scope in (none, incomplete, dict(profile, order_oct_files=1), dict(profile, orders=True),
+                      dict(profile, surgery_files=True), dict(profile, order_files=True)):
             with self.assertRaises(ValueError):
                 self.batch(**scope)
         self.assertEqual(self.batch(**profile)["status"], "completed")
         self.assertFalse({c[1] for c in EyeSDK.calls} - {"basic-info"})
         self.assertEqual(self.service.status(self.args)["options"], profile)
-        for scope in (none, dict(profile, soap=True), {"profile": True}, dict(profile, oct="false")):
+        for scope in (none, dict(profile, soap=True), {"profile": True}, dict(profile, order_oct_files="false")):
             with self.assertRaises(ValueError):
                 self.download(categories=scope)
         self.assertEqual(self.batch()["status"], "completed")
@@ -223,12 +226,12 @@ class EyeExportTests(unittest.TestCase):
         self.assertTrue(patient["visits"])
         self.assertTrue(all("numeric" in v and "soap" not in v for v in patient["visits"]))
         self.assertEqual(index["patients"][0]["files"], 0)
-        index, (patient,) = self.download(categories=dict(none, orders=True, order_files=True))
+        index, (patient,) = self.download(categories=dict(none, order_oct_text=True, order_visual_field_files=True))
         self.assertEqual(index["patients"][0]["files"], 0, "OCT excluded even though its attachments are cached")
         self.assertTrue(any(o["name"] == "OCT" and o["texts"] for o in patient["orders"]))
 
     def test_text_first_then_attachments_reuses_prior_reads(self):
-        result = self.batch(order_files=False, surgery_files=False, scans=False, oct=False)
+        result = self.batch(surgery_files=False, scans=False, **{key: key.endswith("_text") for key in ORDER_OPTIONS})
         self.assertEqual(result["status"], "completed", result["items"])
         index, (patient,) = self.download()
         self.assertEqual(index["patients"][0]["files"], 0)
@@ -239,8 +242,18 @@ class EyeExportTests(unittest.TestCase):
         methods = [call[1] for call in EyeSDK.calls]
         self.assertFalse(set(methods) & {"basic-info", "order-detail", "order-report", "orders-history", "surgery-index"})
         self.assertCountEqual([key for key in methods if key != "index" and key != "soap"],
-                              ["surgery-pdf", "pacs-study", "pdf", "image", "scan-history", *(["case-orders"] * 4)])
+                              ["surgery-pdf", "pacs-study", "pdf", "image", "scan-history"])
         self.assertEqual(self.download()[0]["patients"][0]["files"], 3)
+
+    def test_pre_matrix_options_preserve_the_original_text_and_binary_boundaries(self):
+        old = {"kind": "eye_export", "id": "old", "order_files": False}
+        v1 = options(old)
+        self.assertFalse(v1["approvals"] or v1["scans"])
+        self.assertTrue(all(v1[key] == key.endswith("_text") for key in ORDER_OPTIONS))
+        v2 = options(dict(old, oct=True, orders=False))
+        self.assertEqual([key for key in ORDER_OPTIONS if v2[key]], ["order_oct_files"])
+        v2 = options(dict(old, oct=False, order_files=True, orders=True))
+        self.assertEqual([key for key in ORDER_OPTIONS if not v2[key]], ["order_oct_files"])
 
     def test_all_surgeries_is_explicit_and_shares_only_eye_records_with_other_tools(self):
         other = PdfAttachmentRef(MRN, f"//HFS01_1A0/OPG/{MRN}/REQ/other.pdf")

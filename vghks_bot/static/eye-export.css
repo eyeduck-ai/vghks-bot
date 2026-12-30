@@ -26,17 +26,19 @@ main h2{font-size:15px}
 #download-status:empty{display:none}
 #coverage summary{cursor:pointer;font-weight:600;padding:12px var(--pad)}
 #coverage p{font-size:13px;margin:10px var(--pad) 14px}
-#breakdown{display:grid;grid-template-columns:max-content minmax(0,1fr)}
+#breakdown{display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr)}
 #breakdown>*{padding:8px var(--pad);border-top:1px solid var(--ui-border)}
 #breakdown dt{font-weight:600;background:var(--ui-subtle)}
 #breakdown dd{display:flex;gap:2px 14px;align-items:baseline;flex-wrap:wrap}
 #breakdown dd span{font-size:13px}
 #scope-info{font-weight:600}
-#download-dialog{width:min(700px,96vw)}
+#download-dialog{width:min(860px,96vw)}
 #download-dialog form{min-width:0}
 #download-dialog label{cursor:pointer}
 #download-dialog input{flex:none}
 @media(max-width:540px){
+ #download-dialog{max-height:calc(100dvh - 96px);scroll-padding-block:10px 60px}
+ #download-dialog footer{position:sticky;bottom:-12px;background:var(--ui-surface);padding-block:8px;border-top:1px solid var(--ui-border)}
  #batch header{gap:6px}
  #batch-state{order:3;flex-basis:100%}
  #summary{grid-template-columns:repeat(2,1fr);margin:14px 0;row-gap:8px}

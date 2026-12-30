@@ -42,8 +42,9 @@ def browser_test(preview):
                 find("#confirm-download").click()
             payload = request.value.post_data_json
             assert set(payload) == {"cohort_id", "task_id", "contacts", "categories"}
-            assert not payload["categories"]["order_files"]
-            assert all(payload["categories"][key] for key in ("oct", "scans", "approvals"))
+            flags = payload["categories"]
+            assert all(flags[key] for key in ("order_oct_files", "order_oct_text", "scans", "approvals"))
+            assert not flags["order_fundus_files"] and not flags["order_visual_field_text"]
             assert payload["cohort_id"] and payload["task_id"] and payload["contacts"] is False
             download = saving.value
             assert download.suggested_filename.endswith(".zip")
@@ -52,6 +53,7 @@ def browser_test(preview):
                 assert [p["mrn"] for p in index["patients"]] == [FIRST, SECOND]
                 assert index["patient_count"] == 2
                 assert index["options"]["all_surgeries"] is True
+                assert index["options"] == dict(flags, contacts=False)
                 assert index["incomplete_count"] == 0
                 for item in index["patients"]:
                     record = json.loads(output.read(item["path"]))
@@ -108,17 +110,38 @@ def browser_test(preview):
             expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
             expect(page.locator("#toolStart")).to_be_enabled()
             expect(page.locator("#eyeSelectAll")).to_be_checked()
-            for selector in ("#eyeOct", "#eyeScans", "#eyeApprovals"):
+            for selector in ("#eyeGroupOrders", "#eyeRowOct", "#eyeRowFag", "#eyeScans", "#eyeApprovals"):
                 expect(page.locator(selector)).to_be_checked()
             screenshot("options")
+            page.set_viewport_size({"width": 390, "height": 812})
+            assert page.locator("#eyeFileOptions").evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+            page.locator("#eyeGroupOrders").scroll_into_view_if_needed()
+            screenshot("options-narrow")
+            page.set_viewport_size({"width": 1480, "height": 920})
             page.locator("#eyeSelectAll").uncheck()
             expect(page.locator("#toolStart")).to_be_disabled()
+            page.locator("#eyeGroupPatient").check()
+            expect(page.locator("#eyeScans")).to_be_checked()
+            page.locator("#eyeProfile").uncheck()
+            expect(page.locator("#eyeGroupPatient")).to_have_js_property("indeterminate", True)
+            page.locator("#eyeRowVisualField").check()
+            expect(page.locator("#eyeOrderVisualFieldText")).to_be_checked()
+            expect(page.locator("#eyeOrderVisualFieldFiles")).to_be_checked()
+            expect(page.locator("#eyeRowOct")).not_to_be_checked()
+            expect(page.locator("#eyeGroupOrders")).to_have_js_property("indeterminate", True)
+            page.locator("#eyeGroupOrders").check()
+            expect(page.locator("#eyeColumnText")).to_be_checked()
             page.locator("#eyeSurgeryFiles").check()
             expect(page.locator("#eyeSurgeries")).to_be_checked()
             page.locator("#eyeSurgeries").uncheck()
             expect(page.locator("#eyeSurgeryFiles")).not_to_be_checked()
             page.locator("#eyeSelectAll").check()
-            page.locator("#eyeOrderFiles").uncheck()
+            page.locator("#eyeColumnFiles").uncheck()
+            page.locator("#eyeOrderOctFiles").check()
+            page.locator("#eyeOrderVisualFieldText").uncheck()
+            expect(page.locator("#eyeRowOct")).to_be_checked()
+            expect(page.locator("#eyeRowVisualField")).not_to_be_checked()
+            expect(page.locator("#eyeRowFag")).to_have_js_property("indeterminate", True)
             expect(page.locator("#eyeAllSurgeries")).not_to_be_checked()
             screenshot("source")
             page.locator("#eyeAllSurgeries").check()
@@ -149,15 +172,24 @@ def browser_test(preview):
             find("#coverage summary").click()
             expect(find("#breakdown")).to_contain_text("未選取")
             expect(find("#breakdown")).to_contain_text("全科手術")
+            expect(find("#breakdown")).to_contain_text("眼底攝影")
+            expect(find("#breakdown")).to_contain_text("未選附件")
             expect(find("#breakdown")).to_contain_text("8 次")
             find("#coverage summary").click()
             assert [v.get("batch_tool") for v in calls if v.get("kind") == "resolve"] == ["eyeExport"] * 2
-            assert [v["order_files"] for v in calls if v.get("kind") == "eye_export"] == [False]
+            assert [v["order_fundus_files"] for v in calls if v.get("kind") == "eye_export"] == [False]
             find("#download").click()
             expect(find("#download-dialog")).to_be_visible()
             expect(find("#download-dialog #utilityDock")).to_be_hidden()
-            expect(find("#zipOrderFiles")).to_be_hidden()
-            expect(find("#zipOct")).to_be_checked()
+            expect(find("#zipOrderFundusFiles")).to_be_hidden()
+            expect(find("#zipRowVisualField")).to_be_hidden()
+            expect(find("#zipRowOct")).to_be_checked()
+            find("#zipColumnText").uncheck()
+            expect(find("#zipRowOct")).to_have_js_property("indeterminate", True)
+            expect(find("#zipOrderOctFiles")).to_be_checked()
+            find("#zipColumnText").check()
+            expect(find("#zipOrderVisualFieldText")).not_to_be_checked()
+            screenshot("download-options")
             expect(find("#zipAllSurgeries")).to_be_checked()
             expect(find("#scope-info")).to_contain_text("整批 2 位")
             expect(find("#privacy")).to_contain_text("未加密")
@@ -193,6 +225,7 @@ def browser_test(preview):
             find("#download").click()
             expect(find("#download-dialog #utilityDock")).to_be_hidden()
             assert find("#download-dialog").evaluate("d=>d.scrollWidth <= d.clientWidth+1 && d.offsetWidth <= innerWidth")
+            expect(find("#download-dialog")).to_have_js_property("scrollTop", 0)
             expect(find("#scope-info")).to_contain_text("整批 2 位")
             screenshot("narrow-download")
             check_zip()

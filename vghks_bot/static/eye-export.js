@@ -72,13 +72,24 @@
       chosen("soap","眼科門診 SOAP",count("soap"," 份"),"來源空白 " + count("empty_soap"," 次"));
       chosen("numeric","單次數值",count("numeric"," 次"),count("numeric_tables"," 張表"));
       chosen("numeric_history","歷年數值",count("history_tables"," 張表"),"全科");
-      chosen("orders","眼科醫囑",count("orders"," 筆"),"明細或報告 " + count("reports"," 筆") + "・無連結 " + count("no_links"," 筆"));
-      chosen("order_files","其他醫囑附件",((counts.order_files || 0) - (counts.oct_files || 0)) + " 份");
-      chosen("oct","OCT",count("oct_files"," 份"),count("oct_orders"," 筆醫囑"));
       chosen("scans","掃描病歷",count("scan_files"," 份"),count("scans"," 筆紀錄"));
       chosen("approvals","IVI 事審",count("approvals"," 件"),counts.approvals_skipped ? "非數字病歷號略過 " + count("approvals_skipped"," 位") : "");
       chosen("surgeries",task.all_surgeries ? "全科手術" : "眼科手術",count("surgeries"," 筆"),
         task.surgery_files === false ? "未選取 PDF" : "PDF " + count("surgery_files"," 份"));
+      const hasOrders = Object.keys(EyeOptions.exams).some(key =>
+        batch.options["order_"+key+"_text"] || batch.options["order_"+key+"_files"]);
+      if (!hasOrders) line("眼科醫囑","未選取");
+      else {
+        line("眼科醫囑合計",count("orders"," 筆"),"文字報告 " + count("reports"," 筆") +
+          "・附件 " + count("order_files"," 份") + "・無連結 " + count("no_links"," 筆"));
+        if (batch.order_breakdown) for (const [key,title] of Object.entries(EyeOptions.exams)) {
+          const text = batch.options["order_"+key+"_text"], files = batch.options["order_"+key+"_files"];
+          if (!text && !files) line(title,"未選取");
+          else line(title,count(key+"_orders"," 筆"),
+            (text ? "文字報告 " + count(key+"_reports"," 筆") : "未選文字報告") + "・" +
+            (files ? "附件 " + count(key+"_files"," 份") : "未選附件"));
+        }
+      }
     }
     $("#gaps").hidden = !issues.length;
     $("#gaps ul").replaceChildren(...issues.map(({part, code, count}) => {
@@ -175,6 +186,8 @@
     updateSelection();
     dialog.returnValue = "";
     dialog.showModal();
+    // Keep the patient count and scope visible even when the browser focuses Cancel.
+    dialog.scrollTop = 0;
   };
   dialog.onclose = async () => {
     if (dialog.returnValue !== "download" || !live() || !visible || download.disabled) return;

@@ -499,6 +499,11 @@ class AccountGateway:
     def response_at(self):
         return self.local.response_at
 
+    @property
+    def last_response_at(self):
+        """Latest serialized observation on this account, including other request threads."""
+        return self._last_response_at
+
     def resolve_identity(self, national_id):
         """Expose the verified PRQ header even when its encounter list is empty.
 

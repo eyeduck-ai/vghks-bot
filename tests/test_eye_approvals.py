@@ -19,7 +19,7 @@ from vghks_bot.eye_import import build_offline_database
 from vghks_bot.eye_patient import OPTIONS
 from vghks_bot.retina_approval_cache import load_approvals
 from vghks_bot.selftest_bot import BotSyntheticSDK
-from vghks_bot.settings import Settings
+from vghks_bot.settings import Settings, timestamp
 
 MRN, OTHER = "000002", "000003"
 ONLY_APPROVALS = {name: name == "approvals" for name in OPTIONS}
@@ -139,6 +139,20 @@ class EyeApprovalTests(unittest.TestCase):
         self.assertEqual(work.retina.handle("read", {"cohort": cohort, "mrn": OTHER})["reviews"], [])
         self.assertEqual(work.review.db.all("approval_tracking"), [])
         sdk.assert_not_called()
+
+    def test_tied_response_times_do_not_hide_newly_stored_decisions(self):
+        # Windows may return the same wall-clock time for several fast responses.
+        # The account gateway orders them by incrementing the microsecond field.
+        at = timestamp()
+        with patch("vghks_bot.bot_gateway.timestamp", return_value=at), \
+                patch("vghks_bot.retina_approval_cache.timestamp", return_value=at):
+            self.assertEqual(self.batch()["status"], "completed")
+            patient, = self.exported()
+            self.assertEqual(patient["counts"]["approvals"], 1)
+            self.assertGreater(patient["approvals"]["observed_at"], at)
+            ApprovalSDK.calls.clear()
+            self.assertEqual(self.batch()["status"], "completed")
+            self.assertFalse(ApprovalSDK.calls)
 
     def test_account_scoped_cache_round_trip_and_disabled_option(self):
         self.assertEqual(self.batch(approvals=False, profile=True)["status"], "completed")

@@ -16,6 +16,7 @@ from .clinical_resources import Acquisition
 from .connection_state import should_pause
 from .library import encounter_cache
 from .ophthalmic_orders import is_eye_visit, order_in_eye_context
+from .order_display import ORDER_TYPES, order_category
 from .order_indexes import OrderIndexes
 from .report_cache import order_revision, result_complete
 from .review import case_key
@@ -25,38 +26,52 @@ from .sdk_orders import order_index_complete, validated_report_fields
 from .settings import today
 from .tool_policy import CACHE
 
-OPTIONS = {"profile": True, "soap": True, "numeric": True, "numeric_history": True,
-           "orders": True, "order_files": True, "oct": True, "scans": True, "approvals": True,
-           "surgeries": True, "surgery_files": True, "all_surgeries": False}
+ORDER_OPTIONS = tuple(f"order_{category}_{part}" for category in ORDER_TYPES for part in ("text", "files"))
+BASE_OPTIONS = {"profile": True, "soap": True, "numeric": True, "numeric_history": True,
+                "scans": True, "approvals": True, "surgeries": True, "surgery_files": True, "all_surgeries": False}
+OPTIONS = {**BASE_OPTIONS, **dict.fromkeys(ORDER_OPTIONS, True)}
+V2_OPTIONS = BASE_OPTIONS.keys() | {"orders", "order_files", "oct"}
 LEGACY_OPTIONS = {"order_files", "surgery_files", "all_surgeries"}
 ASSET_GROUPS = ("orders", "surgeries", "scans")
 
 
 def options(values, *, legacy=False):
-    result = {key: values.get(key, default) for key, default in OPTIONS.items()}
+    result = {key: values.get(key, default) for key, default in BASE_OPTIONS.items()}
+    # A partial matrix must never silently enable absent categories. Existing v1/v2
+    # tasks have a single text flag and separate file flags for OCT and other orders.
+    matrix = {key for key in values if key.startswith("order_") and key != "order_files"}
+    if matrix:
+        if matrix != set(ORDER_OPTIONS) or {"orders", "order_files", "oct"} & values.keys():
+            raise ValueError("請確認眼科醫囑的種類與報告選項。")
+        result.update((key, values[key]) for key in ORDER_OPTIONS)
+    else:
+        text = values.get("orders", True)
+        files = values.get("order_files", text)
+        oct_files = values.get("oct", files)
+        if any(type(v) is not bool for v in (text, files, oct_files)) or (files and not text):
+            raise ValueError("請確認眼科醫囑與附件選項。")
+        if legacy or (values.get("id") and values.get("kind") == "eye_export" and "oct" not in values):
+            result.update(approvals=False, scans=False)
+        for category in ORDER_TYPES:
+            result[f"order_{category}_text"] = text
+            result[f"order_{category}_files"] = oct_files if category == "oct" else files
     if any(type(enabled) is not bool for enabled in result.values()):
         raise ValueError("請確認要抓取的眼科資料項目。")
-    # Old tasks never requested scan or review lookups. Reopening them must
-    # not silently widen a previous request or change a text-only download.
-    if legacy or (values.get("id") and values.get("kind") == "eye_export" and "oct" not in values):
-        result.update(approvals=False, scans=False, oct=result["order_files"])
-    elif "oct" not in values:
-        result["oct"] = result["order_files"] and result["orders"]
-    for child, parent in (("order_files", "orders"), ("surgery_files", "surgeries"),
-                          ("all_surgeries", "surgeries")):
-        if not result[parent]:
-            if values.get(child):
-                raise ValueError("請同時勾選附件所屬的醫囑或手術紀錄。")
-            result[child] = False
+    if not result["surgeries"]:
+        if values.get("surgery_files") or result["all_surgeries"]:
+            raise ValueError("請同時勾選手術紀錄。")
+        result["surgery_files"] = False
     if not any(result.values()):
         raise ValueError("請至少勾選一項眼科資料。")
     return result
 
 
-def order_attachments(scope, name):
-    from .eye_oct import is_oct
+def has_orders(scope):
+    return any(scope[key] for key in ORDER_OPTIONS)
 
-    return scope["oct" if is_oct(name) else "order_files"]
+
+def order_parts(scope, category):
+    return scope[f"order_{category}_text"], scope[f"order_{category}_files"]
 
 
 def pick(value, *fields):
@@ -256,15 +271,26 @@ class PatientData:
         self.counts["numeric"] += 1
         self.counts["numeric_tables"] += len(tables)
 
-    def _order_index(self):
+    def _order_index(self, cases):
+        from .retina_download.shared_index import current_index
+
         queries = list(self.indexes.history_queries())
+        # Some reports and images are only linked on the individual visit.
+        # Merge the queries once per patient, regardless of the number of types.
+        covered = {case.identity for _, case in queries if case is not None}
+        queries.extend((None, case) for case in cases if case.identity not in covered)
         steps = self.indexes.required_steps(queries=queries)
         self.counts["order_queries"] = len(queries)
         for i, ((category, case), step) in enumerate(zip(queries, steps, strict=True), 1):
-            stale = bool(category and step and not fresh(step["saved_at"], CACHE.today_seconds))
             valid = complete(step)
+            stale = False
+            if valid and self.online:
+                if category or case.visit_date == today():
+                    stale = not fresh(step["saved_at"], CACHE.today_seconds)
+                elif case.identity not in covered:
+                    stale = not current_index(case, step)
             if self.online and (not valid or stale):
-                yield f"核對歷年醫囑 {i} / {len(queries)}"
+                yield f"核對醫囑索引 {i} / {len(queries)}"
                 self.check()
                 with self.attempt("order_index", i):
                     acquired = self.indexes.acquire(category=category, case=case, readiness=self.readiness,
@@ -285,8 +311,6 @@ class PatientData:
                 "lookup_mrn": self.mrn}
 
     def _orders(self):
-        from .eye_oct import is_oct
-
         with self.store.library.read_snapshot():
             sources, saved = self.indexes.current()
         self.data["orders_checked_at"] = saved
@@ -300,12 +324,16 @@ class PatientData:
                     validate_patient(row, row["mrn"])
                     groups.setdefault(self.history._order_key(row), []).append(row)
         # Use exactly the category shown by the review page, across departments.
-        orders = [row for row in self.history._public_orders(groups) if row["ophthalmic"]
-                  and (self.options["orders"] or self.options["oct"] and is_oct(row["name"]))]
+        orders = []
+        for row in self.history._public_orders(groups):
+            if row["ophthalmic"]:
+                category = order_category(row["name"])
+                if any(order_parts(self.options, category)):
+                    orders.append((row, category))
         cases = {(mrn, c.case_type, c.case_no): c for c in self.indexes.cases
                  for mrn in (self.mrn, c.mrn) if c.case_no}
         self.counts["orders"] = len(orders)
-        for i, row in enumerate(orders, 1):
+        for i, (row, category) in enumerate(orders, 1):
             yield f"核對眼科醫囑 {i} / {len(orders)}"
             self.check()
             variants = groups[row["id"]]
@@ -317,20 +345,20 @@ class PatientData:
                     self.issue("orders", "UNVERIFIED_VISIT", i)
                     continue
                 ref = order.get("detail_ref") or order.get("report_ref") or {}
-                record = {**row, "mrn": order["mrn"], "sequence_no": ref.get("sequence_no", ""),
+                record = {**row, "order_type": category, "mrn": order["mrn"], "sequence_no": ref.get("sequence_no", ""),
                           "report_status": "missing"}
                 if not self.online:
                     if case := cases.get((order["mrn"], order.get("case_type"), order.get("case_no"))):
                         record["case"] = self._visit_fields(case)
                     self.data["orders"].append(record)
+                self.counts[category + "_orders"] += 1
                 before = self.counts["order_files"]
                 self._report(record, variants, i)
-                if self.options["oct"] and is_oct(row["name"]):
-                    self.counts["oct_files"] += self.counts["order_files"] - before
-                    self.counts["oct_orders"] += 1
+                self.counts[category + "_files"] += self.counts["order_files"] - before
 
     def _report(self, row, variants, position):
-        key, attachments = row["id"], order_attachments(self.options, row["name"])
+        key = row["id"]
+        include_text, attachments = order_parts(self.options, row["order_type"])
         if not any(v.get(name) for v in variants for name in (
                 "detail_ref", "report_ref", "pacs_ref", "pdf_refs")):
             row["report_status"] = "no_links"
@@ -366,10 +394,11 @@ class PatientData:
                 with self.attempt("report", position):
                     fields = validated_report_fields(item.get("fields", {}), row["mrn"], row["case_no"])
                     output.append({**pick(item, "text", "status", "text_extraction_notes"), "fields": fields})
-        if self.options["orders"] and (texts or details):
+        if include_text and (texts or details):
             self.counts["reports"] += 1
+            self.counts[row["order_type"] + "_reports"] += 1
         row.update(report_status=value.get("status"), report_saved_at=saved, attachments=[])
-        if self.options["orders"]:
+        if include_text:
             row.update(details=details, texts=texts)
         if attachments:
             for asset in value.get("assets", []):
@@ -452,7 +481,7 @@ class PatientData:
                 self.fail("error", "UNVERIFIED_PATIENT")
                 return
         cases = None
-        if any(scope[k] for k in ("soap", "numeric", "orders", "oct", "scans")):
+        if has_orders(scope) or any(scope[k] for k in ("soap", "numeric", "scans")):
             yield "核對歷次就診"
             self.check()
             try:
@@ -493,13 +522,8 @@ class PatientData:
             self.check()
             with self.attempt("surgery"):
                 yield from self._surgery()
-        if cases is not None and (scope["orders"] or scope["oct"]):
-            yield from self._order_index()
-            if scope["oct"]:
-                from . import eye_oct
-
-                with self.attempt("order_index"):
-                    yield from eye_oct.collect(self, cases)
+        if cases is not None and has_orders(scope):
+            yield from self._order_index(cases)
             yield from self._orders()
         if scope["approvals"]:
             from . import eye_approvals
