@@ -34,6 +34,7 @@ from .surgery_schedule import SurgerySchedule
 class Workspace(Application):
     def __init__(self, root, info):
         self.root = root
+        self.eye_offline = root.eye_offline
         self.account_id, self.username = info["id"], info["username"]
         self.gateway = AccountGateway(root.sdk_factory, root.gate)
         self.session_lock = threading.RLock()
@@ -103,7 +104,8 @@ class Workspace(Application):
         self.review.db.save("preferences", {"id": key, "followup": True})
 
     def bootstrap(self):
-        return {**super().bootstrap(), "context": self.root.context_token, "read_only": self.root.read_only}
+        return {**super().bootstrap(), "context": self.root.context_token, "read_only": self.root.read_only,
+                "eye_offline": self.eye_offline}
 
     def _active_account(self, _key):
         # Account queues serialize jobs; multiple queued jobs are allowed.
@@ -123,6 +125,8 @@ class Workspace(Application):
             self.session_lock.release()
 
     def _login(self, password, info):
+        if self.eye_offline:
+            raise ValueError("眼科離線測試資料庫不能登入院內。")
         if self.retina.busy():
             self.retina.stop()
         self.resources.reset()
@@ -244,6 +248,7 @@ class BotApplication:
                 raise StorageError("此 VGHKS-bot 資料目錄已有程式使用。") from exc
         try:
             self.registry = Registry(self.directory / "accounts.sqlite3")
+            self.eye_offline = bool(self.registry.preference("eye_offline"))
             self.gate = NetworkGate(self.registry.preference("concurrency") or 3)
         except Exception:
             self._lock_file.close()
@@ -275,7 +280,7 @@ class BotApplication:
         if not self.lock.acquire(blocking=False):
             return
         try:
-            if self.closing or self.read_only:
+            if self.closing or self.read_only or self.eye_offline:
                 return
             for workspace in list(self.workspaces.values()):
                 workspace.gateway.performance.flush()
@@ -318,9 +323,12 @@ class BotApplication:
                 "accounts": self.public_accounts(), "last_account": self.registry.preference("last_account"),
                 "concurrency": self.gate.maximum, "data_dir": str(self.source_directory),
                 "database": self.database, "read_only": self.read_only, "context": self.context_token,
+                "eye_offline": self.eye_offline, "eye_summary": self.registry.preference("eye_offline") if self.eye_offline else None,
                 "database_notice": getattr(self, "database_notice", "")}
 
     def login(self, values):
+        if self.eye_offline:
+            raise ValueError("眼科離線測試資料庫不能登入院內，請先切換資料庫。")
         if self.read_only:
             raise ValueError("唯讀資料庫不能登入院內，請建立可編輯副本。")
         if self.closing:
@@ -378,7 +386,7 @@ class BotApplication:
             return self._activate(key, workspace)
 
     def _activate(self, key, workspace):
-        if self.read_only:
+        if self.read_only or self.eye_offline:
             return {**self.offline(key), "status": "offline"}
         if workspace.gateway.online:
             workspace.entered = True

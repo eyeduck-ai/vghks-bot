@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from time import monotonic
 
 from vghks_sdk.core.errors import error_info
@@ -124,6 +124,11 @@ class EyeExport:
             raise ValueError("原清單成員已變更，請重新開啟眼科資料打包。")
         return {key: members[key] for key in selected}
 
+    @staticmethod
+    def _check_roster(request, members):
+        if "roster_revision" in request and request["roster_revision"] != digest(list(members)):
+            raise ValueError("病人清單已變更，請重新確認人數及抓取範圍。")
+
     def existing(self, request, *, resume):
         if self.app.root.read_only or not self.app.gateway.online or not self.app.entered or self.app.closing:
             raise ValueError("請先使用可寫入的資料庫登入此帳號。")
@@ -131,6 +136,7 @@ class EyeExport:
         requested = options(request)
         with self.store.library.read_snapshot():
             _, members = self._scope(cohort_id)
+            self._check_roster(request, members)
             if resume and self.cleared(request):
                 raise ValueError("本批資料曾經清除，請從眼科資料打包重新開始。")
             task = self._latest(cohort_id)
@@ -152,6 +158,7 @@ class EyeExport:
         with self.store.library.read_snapshot():
             cohort_id = identifier(values.get("cohort_id"))
             set_id, members = self._scope(cohort_id)
+            self._check_roster(values, members)
             previous = self._latest(cohort_id)
         focus = values.get("focus_mrn", "")
         if not isinstance(focus, str) or focus and focus not in members:
@@ -190,8 +197,6 @@ class EyeExport:
                 # A handoff removal invalidates the old task, not the ability
                 # to read the remaining members' local data in offline mode.
                 task = None
-            elif values.get("task_id"):
-                members = {mrn: members[mrn] for mrn in selected}
         return set_id, members, task
 
     def status(self, values):
@@ -204,23 +209,25 @@ class EyeExport:
             if values.get("revision") == revision:
                 return {"unchanged": True}
             items = {row["mrn"]: row for row in self.db.items(task["id"])} if task else {}
-            rows = []
-            for mrn, member in members.items():
+            totals, issues, statuses = Counter(), Counter(), Counter()
+            batch = [m["mrn"] for m in task["members"]] if task else list(members)
+            for mrn in batch:
                 item = items.get(mrn, {})
-                summary = {key: member.get(key, "") for key in ("mrn", "name", "age", "sex", "birthday")}
-                summary.update({key: item[key] for key in ("status", "counts", "stage", "issues",
-                                                          "checked_at") if key in item})
-                if item.get("processing") and task["status"] not in ACTIVE:
-                    summary.update(status="paused", stage="已中斷，可續跑")
                 if mrn in cleared:
-                    summary.update(status="partial", stage="已清除部分本機資料", counts={},
-                                   issues=[{"part": "patient", "code": "CLEARED"}])
-                rows.append(summary)
+                    item = {"status": "partial", "issues": [{"part": "patient", "code": "CLEARED"}]}
+                if not item.get("processing"):
+                    statuses[item.get("status")] += 1
+                totals.update(item.get("counts", {}))
+                issues.update((x["part"], x["code"]) for x in item.get("issues", []))
+            stats = {k: statuses[k] for k in ("ready", "partial", "forbidden", "error")}
+            stats.update(total=len(batch), done=sum(stats.values()), counts=dict(totals),
+                         issues=[{"part": k, "code": c, "count": v} for (k, c), v in sorted(issues.items())])
             header = ({**{key: task[key] for key in ("id", "message", "status", "progress")},
                        **options(task)} if task else None)
-            return {"task": header, "members": rows, "revision": revision, "cleared": bool(cleared),
+            return {"task": header, "stats": stats, "revision": revision, "cleared": bool(cleared),
                     "online": self.app.gateway.online, "read_only": self.app.root.read_only,
-                    "changed": bool(task and list(members) != [m["mrn"] for m in task["members"]])}
+                    "roster_revision": digest(list(members)), "roster_count": len(members),
+                    "changed": list(members) != batch}
 
     def execute(self, state, task):
         # A generator is suspended only between complete resources. All patients
@@ -279,7 +286,7 @@ class EyeExport:
                 row["status"] = "running"
             with self.store.library.batch():
                 self.db.item(key, mrn, row)
-                self.review.report(state, task, stage=f"{mrn} · {stage}")
+                self.review.report(state, task, stage=stage)
 
         try:
             for stage in data.collect(readiness, state.check_cancel):

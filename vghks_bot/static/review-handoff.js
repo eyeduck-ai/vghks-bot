@@ -35,8 +35,8 @@ window.ReviewHandoff=(()=>{
  function showDialog(source,description,records=[]){
   context=source;
   $("#handoffPatient").textContent=description;
-  const targets=Object.entries(names).filter(([key])=>key!==source.module),module=$("#handoffModule");
-  module.replaceChildren(...targets.map(([key,label])=>new Option(label,key)));
+  const targets=Object.entries(names).filter(([key])=>key!==source.module&&!(root.eye_offline&&key==="eyeExport")),module=$("#handoffModule");
+  module.replaceChildren(...targets.map(([key,label])=>new Option(key==="review"&&root.eye_offline?"病歷檢閱（開啟時定位首位病人）":label,key)));
   module.value=targets[0][0];
   const soap=$("#handoffSource");
   soap.replaceChildren(new Option("本次檢閱的全部 SOAP",""),...records.map(record=>
@@ -65,7 +65,7 @@ window.ReviewHandoff=(()=>{
  function receiveAnalysis(event){
   const {data,origin,source:frameWindow}=event;
   if(!root||root.read_only||busy||origin!==location.origin||!account||data?.account!==account||
-   !["retina","glaucoma","cataract","surgery","eyeExport"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
+   !["retina","glaucoma","cataract","surgery"].includes(data.module)||typeof data.cohort!=="string"||!data.cohort||
    !Array.isArray(data.mrns)||!data.mrns.length||data.mrns.length>20000||
    data.mrns.some(mrn=>typeof mrn!=="string"||!mrn.trim()))return;
   const source={account,module:data.module,cohort_id:data.cohort,frameWindow,mrns:[...new Set(data.mrns.map(mrn=>mrn.trim()))]};
@@ -98,8 +98,8 @@ window.ReviewHandoff=(()=>{
    window.ToolWorkspace?.receivedHandoff(module,result);
    await refresh();validate(source);$("#handoffDialog").close();
    if(!openAfter)say("已加入"+names[module]+"待處理清單");
-   else if(module==="review")await window.ToolWorkspace.open("review",result.worklist);
-   else await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
+   else if(module==="review")await window.ToolWorkspace.open("review",root.eye_offline?{...result.worklist,focus_mrn:result.focus_mrn}:result.worklist);
+   else await openModule(result.cohort.id,module,module==="eyeExport"?{}:{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
    return result;
   }catch(error){if(error.name!=="AbortError"&&source===context&&source.account===account)$("#handoffStatus").textContent=error.message;throw error;}
   finally{busy=false;for(const id of ["handoffAdd","handoffOpen"])$("#"+id).disabled=!!root.read_only;}

@@ -255,6 +255,11 @@ class PatientData:
             else:
                 self.issue("order_index", "PARTIAL" if step else "MISSING", i)
 
+    def _visit_fields(self, case):
+        return {**pick(self.resources._case_selector(case), "mrn", "case_no", "case_type",
+                       "visit_date", "section_name", "section_code", "doctor_name", "index"),
+                "lookup_mrn": self.mrn}
+
     def _orders(self):
         with self.store.library.read_snapshot():
             sources, saved = self.indexes.current()
@@ -270,6 +275,8 @@ class PatientData:
                     groups.setdefault(self.history._order_key(row), []).append(row)
         # Use exactly the category shown by the review page, across departments.
         orders = [row for row in self.history._public_orders(groups) if row["ophthalmic"]]
+        cases = {(mrn, c.case_type, c.case_no): c for c in self.indexes.cases
+                 for mrn in (self.mrn, c.mrn) if c.case_no}
         self.counts["orders"] = len(orders)
         for i, row in enumerate(orders, 1):
             yield f"核對眼科醫囑 {i} / {len(orders)}"
@@ -286,6 +293,8 @@ class PatientData:
                 record = {**row, "mrn": order["mrn"], "sequence_no": ref.get("sequence_no", ""),
                           "report_status": "missing"}
                 if not self.online:
+                    if case := cases.get((order["mrn"], order.get("case_type"), order.get("case_no"))):
+                        record["case"] = self._visit_fields(case)
                     self.data["orders"].append(record)
                 self._report(record, variants, i)
 
@@ -419,9 +428,7 @@ class PatientData:
         with self.attempt("numeric_history"):
             self._numeric_history()
         for i, case in enumerate(cases or (), 1):
-            visit = {**pick(self.resources._case_selector(case), "mrn", "case_no", "case_type",
-                           "visit_date", "section_name", "section_code", "doctor_name", "index"),
-                     "soap_status": "missing", "numeric": None}
+            visit = {**self._visit_fields(case), "soap_status": "missing", "numeric": None}
             if not self.online:
                 self.data["visits"].append(visit)
             yield f"眼科門診病歷 {i} / {len(cases)}"

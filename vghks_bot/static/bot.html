@@ -324,6 +324,15 @@
 <dialog id="databaseDialog" data-utility-dock="hide" aria-labelledby="databaseTitle">
  <header class="dialog-heading"><h2 id="databaseTitle">資料庫管理</h2><button type="button" data-close="databaseDialog" aria-label="關閉資料庫管理">×</button></header>
  <p id="databaseCurrent" class="muted"></p>
+ <form id="eyeImportForm" class="toolbar">
+  <div class="eye-import-info">
+   <strong>匯入眼科 ZIP</strong>
+   <p id="eyeImportHelp" class="caption">選取整批原始 ZIP，不必解壓縮或登入院內。將建立獨立的離線測試資料庫並開啟病歷檢閱，原資料庫保持不變。僅限在授權環境匯入可信來源的檔案。</p>
+  </div>
+  <input type="file" id="eyeImportFile" accept=".zip,application/zip" aria-label="眼科資料 ZIP" aria-describedby="eyeImportHelp" required>
+  <button type="submit" class="primary" id="eyeImportSubmit" disabled>匯入並開啟</button>
+  <p id="eyeImportStatus" class="caption" role="status" hidden></p>
+ </form>
  <form id="databaseForm" class="toolbar">
   <label>操作<select id="databaseAction" data-choices><option value="create">建立新資料庫</option><option value="open">開啟資料夾</option><option value="import">匯入為獨立資料庫</option></select></label>
   <label>名稱<input id="databaseName" maxlength="100" placeholder="例如：高榮門診"></label>

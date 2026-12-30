@@ -40,7 +40,7 @@ class BotHandler(Handler):
             value = "SAMEORIGIN"
         elif keyword == "Content-Security-Policy":
             value = value.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-            if "default-src 'self'" in value:
+            if "default-src 'self'" in value and not getattr(self.server.application, "eye_offline", False):
                 # Only the intranet board may join our own comparison frames.
                 board = urlsplit(EBOARD_URL)
                 value += f"; frame-src 'self' {board.scheme}://{board.netloc}"
@@ -224,7 +224,16 @@ class BotHandler(Handler):
                 manager = self.server.database_manager
                 if manager is None:
                     raise ValueError("資料庫管理未啟用。")
-                result = manager.handle(path.removeprefix("/api/databases/"), self.read_json())
+                if path == "/api/databases/import-eye":
+                    if self.headers.get("X-Database-Context") != root.context_token:
+                        raise ValueError("資料庫已切換，請重新載入頁面。")
+                    if (self.headers.get_content_type() != "application/zip"
+                            or self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1):
+                        raise ValueError("請選擇眼科資料打包產生的 ZIP。")
+                    self._body_consumed = True
+                    result = manager.import_eye(self.rfile, int(self.headers["Content-Length"]))
+                else:
+                    result = manager.handle(path.removeprefix("/api/databases/"), self.read_json())
                 self.server.application = manager.current
                 self.reply(200, result)
                 return
@@ -233,6 +242,13 @@ class BotHandler(Handler):
                 workspace, local = scoped
                 if self.server.database_manager and self.headers.get("X-Database-Context") != root.context_token:
                     raise ValueError("資料庫已切換，請重新載入頁面。")
+                if root.eye_offline and (local in {
+                        "/api/reviews/pacs/open", "/api/accounts/save", "/api/analysis/start", "/api/tasks/start",
+                        "/api/analysis/surgery/preview", "/api/analysis/surgery/apply",
+                        "/api/analysis/surgery/locations", "/api/analysis/surgery/check"}
+                        or local.startswith(("/api/sheet-sync/", "/api/sheet-management/", "/api/analysis/google/"))
+                        and local not in {"/api/sheet-sync/status", "/api/sheet-management/status", "/api/analysis/google/sources"}):
+                    raise ValueError("眼科離線測試資料庫僅使用已匯入的資料，無法連線查詢或同步。")
                 if local == "/api/tools/focus":
                     self.reply(200, workspace.gateway.set_focus(self.read_json()))
                     return
@@ -245,7 +261,7 @@ class BotHandler(Handler):
                     "/api/reviews/patients", "/api/reviews/patient", "/api/reviews/notes/page", "/api/reviews/notes/summary", "/api/sets/read", "/api/sets/search",
                     "/api/library/data/read", "/api/library/data/preview-delete",
                     "/api/reviews/results", "/api/reviews/history/read", "/api/reviews/history/export", "/api/reviews/notes/read", "/api/extensions/read", "/api/analysis/results", "/api/analysis/raw",
-                    "/api/analysis/google", "/api/analysis/google/sources", "/api/analysis/cataract/status", "/api/analysis/surgery/candidates", "/api/analysis/surgery/history",
+                    "/api/analysis/cohorts", "/api/analysis/google", "/api/analysis/google/sources", "/api/analysis/cataract/status", "/api/analysis/surgery/candidates", "/api/analysis/surgery/history",
                     "/api/analysis/cataract/biometry", "/api/analysis/glaucoma/status",
                     "/api/analysis/glaucoma/read", "/api/analysis/glaucoma/soap", "/api/analysis/glaucoma/source",
                     "/api/analysis/export", "/api/analysis/export/read",

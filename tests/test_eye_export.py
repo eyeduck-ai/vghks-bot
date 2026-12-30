@@ -148,6 +148,8 @@ class EyeExportTests(unittest.TestCase):
         status = self.service.status(self.args)
         self.assertEqual(task["status"], "completed", status)
         self.assertEqual(status["task"]["progress"]["done"], 2)
+        self.assertNotIn("members", status)
+        self.assertEqual((status["stats"]["ready"], status["stats"]["total"]), (2, 2))
         self.assertEqual(self.service.status(dict(self.args, revision=status["revision"])), {"unchanged": True})
         index, (patient, second) = self.download()
         self.assertEqual(second["mrn"], SECOND)
@@ -313,7 +315,10 @@ class EyeExportTests(unittest.TestCase):
             self.review.start(dict(self.args, kind="eye_export", order_files="yes"))
         source = self.service.source({"task_id": task_id})
         self.assertEqual(source["source_set"], self.group["id"])
-        transfer = self.review.handoff({"source_cohort_id": self.cohort["id"], "source_module": "eyeExport",
+        with self.assertRaises(ValueError):
+            self.review.handoff({"source_cohort_id": self.cohort["id"], "source_module": "eyeExport",
+                                 "module": "glaucoma", "mrns": [MRN]})
+        transfer = self.review.handoff({"source_cohort_id": self.cohort["id"], "source_module": "cataract",
                                         "module": "glaucoma", "mrns": [MRN]})
         self.assertEqual([m["mrn"] for m in transfer["worklist"]["members"]], [MRN])
         returned = self.review.handoff({"source_cohort_id": transfer["cohort"]["id"], "source_module": "glaucoma",
@@ -327,6 +332,35 @@ class EyeExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.batch()
 
+    def test_oversized_package_rejected_before_delivery(self):
+        self.batch()
+        for limit in ("MAX_FILES", "MAX_JSON", "MAX_ARCHIVE", "MAX_ASSET"):
+            with self.subTest(limit=limit), patch("vghks_bot.eye_archive." + limit, 1):
+                with self.assertRaisesRegex(ValueError, "離線匯入容量"):
+                    self.download()
+
+    def test_appended_patients_do_not_expand_pinned_batch_or_inherit_surgery_scope(self):
+        self.choose(MRN, SECOND)
+        source = {"source_cohort_id": self.cohort["id"], "source_module": "glaucoma", "module": "eyeExport"}
+        handoff = self.review.handoff(dict(source, mrns=[MRN]))
+        self.args = {"cohort_id": handoff["cohort"]["id"]}
+        task = self.batch(all_surgeries=True)
+        pinned = dict(self.args, task_id=task["id"])
+        original = self.service.status(pinned)
+        self.review.handoff(dict(source, mrns=[SECOND]))
+        current = self.service.status(pinned)
+        self.assertTrue(current["changed"])
+        self.assertEqual((current["stats"]["total"], current["roster_count"]), (1, 2))
+        with self.service.download(pinned) as (path, _, _), ZipFile(path) as z:
+            index = json.loads(z.read("manifest.json"))
+            self.assertEqual([row["mrn"] for row in index["patients"]], [MRN])
+        with self.assertRaisesRegex(ValueError, "清單已變更"):
+            self.batch(all_surgeries=True, roster_revision=original["roster_revision"])
+        updated = self.batch(roster_revision=current["roster_revision"])
+        status = self.service.status(dict(self.args, task_id=updated["id"]))
+        self.assertFalse(status["task"]["all_surgeries"])
+        self.assertEqual(status["stats"]["ready"], 2)
+
     def test_offline_handoff_removal_revokes_old_batch_and_preserves_remaining_data(self):
         self.choose(MRN, SECOND)
         handoff = self.review.handoff({"source_cohort_id": self.cohort["id"], "source_module": "glaucoma",
@@ -339,7 +373,7 @@ class EyeExportTests(unittest.TestCase):
         self.app.offline(self.work.account_id)
         status = self.service.status(self.args)
         self.assertIsNone(status["task"])
-        self.assertEqual([m["mrn"] for m in status["members"]], [MRN])
+        self.assertEqual(status["stats"]["total"], 1)
         for request in ({"mrns": [SECOND]}, {"mrns": [MRN], "task_id": initial["id"]}):
             with self.assertRaises(ValueError):
                 self.download(**request)

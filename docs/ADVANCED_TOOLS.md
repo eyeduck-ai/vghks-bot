@@ -134,12 +134,15 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 ## 眼科資料打包的讀取與匯出
 
-`eyeExport` 在門診系統沿用 `ToolWorkspace`、已保存集合及 `Review.handoff`。批次貼上的識別核對保留 `resolve` 結果格式，以 `eye_resolve` 派入帳號背景佇列。單筆核對仍可優先執行。選取集合後建立或重用同帳號、同一成員順序的分析清單。`EyeExport` 以 `eye_export` 派入 `AccountQueue` 的 `charts` 類別。每批只用一個背景任務，點選病人時在下一個完整資料項目之間調整順序。附件沿用 SDK 的一般請求節奏。已完成的病人於續跑時略過，手動檢查新紀錄則依共用時效核對。
+`eyeExport` 在門診系統沿用 `ToolWorkspace` 和已保存集合，可接收 `Review.handoff`。進度頁只呈現批次統計、缺漏與整批下載，不提供病人清單或轉出。批次貼上的識別核對保留 `resolve` 結果格式，以 `eye_resolve` 派入帳號背景佇列。單筆核對仍可優先執行。選取集合後建立或重用同帳號、同一成員順序的分析清單。`EyeExport` 以 `eye_export` 派入 `AccountQueue` 的 `charts` 類別。每批只用一個背景任務，附件沿用 SDK 的一般請求節奏。已完成的病人於續跑時略過，手動檢查新紀錄則依共用時效核對。
 
 - `eye_patient.py` 用同一套篩選規則處理抓取與本機投影。從已驗證的就診索引核對舊病歷號及完整就診識別，眼科門診逐次使用 `resources.soap`、`case_numeric`，另取全科 `numeric_history`。保留來源空白證明，不以空白覆蓋既有 SOAP。
 - `OrderIndexes.history_queries` 供應歷年與早期門診查詢，合併後沿用 `ReviewHistory` 的 `ophthalmic` 分類。報告明細、文字、PACS 和 PDF 使用共用讀取，文字模式的 `history-order-text:` 不覆蓋完整附件清單。`resources.surgery_index` 和 `surgery_record` 核對手術、病人與 PDF 參照。
 - 手術預設使用眼科索引。使用者明確勾選全科手術時，從同一份 PRQ 回應更新眼科索引，另以 `surgery-index:all` 保存含其他科別的結果。IVI、青光眼和預設匯出只會讀到眼科項目。若眼科索引已涵蓋全部來源筆數，可直接重用。
 - 進度項目只保留識別、計數、缺漏與核對狀態。輪詢不傳 SOAP 或附件。暫停後若使用者清除了來源，必須明確重新開始。`eye_archive.py` 在唯讀快照內產生 ZIP，逐人查核檔案歸屬、大小及 SHA-256，結束前重新核對帳號、清單、權限與清除紀錄。檔案格式和使用限制見[操作指南](USER_GUIDE.md#眼科資料打包)。
+- `/api/databases/import-eye` 接收原始 ZIP，驗證本機 Session、CSRF、資料庫代碼及獨占操作權。`DatabaseManager` 串流寫入暫存目錄，`eye_import.py` 只讀協定指定的項目，核對清單、路徑、來源病歷號、檔案大小與雜湊。驗證成功後才登錄獨立資料庫。校驗碼只能驗證內容一致性，仍須確認來源可信。
+- `eye_restore.py` 從臨床欄位重建共用病歷、數值、眼科醫囑、附件與 IVI 工作區。保留來源時間、舊號、就診身分和缺漏，眼科子集不標為全科完整。既有 v1 缺少 `lookup_mrn` 和醫囑就診欄位時，仍須核對病人歸屬和醫囑識別。匯入後以同一集合建立病歷檢閱結果與工具預選清單，保留個別工具的轉送清單。
+- 離線標記 `eye_offline` 跟隨新資料庫保存，重開或複製仍生效。匯入不接受帳號、憑證、外部網址或原始資料庫。工作區可保存本機核對與備註，阻擋院內登入、背景排程及對外同步。
 
 ## 驗收
 
@@ -155,7 +158,7 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 | 白內障單份與多份 PDF | 欄位跳頁與框選、縮放、換檔、修正、選擇輸出類別、窄畫面及轉送。 | `bot_biometry_entry.py`、`test_cataract_biometry.py`、`test_cataract_reads.py` |
 | 青光眼處方、視野單欄、補抓及轉送 | 同日就診各自連回 SOAP，慢箋保留起迄日，切換眼別仍顯示全部報告，唯讀只檢閱。 | `test_glaucoma_drugs.py`、`test_glaucoma.py`、`test_glaucoma_queue.py`、`bot_glaucoma_entry.py`、`glaucoma_trend_ui.py` |
 | 舊版青光眼 ZIP | 核對格式、名單、附件校驗碼及病人與就診歸屬。驗證失敗不得輸出病歷或路徑。 | `test_glaucoma_archive.py` |
-| 眼科資料打包 | 跨科分類、同日多診、舊病歷號、雙向重用、限流、調閱權限、指定病人優先、暫停登出、附件損壞、來源撤銷、整批與勾選下載。 | `test_eye_export.py`、`bot_eye_export_entry.py` |
+| 眼科資料打包 | 跨科分類、同日多診、舊病歷號、雙向重用、限流、調閱權限、暫停登出、附件損壞、來源撤銷、整批下載、隔離匯入及離線重開工具。 | `test_eye_export.py`、`test_eye_import.py`、`test_eye_restore.py`、`bot_eye_export_entry.py`、`bot_eye_offline_entry.py` |
 | 舊版 IVI ZIP | 驗證指令唯讀。匯入時核對病人歸屬與附件，遇到錯誤整批回復，重新匯入保留人工核對。 | `test_retina_workspace.py` |
 | 首次、已有快取、同時查詢、單一缺漏 | 分別核對請求數、等待、首筆可讀時間和資料完整性。 | `test_retina_clinic.py`、`test_performance_export.py` |
 

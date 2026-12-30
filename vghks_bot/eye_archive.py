@@ -19,9 +19,15 @@ from .retina_download.archive import filtered
 from .settings import timestamp, today
 
 SCHEMA = "vghks-eye-export-v1"
+MAX_ARCHIVE = 8 * 1024**3
+MAX_JSON = 64 * 1024**2
+MAX_ASSET = 256 * 1024**2
+MAX_FILES = 200_000
+TOO_LARGE = "本批超過離線匯入容量，請縮小批次或取消不需要的附件後重新打包。"
 INSTRUCTIONS = """眼科資料打包
 
 本檔未加密，含病歷號、姓名、病歷原文和可能印有個資的附件。僅限授權環境保管與測試。
+在測試機開啟「資料庫管理」，選擇「匯入眼科 ZIP」，直接載入整個 ZIP 即可建立獨立離線資料庫。
 請先讀取 manifest.json，依 patients 陣列的 path 開啟各人 UTF-8 JSON。
 每個病人資料夾以序號命名。附件 path 從 ZIP 根目錄起算，同一病人的相同檔案只保存一份。
 可用 sha256 與 size 核對檔案。病歷號為字串，請保留前導零。
@@ -63,7 +69,10 @@ def clinical(value):
 
 
 def encode(value):
-    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+    raw = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+    if len(raw) > MAX_JSON:
+        raise ValueError(TOO_LARGE)
+    return raw
 
 
 class PatientFiles:
@@ -106,10 +115,12 @@ class PatientFiles:
 
 def _selection(service, values):
     _, members, task = service.context(values)
-    if task and not values.get("task_id"):
+    if not values.get("task_id"):
+        service._check_roster(values, members)
+    if task:
         # A later handoff can append patients. The old batch never covers them.
         members = {m["mrn"]: members[m["mrn"]] for m in task["members"]}
-    selected = values.get("mrns")
+    selected = values.get("mrns", list(members))
     if (not isinstance(selected, list) or not 1 <= len(selected) <= len(members)
             or any(not isinstance(k, str) or k not in members for k in selected)
             or len(set(selected)) != len(selected)):
@@ -158,12 +169,14 @@ def _write_patient(service, output, i, member, task, options, contacts):
     for field in ("orders", "surgeries"):
         for row, original in zip(data[field], patient.data[field], strict=True):
             row["attachments"] = original.get("attachments", [])
+    referenced_bytes = sum(ref["size"] for k in ("orders", "surgeries")
+                           for row in data[k] for ref in row["attachments"])
     summary = {"status": patient.status, "counts": dict(patient.counts), "issues": patient.issues}
     raw = encode({"schema": SCHEMA, **data, **summary})
     name = folder + "/patient.json"
     output.writestr(name, raw, compress_type=ZIP_DEFLATED)
     return {"mrn": mrn, "path": name, "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw),
-            "files": len(files.files), **summary}
+            "files": len(files.files), "referenced_bytes": referenced_bytes, **summary}
 
 
 def _fence(db, task, members, scope):
@@ -197,14 +210,23 @@ def archive(service, values):
                                   "eye_outpatient_visits": "all", "older_outpatient_orders": True},
                      "patients": []}
             with ZipFile(path, "w", compression=ZIP_STORED) as output:
+                remaining = MAX_ARCHIVE * 2
                 for i, member in enumerate(members, 1):
                     if not app.entered or app.gateway.session_id != session:
                         raise ValueError("帳號已切換，請重新下載。")
-                    index["patients"].append(_write_patient(service, output, i, member, task, options, contacts))
+                    row = _write_patient(service, output, i, member, task, options, contacts)
+                    remaining -= row.pop("referenced_bytes")
+                    if remaining < 0 or len(output.infolist()) + 2 > MAX_FILES:
+                        raise ValueError(TOO_LARGE)
+                    index["patients"].append(row)
                 missing = sum(item["status"] != "ready" for item in index["patients"])
                 index.update(patient_count=len(members), incomplete_count=missing)
                 output.writestr("manifest.json", encode(index), compress_type=ZIP_DEFLATED)
                 output.writestr("README.txt", INSTRUCTIONS.encode("utf-8-sig"), compress_type=ZIP_DEFLATED)
+            entries = output.infolist()
+            if (path.stat().st_size > MAX_ARCHIVE or sum(f.file_size for f in entries) > MAX_ARCHIVE * 2
+                    or any(f.file_size > MAX_ASSET for f in entries)):
+                raise ValueError(TOO_LARGE)
         # Recheck outside the snapshot. A transfer/removal during ZIP creation
         # must not be authorized by an earlier task header or roster.
         with service.store.library.read_snapshot() as db:

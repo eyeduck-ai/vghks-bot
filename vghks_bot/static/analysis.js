@@ -357,7 +357,7 @@ async function loadSurgery() {
   const cohortId=currentCohort.id, data=await ap("surgery/candidates",{cohort_id:cohortId});
   if(currentCohort?.id!==cohortId)return;
   surgeryEditors.clear();$("#sheetPreview").replaceChildren();
-  $("#surgeryCandidates").replaceChildren(...data.candidates.map(row=>{const card=row.kind==="fu"?fuCard(row,data.fields):surgeryCard(row,data.fields);card.dataset.patientMrn=row.fields.mrn;return card;}));
+  $("#surgeryCandidates").replaceChildren(...data.candidates.map(row=>{const card=row.kind==="fu"?fuCard(row,data.fields):surgeryCard(row,data.fields,config?.eye_offline);card.dataset.patientMrn=row.fields.mrn;return card;}));
   const offered=new Set(data.candidates.filter(row=>row.kind!=="fu").map(row=>row.fields.mrn));
   for(const member of currentCohort.members.filter(member=>!offered.has(member.mrn))){
     const empty=el("section",undefined,"surgery-candidate");empty.dataset.patientMrn=member.mrn;
@@ -444,14 +444,14 @@ function surgeryDestination(row,inputs,invalidatePreview) {
     return {date:fields.date,hospital:fields.hospital.trim(),block_sync_id:chosen?.block_sync_id||""};
   }};
 }
-function surgeryCard(row,labels) {
+function surgeryCard(row,labels,offline=false) {
   const card=el("article",undefined,"surgery-candidate"), selectLabel=el("label",undefined,"check-label"), selected=el("input");
   selected.type="checkbox";selected.checked=!row.cancelled_hint;
   const invalidatePreview=()=>$("#sheetPreview").replaceChildren();
   selected.addEventListener("change",invalidatePreview);
   selectLabel.append(selected,el("span",((window.ClinicalUI?.patientName?.(row.fields.name)??row.fields.name)||row.fields.mrn)+" · "+row.fields.mrn));card.append(selectLabel);
-  if(row.hospital_default)card.append(el("p","新增院區預設採用此帳號設定，可手動修改。既有排程要改院區，請勾選下方「套用目的地／改期」。","small muted"));
-  if(row.source_type==="manual"||row.manual)card.append(el("p","手動刀表草稿：請核對並填妥必要欄位，再產生差異預覽。","small muted"));
+  if(!offline&&row.hospital_default)card.append(el("p","新增院區預設採用此帳號設定，可手動修改。既有排程要改院區，請勾選下方「套用目的地／改期」。","small muted"));
+  if(!offline&&(row.source_type==="manual"||row.manual))card.append(el("p","手動刀表草稿：請核對並填妥必要欄位，再產生差異預覽。","small muted"));
   if(row.source_stale||row.stale)card.append(el("p","來源 SOAP 已更新或刪除；請重新檢閱並轉送目前版本。","preview-conflict"));
   const grid=el("div",undefined,"surgery-edit-grid"), inputs={}, checks={};
   for(const [key,label] of Object.entries(labels)) {
@@ -510,6 +510,7 @@ function surgeryCard(row,labels) {
   target.append(new Option("自動核對唯一匹配",""));targetLabel.append(target);card.append(targetLabel);
   target.addEventListener("change",invalidatePreview);
   const route=surgeryDestination(row,inputs,invalidatePreview);card.append(route.element);
+  if(offline)targetLabel.hidden=route.element.hidden=true;
   surgeryEditors.set(row.id,{row,card,selected,inputs,checks,reviewed,target,destination:route.enabled,route});
   return card;
 }

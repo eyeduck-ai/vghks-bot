@@ -122,7 +122,7 @@ async function request(path, body, scoped=true, options={}){
   const key=account, revision=epoch;
   if(scoped&&!key)throw new Error("請先選擇帳號。");
   const url=scoped?"/api/accounts/"+key+path:"/api"+path;
-  const response=await fetch(url,{method:body===undefined?"GET":"POST",credentials:"omit",cache:"no-store",redirect:"error",signal:options.signal,keepalive:!!options.keepalive,headers:{...window.LocalSession.headers(),...(body===undefined?{}:{"Content-Type":"application/json","X-CSRF-Token":root?.csrf||"","X-Database-Context":root?.context||""})},body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await fetch(url,{method:body===undefined?"GET":"POST",credentials:"omit",cache:"no-store",redirect:"error",signal:options.signal,keepalive:!!options.keepalive,headers:{...window.LocalSession.headers(),...(body===undefined?{}:{"Content-Type":options.zip?"application/zip":"application/json","X-CSRF-Token":root?.csrf||"","X-Database-Context":root?.context||""})},body:body===undefined||options.zip?body:JSON.stringify(body)});
   const data=options.raw&&response.ok?response:await response.json();
   if(scoped&&(key!==account||revision!==epoch))throw new DOMException("帳號已切換","AbortError");
   if(!response.ok)throw new Error(data.error||"操作未完成。");
@@ -217,6 +217,7 @@ async function enter(key){
   try{
    if(destination?.tool)await window.ToolWorkspace.navigate(destination.tool);
    else if(destination?.page&&destination.page!=="patients")await navigate(destination.page);
+   else if(root.eye_offline)await resumeReview();
   }catch(error){
    if(account!==key||revision!==epoch||error.name==="AbortError")return;
    showPage("patients");say("已切換帳號，上次功能無法開啟，已返回病人清單："+(error.message||"請稍後重試"),true);
@@ -469,9 +470,8 @@ async function openModule(cohort,module="retina",{focusMrn="",selectedOnly=false
  const query=new URLSearchParams({account,cohort,module});
  if(module==="eyeExport"){
    if(taskId)query.set("task",taskId);
-   if(focusMrn)window.ToolWorkspace.eyeExportState(account,cohort).current=focusMrn;
  }else if(focusMrn)query.set("focus",focusMrn);
- if(selectedOnly)query.set("queue","selected");
+ if(selectedOnly&&module!=="eyeExport")query.set("queue","selected");
  frame.src="/tools?"+query;
  showPage("module");
 }
@@ -512,7 +512,7 @@ async function refresh({light=false}={}){
  if(page==="tasks")await window.TaskActivityUI.load({force:!light});
  const history={runs:value.runs};
  const password=work.password_status,connectionLabels={network:"網路問題",credentials:"登入被拒絕",password_change:"需變更密碼",login:"尚未登入"};
- $("#connectionStatus").textContent=work.online?"已登入"+(password?.status==="EXPIRING"?(Number.isInteger(password.remaining_days)?` · 密碼剩 ${password.remaining_days} 日`:" · 密碼即將到期"):""):work.offline_mode?"離線檢閱":connectionLabels[work.connection_issue?.action]||"連線中斷";$("#connectionStatus").classList.toggle("offline",!work.online);
+ $("#connectionStatus").textContent=work.online?"已登入"+(password?.status==="EXPIRING"?(Number.isInteger(password.remaining_days)?` · 密碼剩 ${password.remaining_days} 日`:" · 密碼即將到期"):""):work.eye_offline?"離線測試":work.offline_mode?"離線檢閱":connectionLabels[work.connection_issue?.action]||"連線中斷";$("#connectionStatus").classList.toggle("offline",!work.online);
  window.AccountSwitcher?.syncConnection?.();
  const previous=recoverySeen.get(account);recoverySeen.set(account,work.recovery_count||0);if(previous!==undefined&&work.recovery_count>previous)say("院內連線已自動恢復，查詢已繼續。");
  if(watchedListRun&&activeListRun===watchedListRun&&listIntent===watchedListIntent){
@@ -561,7 +561,7 @@ async function maybeRecoverConnection(){
  openReconnect(taskId,key,"院內登入狀態未能恢復或確認；請重新連線後續跑，已保存資料保留。");
 }
 const reviewFilters=()=>({q:$("#reviewQuery").value,search_mode:$("#reviewSearchMode").value,tag:$("#reviewTag").value});
-function reviewConditionSummary(task){const department=task.department_keywords?.length?"科別含任一：「"+task.department_keywords.join("」、「")+"」":task.department_keyword?"科別含「"+task.department_keyword+"」":task.department_filter==="all"?"不限科別":"同科別";return [task.mode==="registration"?"該次門診的 SOAP":"最新 SOAP",department,"截至 "+task.cutoff,task.refresh_mrn?"重新抓取 "+task.refresh_mrn:task.force?"重新抓取全部病人":task.refresh?"檢查新紀錄":"重用已存病歷"].join(" · ");}
+function reviewConditionSummary(task){if(work?.eye_offline)return "眼科 ZIP · 歷次門診 SOAP · 僅限離線測試";const department=task.department_keywords?.length?"科別含任一：「"+task.department_keywords.join("」、「")+"」":task.department_keyword?"科別含「"+task.department_keyword+"」":task.department_filter==="all"?"不限科別":"同科別";return [task.mode==="registration"?"該次門診的 SOAP":"最新 SOAP",department,"截至 "+task.cutoff,task.refresh_mrn?"重新抓取 "+task.refresh_mrn:task.force?"重新抓取全部病人":task.refresh?"檢查新紀錄":"重用已存病歷"].join(" · ");}
 function renderReviewHeader(value){
  const task=value.task;
  if(reviewHeaderTask!==task.id){reviewHeaderTask=task.id;reviewSetupExpanded=false;reviewHasResults=false;}
@@ -814,7 +814,7 @@ function renderReviewDetail(){
   summary.append(group);
  }
  if(summary.childElementCount)panel.append(summary);
- if(["error","partial","forbidden"].includes(p.status)&&!inProgress.has(reviewData.task.status))panel.append(btn("重試此病人",async()=>{await api("/tasks/start",{resume:currentReview,retry_only:[p.mrn]});await loadReview();}));
+ if(!work?.eye_offline&&["error","partial","forbidden"].includes(p.status)&&!inProgress.has(reviewData.task.status))panel.append(btn("重試此病人",async()=>{await api("/tasks/start",{resume:currentReview,retry_only:[p.mrn]});await loadReview();}));
  if(p.message)panel.append(node("p",p.message,"attempts"));
  if(p.attempts?.some(a=>a.status!=="ready")){const d=node("details",undefined,"attempts"),list=node("ul");d.append(node("summary","較新紀錄／未取得項目"));for(const a of p.attempts.filter(a=>a.status!=="ready"))list.append(node("li",`${a.date} · ${a.case_no} · ${a.status==="empty"?"SOAP 空白":labels[a.status]||a.status} ${a.message||""}`));d.append(list);panel.append(d);}
  panel.append(...recordSections);
@@ -1247,5 +1247,14 @@ async function poll(){
  if(!stopped)pollTimer=setTimeout(poll,window.WorkspacePoll?.active()?2000:10000);
 }
 document.addEventListener("visibilitychange",()=>{window.WorkspacePoll?.visibility();clearTimeout(pollTimer);if(!document.hidden&&!pollBusy&&!stopped)void poll();});
-async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);for(const id of ["version","sidebarVersion"])ClinicalUI.renderVersion($("#"+id),root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.read_only&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);}else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
+async function initialize(){const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){window.LocalSession.accept(await ra("/session",{token}));history.replaceState(null,"",location.pathname);}root=await ra("/bootstrap");ClinicalUI.configurePatientNames(root.patient_name_profile);for(const name of Object.keys(reviewIconFiles))reviewIconImage(name);for(const id of ["version","sidebarVersion"])ClinicalUI.renderVersion($("#"+id),root);renderAccounts();loginFields(root.last_account||"",!root.accounts.length||!!root.last_account&&!root.accounts.find(a=>a.id===root.last_account)?.remembered);if(root.eye_offline){
+  $("#sidebarAccount").disabled=true;
+  for(const item of $$('[aria-labelledby="surgeryNavTitle"],[data-page="approvals"],[data-page="earnings"],[data-tool="eyeExport"],[data-use-tool="eyeExport"]'))item.hidden=true;
+ }
+ if((root.read_only||root.eye_offline)&&root.accounts.length){const key=root.last_account||root.accounts[0].id;await ra("/accounts/offline",{id:key});await enter(key);
+  if(root.eye_summary){
+   const {patients,records,partial,skipped}=root.eye_summary;
+   say(`眼科離線測試 · 匯入 ${patients} 人、${records} 份 SOAP · ${partial} 人有缺漏、略過 ${skipped} 人。可從「資料庫管理」切回原資料庫。`);
+  }
+ }else if(root.accounts.find(a=>a.id===root.last_account)?.remembered)await login(root.last_account,true);applyReadonly();if(root.database_notice){say(root.database_notice);await window.DatabaseUI.open();}poll();}
 initialize().catch(e=>say(e.message,true));

@@ -99,8 +99,10 @@ def model(cls, value):
 
 def order_identity(order):
     ref = order.get("detail_ref") or order.get("report_ref") or {}
+    # A portable chart retains the clinical sequence but no SDK navigation refs.
+    sequence = ref.get("sequence_no") if ref else order.get("offline_sequence_no")
     return digest([order.get("mrn"), order.get("case_type"), order.get("case_no"),
-                   ref.get("sequence_no"), order.get("name"), order.get("order_date")])
+                   sequence, order.get("name"), order.get("order_date")])
 
 
 def unique_refs(refs):

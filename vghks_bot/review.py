@@ -132,6 +132,9 @@ class Review:
         with self.app.store.library.batch():
             group = self.db.get("set", set_id) if set_id else None
             previous = self.tool_state()
+            saved = previous["modules"].get(kind, {})
+            if self.app.eye_offline and saved.get("set_id") == set_id and saved.get("cohort_id"):
+                return previous
             return self.db.save("draft", {"id": "tools", "modules": {
                 **previous["modules"], kind: {"set_id": group["id"] if group else ""}}})
 
@@ -226,7 +229,7 @@ class Review:
         if bool(review_task_id) == bool(source_cohort_id) or not isinstance(review_task_id or source_cohort_id, str):
             raise ValueError("請選擇有效的病人來源。")
         source_module = values.get("source_module") if source_cohort_id else "review"
-        if source_module == module or (source_cohort_id and source_module not in ("retina", "glaucoma", "cataract", "surgery", "eyeExport")):
+        if source_module == module or (source_cohort_id and source_module not in ("retina", "glaucoma", "cataract", "surgery")):
             raise ValueError("請選擇與來源不同的工具。")
         record_ids = values.get("record_ids")
         if record_ids is not None and (source_cohort_id or not isinstance(record_ids, list) or len(record_ids) > 20000
@@ -240,8 +243,6 @@ class Review:
             if review_task_id:
                 patients = self._review_handoff_patients(review_task_id, mrns, selected_records, handed_at)
             else:
-                if source_module == "eyeExport":
-                    self.app.eye_export.source({"cohort_id": source_cohort_id})
                 patients = self._cohort_handoff_patients(source_cohort_id, source_module, mrns, handed_at)
             pointer = self.db.get("draft", "handoff:" + module, required=False) or {}
             group = self.db.get("set", pointer.get("set_id", ""), required=False)

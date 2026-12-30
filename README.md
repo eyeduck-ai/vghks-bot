@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml/badge.svg)](https://github.com/eyeduck-ai/vghks-bot/actions/workflows/windows.yml)
 
-VGHKS 院內系統的 Windows 本機工作台。版本 **6.48.0**，提供門診病歷檢閱、眼科資料打包、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
+VGHKS 院內系統的 Windows 本機工作台。版本 **6.49.0**，提供門診病歷檢閱、眼科資料打包、白內障術前分析、IVI 病程比較、青光眼分析、手術與刀表、事審及薪資查詢。各帳號分開保存資料，同帳號的工具共用病歷、數值、報告附件與請求排程。
 
 ## 下載與更新
 
@@ -19,7 +19,7 @@ VGHKS 院內系統的 Windows 本機工作台。版本 **6.48.0**，提供門診
 | 要做的事 | 指南 |
 | --- | --- |
 | 看診、轉送病人、白內障、PACS、資料庫與排錯 | [操作指南](docs/USER_GUIDE.md) · [匯出效能紀錄](docs/USER_GUIDE.md#效能紀錄) |
-| 批次貼上病歷號、下載眼科病歷與附件供授權測試 | [眼科資料打包](docs/USER_GUIDE.md#眼科資料打包) |
+| 批次貼上病歷號、整批下載一個 ZIP，再匯入獨立資料庫離線測試 | [眼科資料打包](docs/USER_GUIDE.md#眼科資料打包) |
 | 查看時間軸、趨勢圖、核對注射與匯出病程 | [IVI 分析](docs/RETINA_ANALYSIS.md) · [舊版 ZIP 驗證](docs/RETINA_ANALYSIS.md#舊版-ivi-zip) |
 | 對照眼壓、視力、藥物處方與視野影像 | [青光眼分析](docs/USER_GUIDE.md#青光眼分析) · [核對 OCT 與 VF](docs/USER_GUIDE.md#擷取及核對-octvf-數據) |
 | 設定 Google 刀表、更新、協作及封存 | [刀表同步](docs/SHEET_SYNC.md) · [服務帳戶設定](docs/SHEET_SYNC.md#服務帳戶設定) |
