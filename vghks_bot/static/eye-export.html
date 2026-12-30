@@ -8,8 +8,10 @@
 <link rel="stylesheet" href="/clinical-ui.css">
 <link rel="stylesheet" href="/retina-shell.css">
 <link rel="stylesheet" href="/eye-export.css">
+<link rel="stylesheet" href="/eye-options.css">
 <script defer src="/local-session.js"></script>
 <script defer src="/clinical-ui.js"></script>
+<script defer src="/eye-options.js"></script>
 <script defer src="/eye-export.js"></script>
 </head>
 <body>
@@ -45,7 +47,7 @@
  <details id="coverage">
   <summary>本批統計與抓取範圍</summary>
   <dl id="breakdown"></dl>
-  <p>逐次核對眼科門診的 SOAP 和數值。歷年數值包含全科資料。醫囑依病歷檢閱的「眼科檢查」分類，包含其他科別開立的符合項目。手術預設依名稱與標題篩出眼科紀錄，可在開始時勾選包含其他科別手術。</p>
+  <p>眼科醫囑依病歷檢閱的「眼科檢查」分類，包含其他科別開立的符合項目。OCT 另核對逐次門診附件。掃描病歷包含眼科上傳與可核對的門診連結。IVI 事審僅查數字病歷號。</p>
   <p>查詢範圍受院方索引與調閱權限限制。歷年查詢未涵蓋的早期門診會逐次補查醫囑。壓縮檔內的 manifest.json 列出查詢天數、病人檔案與缺漏，請先核對再使用。</p>
  </details>
 </main>
@@ -53,6 +55,7 @@
  <form method="dialog">
   <h2 id="download-title">確認下載整批 ZIP</h2>
   <p id="scope-info"></p>
+  <fieldset class="eye-scope" id="download-options"><legend>打包項目</legend></fieldset>
   <p id="privacy">ZIP 未加密，含姓名和病歷號。即使略過聯絡欄位，病歷原文和附件仍可能有電話等個資。請確認已獲授權，並在核准的環境保管與測試。</p>
   <label><input type="checkbox" id="contacts">基本資料另含身分證號與聯絡資訊</label>
   <p class="r-proof-hint">只打包目前的本機資料，不會連線補查。</p>

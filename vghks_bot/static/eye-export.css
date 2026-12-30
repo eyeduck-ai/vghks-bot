@@ -32,6 +32,8 @@ main h2{font-size:15px}
 #breakdown dd{display:flex;gap:2px 14px;align-items:baseline;flex-wrap:wrap}
 #breakdown dd span{font-size:13px}
 #scope-info{font-weight:600}
+#download-dialog{width:min(700px,96vw)}
+#download-dialog form{min-width:0}
 #download-dialog label{cursor:pointer}
 #download-dialog input{flex:none}
 @media(max-width:540px){

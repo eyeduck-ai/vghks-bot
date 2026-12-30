@@ -4,6 +4,7 @@ window.ToolWorkspace=(()=>{
   const retrieval={cache:"重用已存病歷",refresh:"檢查新紀錄",force:"重新抓取全部病人"};
   let kind="review",states={},drafts={},loaded=false,group=null,generation=0,sourceRevision=0,moduleAdoption=0;
   let soapSetup=false,soapTask="",soapSetId="";
+  const eyeScope=window.EyeOptions?.mount($("#eyeFileOptions"),{onChange:()=>render()});
   const lookupErrors=window.PatientTokens.createErrors({
     container:"toolLookupErrors",onOpen:taskId=>act(()=>openLookupDiagnostics(taskId)),
     onRetry:(token,mode)=>act(()=>{if(!work?.online)throw new Error("請先重新連線，再重試此筆。");lookup.add([token],mode);}),
@@ -49,8 +50,7 @@ window.ToolWorkspace=(()=>{
   }
   function reset(){
     moduleViews={};
-    $("#eyeOrderFiles").checked=$("#eyeSurgeryFiles").checked=true;
-    $("#eyeAllSurgeries").checked=false;
+    eyeScope?.reset();
     window.SheetSyncUI?.reset();
     generation++;sourceRevision++;moduleAdoption++;savedSequence++;clearTimeout(savedTimer);soapSetup=false;soapTask=soapSetId="";$("#toolSoapProgress").replaceChildren();$("#toolLaunchProgress").replaceChildren();
     kind="review";states={};drafts={};loaded=false;group=null;lookup.reset();lookupErrors.clear();
@@ -153,11 +153,12 @@ window.ToolWorkspace=(()=>{
     $("#eyeResumeLookup").hidden=!archive||!inputState.held;
     $("#eyeResumeLookup").disabled=starting||!canFetch;
     $("#eyeFileOptions").hidden=!canFetch;
-    $("#eyeOrderFiles").disabled=$("#eyeSurgeryFiles").disabled=$("#eyeAllSurgeries").disabled=starting;
+    $("#eyeFileOptions").disabled=starting;
     $("#toolStart").textContent=isReview?(starting?"正在建立檢閱…":activeTask?"開始新檢閱":"開始檢閱"):
       archive?(canFetch?"開始批次抓取":"開啟本機資料"):"開啟"+names[kind];
     const savedTool=(kind==="glaucoma"||archive)&&group?.id||offlineCohort(kind);
-    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedTool)||(isReview&&!work?.online);
+    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedTool)||(isReview&&!work?.online)||
+      (archive&&canFetch&&!eyeScope?.valid());
     $("#toolFetchSoap").hidden=kind!=="surgery"||!!work?.eye_offline;$("#toolFetchSoap").textContent=soapSetup?"開始取得／更新 SOAP":"取得／更新此集合 SOAP";
     $("#toolFetchSoap").disabled=starting||blocked||!count(group)||!work?.online||root.read_only;
     $("#toolRules").hidden=!(isReview||kind==="surgery"&&soapSetup);$("#toolRules").disabled=root.read_only;
@@ -170,7 +171,7 @@ window.ToolWorkspace=(()=>{
       if(mrn&&owner===account&&page==="review")await window.ReviewPaging.select(mrn,{locate:true});
       return;
     }
-    if(value==="eyeExport"&&selectedGroup)$("#eyeAllSurgeries").checked=false;
+    if(value==="eyeExport"&&selectedGroup)eyeScope?.reset();
     if(group&&!group.id)drafts[kind]=group;
     lookup.reset();lookupErrors.clear();
     generation++;soapSetup=false;activeTask=null;resultKind="";setupOpen=true;starting=false;activate(value);const revision=generation;
@@ -260,6 +261,7 @@ window.ToolWorkspace=(()=>{
   }
   async function start(){
     if(starting)return;requireChecked();if(!count(group))throw new Error("請先選擇病人。");
+    if(kind==="eyeExport"&&work?.online&&!root.read_only&&!eyeScope?.valid())throw new Error("請至少選擇一項抓取項目。");
     const revision=generation,source=sourceRevision,module=kind;starting=true;render();
     const pending=JobProgress.pending("#toolLaunchProgress",names[module],work?.eye_offline?"正在開啟本機資料…":"正在建立抓取任務…");
     try{
@@ -273,9 +275,7 @@ window.ToolWorkspace=(()=>{
       const current=()=>revision===generation&&source===sourceRevision&&kind===module&&group?.id===selected.id;
       if(!current())return;requireChecked();
       if(archive&&work?.online&&!root.read_only){
-        await api("/tasks/start",{kind:"eye_export",cohort_id:result.id,auto:true,
-          order_files:$("#eyeOrderFiles").checked,surgery_files:$("#eyeSurgeryFiles").checked,
-          all_surgeries:$("#eyeAllSurgeries").checked});
+        await api("/tasks/start",{kind:"eye_export",cohort_id:result.id,auto:true,...eyeScope.read()});
         if(!current())return;requireChecked();
         $("#eyeAllSurgeries").checked=false;
       }

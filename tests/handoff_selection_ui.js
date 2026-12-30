@@ -71,9 +71,10 @@ async function run(){
  assert.deepEqual(Array.from(calls[1].values.mrns),["P1","P2"]);assert.equal(opened[0][2].focusMrn,"P1");
  ui.open(first);assert.equal($("#handoffSource").disabled,false);assert.equal($("#handoffSource").children.length,2);
  $("#handoffSource").value="SOAP1";await ui.send(false);assert.deepEqual(Array.from(calls[2].values.record_ids),["SOAP1"]);
+ const archives=[];c.window.ToolWorkspace={receivedHandoff(){},open:(...args)=>archives.push(args)};
  ui.openMany([first,second]);$("#handoffModule").value="eyeExport";await ui.send(true);
  assert.equal(calls[3].values.module,"eyeExport");assert.deepEqual(Array.from(calls[3].values.mrns),["P1","P2"]);
- assert.equal(opened[1][1],"eyeExport");assert.equal(opened[1][2].focusMrn,undefined);
+ assert.deepEqual(archives,[["eyeExport",{id:"WORKLIST"}]]);assert.equal(opened.length,1);
  ui.openMany([first]);assert.equal($("#handoffSource").children.length,1,"one selected patient enabled individual source");
  c.root.read_only=true;ui.renderSelection();assert.equal($("#reviewHandoffSelected").disabled,true);
  assert.ok($("#reviewPatients").children.every(row=>row.children[0].children[0].disabled));
@@ -125,7 +126,7 @@ async function run(){
  await analysis.ui.send(true);
  assert.equal(analysis.calls[2].values.source_module,"surgery");
  assert.equal(analysis.calls[2].values.module,"eyeExport");
- assert.equal(analysis.opened[0][2].focusMrn,undefined);
+ assert.deepEqual(setup[1],["eyeExport",{id:"WORKLIST"}]);assert.equal(analysis.opened.length,0);
  ac.window.ToolWorkspace.currentKind=()=>"eyeExport";
  analysis.ui.receiveAnalysis({...transfer,data:{...transfer.data,module:"eyeExport",cohort:"NEW"}});
  assert.equal(analysis.$("#handoffDialog").open,false,"archive progress allowed a transfer");

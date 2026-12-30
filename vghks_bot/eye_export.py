@@ -224,7 +224,8 @@ class EyeExport:
                          issues=[{"part": k, "code": c, "count": v} for (k, c), v in sorted(issues.items())])
             header = ({**{key: task[key] for key in ("id", "message", "status", "progress")},
                        **options(task)} if task else None)
-            return {"task": header, "stats": stats, "revision": revision, "cleared": bool(cleared),
+            return {"task": header, "options": options(task or {}), "stats": stats,
+                    "revision": revision, "cleared": bool(cleared),
                     "online": self.app.gateway.online, "read_only": self.app.root.read_only,
                     "roster_revision": digest(list(members)), "roster_count": len(members),
                     "changed": list(members) != batch}

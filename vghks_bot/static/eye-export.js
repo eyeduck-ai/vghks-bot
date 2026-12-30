@@ -5,12 +5,20 @@
   const account = query.get("account"), cohort = query.get("cohort");
   const embedded = window.parent !== window;
   const dialog = $("#download-dialog"), action = $("#batch-action"), download = $("#download");
+  const selection = EyeOptions.mount($("#download-options"), {prefix:"zip", onChange:updateSelection});
+  function updateSelection() {
+    const contacts = $("#contacts");
+    contacts.disabled = !selection.read().profile;
+    if (contacts.disabled) contacts.checked = false;
+    $("#confirm-download").disabled = !selection.valid();
+  }
   const labels = {queued:"等候中", running:"抓取中", cancelling:"暫停中", paused:"已暫停",
     partial:"部分完成", failed:"未完成", error:"未完成", cancelled:"已停止", interrupted:"已中斷",
     completed:"已完成", ready:"已完成", forbidden:"無權限"};
   const parts = {profile:"基本資料", visits:"就診清單", soap:"門診 SOAP", numeric:"單次數值",
     numeric_history:"歷年數值", surgery:"手術清單", surgery_files:"手術 PDF", order_index:"醫囑清單",
-    orders:"眼科醫囑", report:"醫囑報告", order_files:"醫囑附件", patient:"病人資料"};
+    orders:"眼科醫囑", report:"醫囑報告", order_files:"醫囑附件", patient:"病人資料",
+    scans:"掃描病歷", scan_files:"掃描 PDF", approvals:"IVI 事審"};
   const reasons = {MISSING:"本機無完整紀錄", PARTIAL:"來源內容不完整", FILE_UNAVAILABLE:"檔案遺失或核對失敗",
     UNVERIFIED:"資料核對失敗", UNVERIFIED_PATIENT:"病人不符", UNVERIFIED_VISIT:"就診身分未確認",
     AMBIGUOUS_VISIT:"同次就診資料有衝突", INCOMPLETE_VISIT:"缺少就診日期或就診號",
@@ -59,13 +67,17 @@
     body.replaceChildren();
     body.hidden = !task;
     if (task) {
-      line("基本資料", count("profile"," 位"));
-      line("眼科門診", count("visits"," 次"), "SOAP " + count("soap"," 份") + "・來源空白 " + count("empty_soap"," 次"));
-      line("單次數值", count("numeric"," 次"), count("numeric_tables"," 張表"));
-      line("歷年數值", count("history_tables"," 張表"), "全科");
-      line("眼科醫囑", count("orders"," 筆"), "明細或報告 " + count("reports"," 筆") + "・無連結 " + count("no_links"," 筆"));
-      line("醫囑附件", task.order_files === false ? "未選取" : count("order_files"," 份"));
-      line(task.all_surgeries ? "全科手術" : "眼科手術", count("surgeries"," 筆"),
+      const chosen = (key, title, text, note) => batch.options[key] ? line(title,text,note) : line(title,"未選取");
+      chosen("profile","基本資料",count("profile"," 位"));
+      chosen("soap","眼科門診 SOAP",count("soap"," 份"),"來源空白 " + count("empty_soap"," 次"));
+      chosen("numeric","單次數值",count("numeric"," 次"),count("numeric_tables"," 張表"));
+      chosen("numeric_history","歷年數值",count("history_tables"," 張表"),"全科");
+      chosen("orders","眼科醫囑",count("orders"," 筆"),"明細或報告 " + count("reports"," 筆") + "・無連結 " + count("no_links"," 筆"));
+      chosen("order_files","其他醫囑附件",((counts.order_files || 0) - (counts.oct_files || 0)) + " 份");
+      chosen("oct","OCT",count("oct_files"," 份"),count("oct_orders"," 筆醫囑"));
+      chosen("scans","掃描病歷",count("scan_files"," 份"),count("scans"," 筆紀錄"));
+      chosen("approvals","IVI 事審",count("approvals"," 件"),counts.approvals_skipped ? "非數字病歷號略過 " + count("approvals_skipped"," 位") : "");
+      chosen("surgeries",task.all_surgeries ? "全科手術" : "眼科手術",count("surgeries"," 筆"),
         task.surgery_files === false ? "未選取 PDF" : "PDF " + count("surgery_files"," 份"));
     }
     $("#gaps").hidden = !issues.length;
@@ -138,8 +150,8 @@
       else {
         const resume = !batch.changed && !batch.cleared && task && task.status !== "completed";
         const result = await request("/tasks/start", resume ? {resume:task.id} : {
-          kind:"eye_export", auto, roster_revision:batch.roster_revision, order_files:task?.order_files ?? true,
-          surgery_files:task?.surgery_files ?? true, all_surgeries:!batch.changed && !!task?.all_surgeries
+          kind:"eye_export", auto, roster_revision:batch.roster_revision, ...batch.options,
+          all_surgeries:!batch.changed && !!task?.all_surgeries
         });
         if (taskId) taskId = result.task_id;
       }
@@ -156,9 +168,11 @@
     if (embedded && frameElement.getBoundingClientRect().bottom > parent.innerHeight)
       frameElement.scrollIntoView({block:"start",behavior:"instant"});
     const {total, ready} = batch.stats;
-    $("#scope-info").textContent = "將打包整批 " + total + " 位" + (task?.all_surgeries ? "，含全科手術" : "") +
+    $("#scope-info").textContent = "將打包整批 " + total + " 位" +
       (task && ready < total ? "，其中 " + (total - ready) + " 位尚未完成或有缺漏。" : "。");
     $("#contacts").checked = false;
+    selection.reset(batch.options,true);
+    updateSelection();
     dialog.returnValue = "";
     dialog.showModal();
   };
@@ -169,7 +183,8 @@
     status.textContent = "正在核對並打包 " + stats.total + " 位病人的本機資料…";
     try {
       const source = task ? {task_id:task.id} : {roster_revision:batch.roster_revision};
-      const response = await request("/eye-export/download", {...source, contacts:$("#contacts").checked},true);
+      const response = await request("/eye-export/download", {...source, contacts:$("#contacts").checked,
+        categories:selection.read()},true);
       const blob = await response.blob();
       if (!live() || !visible || revision !== batch.revision) { status.textContent = ""; return; }
       const missing = Number(response.headers.get("X-VGHKS-Archive-Missing"));

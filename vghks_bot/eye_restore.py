@@ -8,10 +8,10 @@ from vghks_sdk.identifiers import normalize_mrn
 from vghks_sdk.models import BinaryAsset
 
 from .analysis_fetch import model, order_identity, validate_case_report, validate_patient
-from .analysis_numeric import term_match
 from .analysis_store import digest
-from .eye_archive import clinical
-from .eye_patient import pick
+from .eye_archive import SCHEMA, clinical
+from .eye_oct import is_oct
+from .eye_patient import ASSET_GROUPS, order_attachments, pick
 from .ophthalmic_orders import SCOPE_KEY, eye_visit_signature, is_eye_visit
 from .order_display import display_group
 from .order_indexes import OrderIndexes
@@ -68,12 +68,15 @@ class _Restore:
             raise ValueError("無法匯入此病人的資料。")
         # Never trust an arbitrary SDK reference or path from an uploaded ZIP.
         self.patient = clinical(filtered(patient, export=True))
-        for field in ("orders", "surgeries"):
-            for row, raw in zip(self.patient[field], patient[field], strict=True):
+        for field in ASSET_GROUPS:
+            for row, raw in zip(self.patient.get(field, []), patient.get(field, []), strict=True):
                 row["attachments"] = raw["attachments"]
+        for field in ("profile", "numeric_history", "surgeries", "approvals", "scans"):
+            if not options[field] and self.patient.get(field):
+                raise ValueError("資料不在這次勾選的範圍。")
         self.issues = self.patient["issues"]
         self.gaps = {(i["part"], i.get("position")) for i in self.issues}
-        self.legacy = not (any("lookup_mrn" in row for row in self.patient["visits"])
+        self.legacy = patient.get("schema") != SCHEMA and not (any("lookup_mrn" in row for row in self.patient["visits"])
                            or any("case" in row for row in self.patient["orders"]))
         self.profile = {}
         self.visits, self.notes, self.files, self.contexts = {}, {}, {}, {}
@@ -134,7 +137,13 @@ class _Restore:
         view = {"visit": raw}
         self.retina["visits"].append(view)
         if row.get("numeric") is not None:
+            if not self.options["numeric"]:
+                raise ValueError("單次數值不在打包範圍。")
             view["numeric"] = self.numeric(row["numeric"], case)
+        if not self.options["soap"]:
+            if any(key in row for key in ("soap", "soap_structure", "soap_status", "soap_saved_at")):
+                raise ValueError("SOAP 不在打包範圍。")
+            return
         key = case_key(case)
         if row["soap_status"] in {"empty", "missing"} and not row.get("soap"):
             if row["soap_status"] == "empty":
@@ -160,7 +169,8 @@ class _Restore:
     def attachments(self, row, owner, *, retina, surgery=False):
         assets, files = [], []
         for source in row["attachments"]:
-            if not self.options["surgery_files" if surgery else "order_files"]:
+            allowed = self.options["surgery_files"] if surgery else order_attachments(self.options, row["name"])
+            if not allowed:
                 raise ValueError("離線附件不在打包範圍內。")
             sha, mime = source["sha256"], source["mime"]
             if surgery and mime != "application/pdf":
@@ -213,7 +223,7 @@ class _Restore:
                 raise ValueError("離線醫囑與門診識別不符。")
             # Only add a non-eye context when needed to verify an otherwise
             # unknown legacy MRN. It never contributes a note or measurements.
-            if source not in allowed:
+            if source not in allowed or case.case_type == "O" and is_eye_visit(raw):
                 self.visits[case.identity] = raw
                 allowed.add(source)
         elif order["case_no"] and not self.legacy:
@@ -235,12 +245,12 @@ class _Restore:
                 fields = validated_report_fields(part["fields"], order["mrn"], order["case_no"])
                 report[name].append({**pick(part, "text", "status", "text_extraction_notes"), "fields": fields})
         # Keep cataract and field studies out of the IVI image queue.
-        selected = default_selected(order["name"]) or any(term_match(order["name"], alias)
-            for alias in ("OCT", "Optical coherence tomography", "光學同調斷層"))
+        selected = default_selected(order["name"]) or is_oct(order["name"])
         assets, files = self.attachments(row, ["order", key], retina=selected)
         report["assets"] = assets
         if (self.missing("order_files", "report", position=position)
-                or not self.options["order_files"] and report["status"] not in {"no_links", "not_executed"}
+                or not order_attachments(self.options, order["name"]) and report["status"] not in {"no_links", "not_executed"}
+                or not self.options["orders"]
                 or report["status"] == "missing" and not row.get("report_saved_at")
                 or not result_complete(report, self.store)):
             report.update(status="partial", issues=[{"branch": "report", "code": "OFFLINE_PARTIAL",
@@ -258,6 +268,9 @@ class _Restore:
         orders = {}
         for i, row in enumerate(self.patient["orders"], 1):
             order = _order(row)
+            if not self.options["orders"] and (not self.options["oct"] or not is_oct(order["name"])
+                                                or row.get("texts") or row.get("details")):
+                raise ValueError("醫囑不在打包範圍。")
             if row["id"] in orders:
                 raise ValueError("離線醫囑重複。")
             self.order_case(row, order, allowed)
@@ -272,7 +285,7 @@ class _Restore:
         latest = max(self.notes, key=self.notes.get, default=None)
         if latest:
             self.save("cataract-soap", "cataract_soap", {"record_id": latest, "status": "ready"})
-        elif not self.missing("soap", "visits"):
+        elif self.options["soap"] and not self.missing("soap", "visits"):
             self.save("cataract-soap", "cataract_soap", {"status": "missing" if rows else "no_visit", "record_id": ""})
         if "orders_checked_at" not in self.patient and not orders:
             return
@@ -282,7 +295,7 @@ class _Restore:
         self.save("orders-history:*", "order_index", list(orders.values()), observed, complete=False,
                   query_selector_sha256=indexes.selector, scope="eye_export")
         counts = self.patient["counts"]
-        complete = (not self.missing("visits", "orders", "order_index", "patient")
+        complete = (self.options["orders"] and not self.missing("visits", "orders", "order_index", "patient")
                     and counts.get("order_queries", 0) >= 2
                     and counts.get("orders") == len(orders)
                     and counts.get("order_queries_done") == counts["order_queries"])
@@ -298,8 +311,18 @@ class _Restore:
                 self.visit(row)
             self.indexes()
             self.surgeries()
-        partial = (self.issues or self.patient["status"] == "partial" or not self.options["order_files"]
-                   or not self.options["surgery_files"])
+            if self.options["scans"] and (self.patient.get("scans") or self.patient.get("scans_checked_at")):
+                from . import eye_scans
+
+                eye_scans.restore(self.work, self.patient, self.read_asset)
+            if "approvals" in self.patient:
+                from . import eye_approvals
+
+                if reviews := eye_approvals.restore(self.mrn, self.patient["approvals"]):
+                    self.retina["reviews"] = reviews
+        partial = (self.issues or self.patient["status"] == "partial" or
+                   not all(self.options[k] for k in ("soap", "numeric", "numeric_history", "orders", "oct",
+                                                     "order_files", "surgeries", "surgery_files")))
         self.retina.update(files=list(self.files.values()), issues=self.issues,
                            status="partial" if partial else "collected")
         library = self.work.retina.library

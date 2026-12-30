@@ -19,8 +19,8 @@ from .bot import BotApplication
 from .bot_store import Registry
 from .database_format import manifest
 from .downloads import EXTENSIONS
-from .eye_archive import MAX_ARCHIVE, MAX_ASSET, MAX_FILES, MAX_JSON, SCHEMA
-from .eye_patient import OPTIONS, options
+from .eye_archive import LEGACY_SCHEMA, MAX_ARCHIVE, MAX_ASSET, MAX_FILES, MAX_JSON, SCHEMA
+from .eye_patient import LEGACY_OPTIONS, OPTIONS, options
 from .eye_restore import restore_patient
 from .review import record_case
 from .review_history import ARCHIVE_MIMES
@@ -44,7 +44,7 @@ def _object(pairs):
 def _json(data):
     result = json.loads(data.decode("utf-8"), object_pairs_hook=_object,
                         parse_constant=lambda _: _require(False))
-    _require(isinstance(result, dict) and result.get("schema") == SCHEMA)
+    _require(isinstance(result, dict) and result.get("schema") in (LEGACY_SCHEMA, SCHEMA))
     return result
 
 
@@ -64,8 +64,11 @@ class EyePackage:
         _require(isinstance(rows, list) and 0 < len(rows) <= 20_000
                  and self.index["patient_count"] == len(rows))
         scope = self.index["options"]
-        _require(isinstance(scope, dict) and OPTIONS.keys() <= scope.keys() and type(scope["contacts"]) is bool)
-        self.scope = {**options(scope), "contacts": scope["contacts"]}
+        legacy = self.index["schema"] == LEGACY_SCHEMA
+        fields = LEGACY_OPTIONS if legacy else OPTIONS.keys()
+        _require(isinstance(scope, dict) and set(scope) == fields | {"contacts"} and type(scope["contacts"]) is bool)
+        self.scope = {**options(scope, legacy=legacy), "contacts": scope["contacts"]}
+        _require(not self.scope["contacts"] or self.scope["profile"])
         self.owners = {}
         for row in rows:
             mrn = row["mrn"]
@@ -97,12 +100,15 @@ class EyePackage:
         self.folder = f"patients/{number:04}"
         patient = _json(self.read(self.folder + "/patient.json", MAX_JSON, row))
         mrn = row["mrn"]
+        _require(patient["schema"] == self.index["schema"])
         _require(all(patient[key] == row[key] for key in ("mrn", "status", "counts", "issues")))
+        _require(isinstance(patient.get("scans", []), list))
         _require(all(isinstance(patient[k], list) for k in ("visits", "orders", "surgeries", "issues")))
         if row["status"] in ("error", "forbidden"):
             return None
         _require(row["status"] in ("ready", "partial"))
-        if not any(patient.get(field) for field in ("profile", "visits", "numeric_history", "orders", "surgeries")):
+        if not any(patient.get(field) for field in ("profile", "visits", "numeric_history", "orders", "surgeries",
+                                                    "scans", "approvals")):
             # Pausing before the first request leaves an explicit manifest
             # entry. Do not turn an unqueried MRN into an empty medical chart.
             return None
@@ -164,7 +170,8 @@ def _populate(work, package):
         return summary
     summary["patients"] = len(members)
     now = timestamp()
-    group = review.db.save("set", {"name": "眼科離線測試", "members": members, "created_at": now})
+    group = review.db.save("set", {"name": "眼科離線測試", "members": members, "created_at": now,
+                                   "account_id": work.account_id})
     task = {"id": task_id, "kind": "review", "account_id": work.account_id, "set_id": group["id"],
             "members": members, "name": group["name"], "mode": "latest", "cutoff": today().isoformat(),
             "department_keyword": "眼科", "force": False, "refresh": False,

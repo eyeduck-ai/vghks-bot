@@ -321,7 +321,10 @@ window.ScanBrowser = (() => {
       for (const id of archive.selected) if (!archive.rows.has(id)) archive.selected.delete(id);
     }
     if (context.resource === "scans") {
-      catalog.append(make("p", data.history_loaded ?
+      catalog.append(make("p", data.eye_offline ?
+        (!data.index_loaded ? "離線包未收錄掃描索引。" : data.packaged_complete ?
+          `離線包收錄 ${data.records.length} 份眼科掃描病歷。` : "離線包的眼科掃描病歷有缺漏。") :
+        data.history_loaded ?
         `完整歷年索引已保存 · ${data.records?.length || 0} 筆 · ${data.categories?.length || 0} 種院方類別` :
         data.cache_error ? "已存索引無法核對；連線後可重新取得完整類別清單。" :
         data.index_loaded ? "目前顯示舊版索引；連線後會更新類別與日期。" : "尚未取得歷年掃描索引。", "scan-caption"));

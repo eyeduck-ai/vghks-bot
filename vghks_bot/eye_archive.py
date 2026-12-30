@@ -14,11 +14,12 @@ from vghks_sdk.models import NumericHistoryFilter, OrderHistoryFilter, SurgeryHi
 
 from . import __version__
 from .downloads import EXTENSIONS
-from .eye_patient import PatientData, linked_file, options
+from .eye_patient import ASSET_GROUPS, OPTIONS, PatientData, linked_file, options
 from .retina_download.archive import filtered
 from .settings import timestamp, today
 
-SCHEMA = "vghks-eye-export-v1"
+LEGACY_SCHEMA = "vghks-eye-export-v1"
+SCHEMA = "vghks-eye-export-v2"
 MAX_ARCHIVE = 8 * 1024**3
 MAX_JSON = 64 * 1024**2
 MAX_ASSET = 256 * 1024**2
@@ -32,9 +33,12 @@ INSTRUCTIONS = """眼科資料打包
 每個病人資料夾以序號命名。附件 path 從 ZIP 根目錄起算，同一病人的相同檔案只保存一份。
 可用 sha256 與 size 核對檔案。病歷號為字串，請保留前導零。
 
-profile 為已核對的基本資料。visits 為已核對的眼科門診，每次分開保存 SOAP 和單次數值原表。
+manifest.json 的 options 記錄此次選取的分類。未選項目不代表院方沒有資料。
+profile 為已核對的基本資料。visits 為必要的眼科門診識別與所選的 SOAP、單次數值原表。
 numeric_history 為院方提供的全科歷年數值原表，可能與單次表重疊。
 orders 沿用病歷檢閱的「眼科檢查」分類，包含其他科別開立的符合項目。
+oct 控制 OCT 影像及其報告附件，order_files 控制其餘醫囑附件。只選 OCT 仍會帶入對應醫囑識別。
+scans 是白內障術前分析使用的眼科掃描病歷與 PDF。approvals 是 IVI 可用的事審資料。
 surgeries 預設依手術名稱和標題辨識眼科相關手術。options.all_surgeries 為 true 時收錄全科手術。
 類別 other 表示未辨識為眼科。附件依本次選項收錄。
 coverage 記錄 SDK 查詢天數。更早的眼科門診另查單次數值，更早的門診另查醫囑。
@@ -127,14 +131,25 @@ def _selection(service, values):
         raise ValueError("請選取目前清單中的病人。")
     if type(values.get("contacts", False)) is not bool:
         raise ValueError("基本資料選項不正確。")
-    return task, [members[mrn] for mrn in selected], options(task or values)
+    scope = options(task or values)
+    if "categories" in values:
+        chosen = values["categories"]
+        if not isinstance(chosen, dict) or chosen.keys() != OPTIONS.keys():
+            raise ValueError("請確認要下載的資料項目。")
+        requested = options(chosen)
+        if requested != chosen or any(enabled and not scope[key] for key, enabled in requested.items()):
+            raise ValueError("選擇的項目超出本次抓取範圍，請重新確認。")
+        scope = requested
+    if values.get("contacts") and not scope["profile"]:
+        raise ValueError("需先勾選基本資料才能匯出聯絡資訊。")
+    return task, [members[mrn] for mrn in selected], scope
 
 
-def _local_patient(service, files, member, task, options, contacts=False):
+def _local_patient(service, files, member, task, scope, contacts=False):
     mrn = member["mrn"]
     previous = service.db.item(task["id"], mrn) if task else None
     previous = previous or {}
-    patient = PatientData(service.app, member, options, previous, files=files, contacts=contacts)
+    patient = PatientData(service.app, member, scope, previous, files=files, contacts=contacts)
     if previous.get("status") in {"forbidden", "error"}:
         patient.fail(previous["status"], "READ_FAILED")
     else:
@@ -142,7 +157,9 @@ def _local_patient(service, files, member, task, options, contacts=False):
             pass
         if files.output and task and (not previous or previous.get("processing")):
             patient.issue("patient", "INCOMPLETE_TASK")
-        for issue in previous.get("issues", []):
+        # Positions and gaps from a broader batch are not valid after filtering.
+        same_scope = not task or scope == options(task)
+        for issue in previous.get("issues", []) if same_scope else ():
             if issue not in patient.issues:
                 patient.issue(issue["part"], issue["code"], issue.get("position"))
     return patient
@@ -166,10 +183,10 @@ def _write_patient(service, output, i, member, task, options, contacts):
     patient = _local_patient(service, files, member, task, options, contacts)
     # Scrub the clinical sources first. Restore only our own generated relative paths.
     data = clinical(filtered(patient.data, export=True))
-    for field in ("orders", "surgeries"):
+    for field in ASSET_GROUPS:
         for row, original in zip(data[field], patient.data[field], strict=True):
             row["attachments"] = original.get("attachments", [])
-    referenced_bytes = sum(ref["size"] for k in ("orders", "surgeries")
+    referenced_bytes = sum(ref["size"] for k in ASSET_GROUPS
                            for row in data[k] for ref in row["attachments"])
     summary = {"status": patient.status, "counts": dict(patient.counts), "issues": patient.issues}
     raw = encode({"schema": SCHEMA, **data, **summary})
@@ -204,10 +221,12 @@ def archive(service, values):
             before = _fence(db, task, members, options)
             index = {"schema": SCHEMA, "version": __version__, "sdk_version": sdk_version,
                      "created_at": timestamp(), "options": {**options, "contacts": contacts},
-                     "coverage": {"numeric_history_days": NumericHistoryFilter().lookback_days,
-                                  "order_history_days": OrderHistoryFilter().lookback_days,
-                                  "surgery_history_days": SurgeryHistoryFilter().lookback_days,
-                                  "eye_outpatient_visits": "all", "older_outpatient_orders": True},
+                     "coverage": {"numeric_history_days": NumericHistoryFilter().lookback_days if options["numeric_history"] else 0,
+                                  "order_history_days": OrderHistoryFilter().lookback_days if options["orders"] or options["oct"] else 0,
+                                  "surgery_history_days": SurgeryHistoryFilter().lookback_days if options["surgeries"] else 0,
+                                  "eye_outpatient_visits": "all" if options["soap"] or options["numeric"] or options["scans"] else "selected",
+                                  "older_outpatient_orders": options["orders"] or options["oct"],
+                                  "oct_case_orders": options["oct"]},
                      "patients": []}
             with ZipFile(path, "w", compression=ZIP_STORED) as output:
                 remaining = MAX_ARCHIVE * 2

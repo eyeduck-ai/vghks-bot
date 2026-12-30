@@ -7,6 +7,7 @@ import json
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -24,12 +25,15 @@ from vghks_sdk.models import (
     PacsStudy,
     PatientSurgeryRecord,
     PdfAttachmentRef,
+    UploadHistory,
 )
+from vghks_sdk.models.documents import HtmlDocument
 
 from vghks_bot import eye_archive
 from vghks_bot.bot import BotApplication
 from vghks_bot.encoding import _report_attachment_scope
 from vghks_bot.eye_archive import SCHEMA
+from vghks_bot.eye_patient import OPTIONS
 from vghks_bot.settings import Settings
 from vghks_bot.tool_policy import FAMILIES, OWNER
 
@@ -47,6 +51,13 @@ class EyeSDK(HistorySDK):
         super().__init__(settings)
         self.records.get_surgery_history = self.surgery_history
         self.records.download_surgery_record = self.surgery_note
+
+    def soap(self, case):
+        return replace(super().soap(case), scanned_pdf_refs=())
+
+    def upload_history(self, mrn):
+        self.calls.append((self.card, "scan-history", mrn))
+        return UploadHistory(mrn, HtmlDocument((), "", ""), (), ())
 
     def surgery_history(self, mrn, options):
         self.calls.append((self.card, "surgery-index", mrn, options.lookback_days))
@@ -131,7 +142,7 @@ class EyeExportTests(unittest.TestCase):
                     self.assertEqual((row["size"], row["sha256"]), (len(raw), hashlib.sha256(raw).hexdigest()))
                     patient = json.loads(raw)
                     self.assertEqual(patient["mrn"], row["mrn"])
-                    for item in patient["orders"] + patient["surgeries"]:
+                    for item in patient["orders"] + patient["surgeries"] + patient["scans"]:
                         for ref in item["attachments"]:
                             body = output.read(ref["path"])
                             self.assertEqual(len(body), ref["size"])
@@ -170,7 +181,8 @@ class EyeExportTests(unittest.TestCase):
         self.assertEqual(orders["Visual Field"]["report_status"], "no_links")
         self.assertEqual(orders["OCT"]["texts"][0]["text"], "合成文字報告")
         self.assertEqual(len(orders["OCT"]["attachments"]), 2)
-        self.assertEqual([call[-1] for call in EyeSDK.calls if call[1] == "case-orders"], ["LEGACY"])
+        self.assertCountEqual([call[-1] for call in EyeSDK.calls if call[1] == "case-orders"],
+                              ["LEGACY", *(["ONE", "TWO", "OLD", "EMPTY"] * 2)])
         self.assertTrue({"mobile_phone", "home_phone", "phone", "contact", "national_id"}.isdisjoint(patient["profile"]))
         # Telephone numbers in the actual narrative are part of the original SOAP.
         self.assertIn("TEL: 0900000000", visits["ONE"]["soap"])
@@ -183,8 +195,40 @@ class EyeExportTests(unittest.TestCase):
         self.assertTrue(index["options"]["contacts"])
         self.assertEqual(self.review.start(dict(self.args, kind="eye_export", auto=True))["task_id"], task["id"])
 
+    def test_choose_categories_before_fetch_and_narrow_after_fetch(self):
+        none = dict.fromkeys(OPTIONS, False)
+        profile = dict(none, profile=True)
+        for scope in (none, dict(profile, orders=1), dict(profile, surgery_files=True), dict(profile, order_files=True)):
+            with self.assertRaises(ValueError):
+                self.batch(**scope)
+        self.assertEqual(self.batch(**profile)["status"], "completed")
+        self.assertFalse({c[1] for c in EyeSDK.calls} - {"basic-info"})
+        self.assertEqual(self.service.status(self.args)["options"], profile)
+        for scope in (none, dict(profile, soap=True), {"profile": True}, dict(profile, oct="false")):
+            with self.assertRaises(ValueError):
+                self.download(categories=scope)
+        self.assertEqual(self.batch()["status"], "completed")
+        self.assertEqual(self.service.status(self.args)["options"], OPTIONS)
+        with self.assertRaises(ValueError):
+            self.download(categories=dict(none, soap=True), contacts=True)
+        index, (patient,) = self.download(categories=profile)
+        self.assertEqual(index["options"], dict(profile, contacts=False))
+        self.assertEqual(patient["counts"], {"profile": 1})
+        self.assertIn("profile", patient)
+        self.assertEqual(index["patients"][0]["files"], 0)
+        self.assertFalse(any(patient[k] for k in ("orders", "surgeries", "visits", "scans")))
+        self.assertNotIn("numeric_history", patient)
+        index, (patient,) = self.download(categories=dict(none, numeric=True))
+        self.assertNotIn("profile", patient)
+        self.assertTrue(patient["visits"])
+        self.assertTrue(all("numeric" in v and "soap" not in v for v in patient["visits"]))
+        self.assertEqual(index["patients"][0]["files"], 0)
+        index, (patient,) = self.download(categories=dict(none, orders=True, order_files=True))
+        self.assertEqual(index["patients"][0]["files"], 0, "OCT excluded even though its attachments are cached")
+        self.assertTrue(any(o["name"] == "OCT" and o["texts"] for o in patient["orders"]))
+
     def test_text_first_then_attachments_reuses_prior_reads(self):
-        result = self.batch(order_files=False, surgery_files=False)
+        result = self.batch(order_files=False, surgery_files=False, scans=False, oct=False)
         self.assertEqual(result["status"], "completed", result["items"])
         index, (patient,) = self.download()
         self.assertEqual(index["patients"][0]["files"], 0)
@@ -195,7 +239,7 @@ class EyeExportTests(unittest.TestCase):
         methods = [call[1] for call in EyeSDK.calls]
         self.assertFalse(set(methods) & {"basic-info", "order-detail", "order-report", "orders-history", "surgery-index"})
         self.assertCountEqual([key for key in methods if key != "index" and key != "soap"],
-                              ["surgery-pdf", "pacs-study", "pdf", "image"])
+                              ["surgery-pdf", "pacs-study", "pdf", "image", "scan-history", *(["case-orders"] * 4)])
         self.assertEqual(self.download()[0]["patients"][0]["files"], 3)
 
     def test_all_surgeries_is_explicit_and_shares_only_eye_records_with_other_tools(self):
@@ -286,7 +330,8 @@ class EyeExportTests(unittest.TestCase):
         EyeSDK.calls.clear()
         self.assertEqual(self.batch()["status"], "completed")
         self.assertFalse(set(methods()) & {"order-report", "order-detail", "pacs-study", "pdf", "image",
-                                          "orders-history", "case-orders"})
+                                          "orders-history"})
+        self.assertCountEqual([c[-1] for c in EyeSDK.calls if c[1] == "case-orders"], ["ONE", "TWO", "OLD", "EMPTY"])
         self.assertNotIn(latest, [c[-1] for c in EyeSDK.calls if c[1] == "soap"])
         self.assertEqual(self.download()[0]["patients"][0]["files"], 3)
         EyeSDK.calls.clear()

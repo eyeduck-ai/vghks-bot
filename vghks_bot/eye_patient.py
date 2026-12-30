@@ -25,14 +25,38 @@ from .sdk_orders import order_index_complete, validated_report_fields
 from .settings import today
 from .tool_policy import CACHE
 
-OPTIONS = {"order_files": True, "surgery_files": True, "all_surgeries": False}
+OPTIONS = {"profile": True, "soap": True, "numeric": True, "numeric_history": True,
+           "orders": True, "order_files": True, "oct": True, "scans": True, "approvals": True,
+           "surgeries": True, "surgery_files": True, "all_surgeries": False}
+LEGACY_OPTIONS = {"order_files", "surgery_files", "all_surgeries"}
+ASSET_GROUPS = ("orders", "surgeries", "scans")
 
 
-def options(values):
+def options(values, *, legacy=False):
     result = {key: values.get(key, default) for key, default in OPTIONS.items()}
     if any(type(enabled) is not bool for enabled in result.values()):
-        raise ValueError("請確認要抓取的手術範圍與附件種類。")
+        raise ValueError("請確認要抓取的眼科資料項目。")
+    # Old tasks never requested scan or review lookups. Reopening them must
+    # not silently widen a previous request or change a text-only download.
+    if legacy or (values.get("id") and values.get("kind") == "eye_export" and "oct" not in values):
+        result.update(approvals=False, scans=False, oct=result["order_files"])
+    elif "oct" not in values:
+        result["oct"] = result["order_files"] and result["orders"]
+    for child, parent in (("order_files", "orders"), ("surgery_files", "surgeries"),
+                          ("all_surgeries", "surgeries")):
+        if not result[parent]:
+            if values.get(child):
+                raise ValueError("請同時勾選附件所屬的醫囑或手術紀錄。")
+            result[child] = False
+    if not any(result.values()):
+        raise ValueError("請至少勾選一項眼科資料。")
     return result
+
+
+def order_attachments(scope, name):
+    from .eye_oct import is_oct
+
+    return scope["oct" if is_oct(name) else "order_files"]
 
 
 def pick(value, *fields):
@@ -51,7 +75,7 @@ def linked_file(store, mrn, asset, *, key=None):
             or type(size) is not int or size <= 0 or mime not in ARCHIVE_MIMES):
         return None
     if key is not None:
-        method = "download_pdf" if mime == "application/pdf" else "download_pacs_image"
+        method = "(?:download_pdf|scan-asset)" if mime == "application/pdf" else "download_pacs_image"
         if not isinstance(key, str) or not re.fullmatch(method + ":[0-9a-f]{64}", key):
             return None
     with store.library.connect() as db:
@@ -82,7 +106,7 @@ class PatientData:
         self.issues = []
         self.status = "ready"
         self.counts = Counter()
-        self.data = {"mrn": self.mrn, "visits": [], "orders": [], "surgeries": []}
+        self.data = {"mrn": self.mrn, "visits": [], "orders": [], "surgeries": [], "scans": []}
 
     def summary(self):
         return {"mrn": self.mrn, "counts": dict(self.counts), "issues": self.issues,
@@ -261,6 +285,8 @@ class PatientData:
                 "lookup_mrn": self.mrn}
 
     def _orders(self):
+        from .eye_oct import is_oct
+
         with self.store.library.read_snapshot():
             sources, saved = self.indexes.current()
         self.data["orders_checked_at"] = saved
@@ -274,7 +300,8 @@ class PatientData:
                     validate_patient(row, row["mrn"])
                     groups.setdefault(self.history._order_key(row), []).append(row)
         # Use exactly the category shown by the review page, across departments.
-        orders = [row for row in self.history._public_orders(groups) if row["ophthalmic"]]
+        orders = [row for row in self.history._public_orders(groups) if row["ophthalmic"]
+                  and (self.options["orders"] or self.options["oct"] and is_oct(row["name"]))]
         cases = {(mrn, c.case_type, c.case_no): c for c in self.indexes.cases
                  for mrn in (self.mrn, c.mrn) if c.case_no}
         self.counts["orders"] = len(orders)
@@ -296,10 +323,14 @@ class PatientData:
                     if case := cases.get((order["mrn"], order.get("case_type"), order.get("case_no"))):
                         record["case"] = self._visit_fields(case)
                     self.data["orders"].append(record)
+                before = self.counts["order_files"]
                 self._report(record, variants, i)
+                if self.options["oct"] and is_oct(row["name"]):
+                    self.counts["oct_files"] += self.counts["order_files"] - before
+                    self.counts["oct_orders"] += 1
 
     def _report(self, row, variants, position):
-        key, attachments = row["id"], self.options["order_files"]
+        key, attachments = row["id"], order_attachments(self.options, row["name"])
         if not any(v.get(name) for v in variants for name in (
                 "detail_ref", "report_ref", "pacs_ref", "pdf_refs")):
             row["report_status"] = "no_links"
@@ -335,9 +366,11 @@ class PatientData:
                 with self.attempt("report", position):
                     fields = validated_report_fields(item.get("fields", {}), row["mrn"], row["case_no"])
                     output.append({**pick(item, "text", "status", "text_extraction_notes"), "fields": fields})
-        if texts or details:
+        if self.options["orders"] and (texts or details):
             self.counts["reports"] += 1
-        row.update(report_status=value.get("status"), report_saved_at=saved, details=details, texts=texts, attachments=[])
+        row.update(report_status=value.get("status"), report_saved_at=saved, attachments=[])
+        if self.options["orders"]:
+            row.update(details=details, texts=texts)
         if attachments:
             for asset in value.get("assets", []):
                 self._file(asset, row, "order_files", position)
@@ -405,44 +438,70 @@ class PatientData:
 
     def collect(self, readiness=None, check=lambda: None):
         self.readiness, self.check = readiness, check
-        yield "核對病人基本資料"
-        self.check()
-        try:
-            self._profile()
-        except SDKError as exc:
-            if should_pause(exc) or error_info(exc).category == "AUTHORIZATION":
-                raise
-            self.issue("profile", safe_failure(exc)[1])
-        except (KeyError, TypeError, ValueError):
-            self.fail("error", "UNVERIFIED_PATIENT")
-            return
-        yield "核對歷次就診"
-        self.check()
-        try:
-            cases = self._visits()
-        except (KeyError, TypeError, ValueError):
-            self.fail("error", "UNVERIFIED_VISIT")
-            return
-        yield "核對歷年數值"
-        self.check()
-        with self.attempt("numeric_history"):
-            self._numeric_history()
+        scope = self.options
+        if scope["profile"]:
+            yield "核對病人基本資料"
+            self.check()
+            try:
+                self._profile()
+            except SDKError as exc:
+                if should_pause(exc) or error_info(exc).category == "AUTHORIZATION":
+                    raise
+                self.issue("profile", safe_failure(exc)[1])
+            except (KeyError, TypeError, ValueError):
+                self.fail("error", "UNVERIFIED_PATIENT")
+                return
+        cases = None
+        if any(scope[k] for k in ("soap", "numeric", "orders", "oct", "scans")):
+            yield "核對歷次就診"
+            self.check()
+            try:
+                cases = self._visits()
+            except (KeyError, TypeError, ValueError):
+                self.fail("error", "UNVERIFIED_VISIT")
+                return
+        if scope["numeric_history"]:
+            yield "核對歷年數值"
+            self.check()
+            with self.attempt("numeric_history"):
+                self._numeric_history()
         for i, case in enumerate(cases or (), 1):
-            visit = {**self._visit_fields(case), "soap_status": "missing", "numeric": None}
+            if not (scope["soap"] or scope["numeric"] or scope["scans"]):
+                break
+            visit = self._visit_fields(case)
             if not self.online:
                 self.data["visits"].append(visit)
-            yield f"眼科門診病歷 {i} / {len(cases)}"
+            if scope["soap"]:
+                visit["soap_status"] = "missing"
+                yield f"眼科門診病歷 {i} / {len(cases)}"
+                self.check()
+                with self.attempt("soap", i):
+                    self._soap(case, visit, i)
+            if scope["numeric"]:
+                visit["numeric"] = None
+                yield f"單次數值 {i} / {len(cases)}"
+                self.check()
+                with self.attempt("numeric", i):
+                    self._numeric(case, visit, i)
+        if scope["scans"] and cases is not None:
+            from . import eye_scans
+
+            with self.attempt("scans"):
+                yield from eye_scans.collect(self, cases)
+        if scope["surgeries"]:
+            yield "核對手術清單"
             self.check()
-            with self.attempt("soap", i):
-                self._soap(case, visit, i)
-            yield f"單次數值 {i} / {len(cases)}"
-            self.check()
-            with self.attempt("numeric", i):
-                self._numeric(case, visit, i)
-        yield "核對手術清單"
-        self.check()
-        with self.attempt("surgery"):
-            yield from self._surgery()
-        if cases is not None:
+            with self.attempt("surgery"):
+                yield from self._surgery()
+        if cases is not None and (scope["orders"] or scope["oct"]):
             yield from self._order_index()
+            if scope["oct"]:
+                from . import eye_oct
+
+                with self.attempt("order_index"):
+                    yield from eye_oct.collect(self, cases)
             yield from self._orders()
+        if scope["approvals"]:
+            from . import eye_approvals
+
+            yield from eye_approvals.collect(self)

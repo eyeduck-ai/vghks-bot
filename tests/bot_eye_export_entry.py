@@ -41,7 +41,9 @@ def browser_test(preview):
             with page.expect_request("**/eye-export/download") as request, page.expect_download() as saving:
                 find("#confirm-download").click()
             payload = request.value.post_data_json
-            assert set(payload) == {"cohort_id", "task_id", "contacts"}
+            assert set(payload) == {"cohort_id", "task_id", "contacts", "categories"}
+            assert not payload["categories"]["order_files"]
+            assert all(payload["categories"][key] for key in ("oct", "scans", "approvals"))
             assert payload["cohort_id"] and payload["task_id"] and payload["contacts"] is False
             download = saving.value
             assert download.suggested_filename.endswith(".zip")
@@ -105,6 +107,17 @@ def browser_test(preview):
             page.locator("#eyeResumeLookup").click()
             expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
             expect(page.locator("#toolStart")).to_be_enabled()
+            expect(page.locator("#eyeSelectAll")).to_be_checked()
+            for selector in ("#eyeOct", "#eyeScans", "#eyeApprovals"):
+                expect(page.locator(selector)).to_be_checked()
+            screenshot("options")
+            page.locator("#eyeSelectAll").uncheck()
+            expect(page.locator("#toolStart")).to_be_disabled()
+            page.locator("#eyeSurgeryFiles").check()
+            expect(page.locator("#eyeSurgeries")).to_be_checked()
+            page.locator("#eyeSurgeries").uncheck()
+            expect(page.locator("#eyeSurgeryFiles")).not_to_be_checked()
+            page.locator("#eyeSelectAll").check()
             page.locator("#eyeOrderFiles").uncheck()
             expect(page.locator("#eyeAllSurgeries")).not_to_be_checked()
             screenshot("source")
@@ -143,11 +156,29 @@ def browser_test(preview):
             find("#download").click()
             expect(find("#download-dialog")).to_be_visible()
             expect(find("#download-dialog #utilityDock")).to_be_hidden()
-            expect(find("#download-dialog input")).to_have_count(1)
+            expect(find("#zipOrderFiles")).to_be_hidden()
+            expect(find("#zipOct")).to_be_checked()
+            expect(find("#zipAllSurgeries")).to_be_checked()
             expect(find("#scope-info")).to_contain_text("整批 2 位")
-            expect(find("#scope-info")).to_contain_text("含全科手術")
             expect(find("#privacy")).to_contain_text("未加密")
             expect(find("#contacts")).not_to_be_checked()
+            find("#contacts").check()
+            find("#zipSelectAll").uncheck()
+            expect(find("#contacts")).not_to_be_checked()
+            expect(find("#contacts")).to_be_disabled()
+            expect(find("#confirm-download")).to_be_disabled()
+            find("#zipNumeric").check()
+            with page.expect_download() as subset:
+                find("#confirm-download").click()
+            with ZipFile(subset.value.path()) as output:
+                index = json.loads(output.read("manifest.json"))
+                assert [k for k, enabled in index["options"].items() if enabled] == ["numeric"]
+                for item in index["patients"]:
+                    record = json.loads(output.read(item["path"]))
+                    assert item["files"] == 0 and "profile" not in record
+                    assert all("numeric" in v and "soap" not in v for v in record["visits"])
+            find("#download").click()
+            expect(find("#zipSelectAll")).to_be_checked()
             find("#contacts").check()
             page.keyboard.press("Escape")
             expect(find("#download-dialog")).to_be_hidden()
@@ -163,6 +194,7 @@ def browser_test(preview):
             expect(find("#download-dialog #utilityDock")).to_be_hidden()
             assert find("#download-dialog").evaluate("d=>d.scrollWidth <= d.clientWidth+1 && d.offsetWidth <= innerWidth")
             expect(find("#scope-info")).to_contain_text("整批 2 位")
+            screenshot("narrow-download")
             check_zip()
             page.locator("#sidebarExpand").click()
             page.set_viewport_size({"width": 1480, "height": 920})

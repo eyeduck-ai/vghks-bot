@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 
-from vghks_sdk.core.errors import SDKError
+from vghks_sdk.core.errors import SDKError, error_info
 from vghks_sdk.models.review import ReviewCaseFilter
 
 from .analysis_fetch import ReadinessToken
@@ -23,6 +24,54 @@ from .settings import today
 
 class _Later(Exception):
     """Yield between resources, after saving the preceding response."""
+
+
+@contextmanager
+def review_source(app, cache, readiness, check):
+    """Use the caller's queue and cancellation policy for validated, untracked PCK reads."""
+    mrn, gateway = cache.mrn, app.gateway
+    with app.sdk_factory(app.settings) as sdk:
+        check(yield_to_others=True)
+        readiness.ensure(sdk, "review")
+        check(yield_to_others=True)
+        index = cache.index
+        if index is None:
+            cases = sdk.reviews.get_cases(ReviewCaseFilter(mrn=mrn))
+            at = gateway.response_at()
+            index = validate_review_index(cases, mrn)
+            check()
+            app.approvals.remember_patient_result(mrn, cases, at)
+            cache.bind(index)
+        decisions = {r["apply_seq"]: r["case"]["verify_code"] for r in index["records"]}
+
+        def part(ref, known_eye=None):
+            seq = ref.apply_seq
+            if known_eye is None:
+                saved = cache.lookup("review_detail", seq)
+                name = "detail"
+            else:
+                saved = cache.lookup("review_orders", [seq, known_eye])
+                name = "orders"
+            if saved is not None:
+                return saved
+            check(yield_to_others=True)
+            try:
+                if known_eye is None:
+                    raw = sdk.reviews.get_case(ref)
+                    parsed = validate_review_detail(raw, mrn, ref)
+                else:
+                    raw = sdk.reviews.get_orders(ref)
+                    parsed = validate_review_orders(raw, mrn, ref, known_eye)
+                check()
+                app.approvals.remember_patient_result(mrn, raw, gateway.response_at(), ref=ref,
+                                                      part=name, decision=decisions[seq])
+                return parsed
+            except (SDKError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                if should_pause(exc) or error_info(exc).category == "AUTHORIZATION":
+                    raise
+                return None
+
+        yield index, part
 
 
 class ReviewLookups:
@@ -181,47 +230,7 @@ class ReviewLookups:
         # when the account already has a complete, patient-scoped result.
         with gateway.task_context("", "retina_review_idle", cancel), \
                 gateway.query_priority(lambda: False, focused=lambda: mrn in self.explicit), \
-                app.sdk_factory(app.settings) as sdk:
-            check(yield_to_others=True)
-            readiness.ensure(sdk, "review")
-            check(yield_to_others=True)
-            index = cache.index
-            if index is None:
-                cases = sdk.reviews.get_cases(ReviewCaseFilter(mrn=mrn))
-                at = gateway.response_at()
-                index = validate_review_index(cases, mrn)
-                check()
-                app.approvals.remember_patient_result(mrn, cases, at)
-                cache.bind(index)
-            decisions = {r["apply_seq"]: r["case"]["verify_code"] for r in index["records"]}
-
-            def part(ref, known_eye=None):
-                seq = ref.apply_seq
-                if known_eye is None:
-                    saved = cache.lookup("review_detail", seq)
-                    name = "detail"
-                else:
-                    saved = cache.lookup("review_orders", [seq, known_eye])
-                    name = "orders"
-                if saved is not None:
-                    return saved
-                check(yield_to_others=True)
-                try:
-                    if known_eye is None:
-                        raw = sdk.reviews.get_case(ref)
-                        parsed = validate_review_detail(raw, mrn, ref)
-                    else:
-                        raw = sdk.reviews.get_orders(ref)
-                        parsed = validate_review_orders(raw, mrn, ref, known_eye)
-                    check()
-                    app.approvals.remember_patient_result(mrn, raw, gateway.response_at(), ref=ref,
-                                                          part=name, decision=decisions[seq])
-                    return parsed
-                except (SDKError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                    if should_pause(exc):
-                        raise
-                    return None
-
+                review_source(app, cache, readiness, check) as (index, part):
             result = project_reviews(index, part, part)
         check()
         work.library.save_reviews(mrn, dict(filtered(result, export=True), observed_at=gateway.response_at()))

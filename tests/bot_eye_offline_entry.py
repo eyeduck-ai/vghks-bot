@@ -13,17 +13,24 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 
-def create_batch(directory):
+def create_batch(directory, *, extended=True):
     from async_helpers import wait_workspace_task
-    from test_eye_export import MRN, SECOND, EyeSDK
+    from test_eye_approvals import install_synthetic_approvals
+    from test_eye_export import MRN, SECOND
+    from test_eye_scans import ScanSDK
+    from test_review_history import PDF
     from vghks_sdk.models import BinaryAsset
 
     from tools.browser_bot_fixture import synthetic_pdf, synthetic_png
     from vghks_bot.bot import BotApplication
     from vghks_bot.settings import Settings, today
 
-    class PortableSDK(EyeSDK):
+    class PortableSDK(ScanSDK):
         cataract_order_name = "Microsonography"
+
+        def __init__(self, settings):
+            super().__init__(settings)
+            install_synthetic_approvals(self, SECOND)
 
         def reports(self, rows):
             # Include OCT and a cataract study within the default timeline.
@@ -42,6 +49,8 @@ def create_batch(directory):
             return self.reports(super().case_orders(case))
 
         def download_pdf(self, reference):
+            if reference != PDF:
+                return super().download_pdf(reference)
             return BinaryAsset(synthetic_pdf("SYNTHETIC ONLY - REPORT"), "application/pdf")
 
         def surgery_note(self, reference):
@@ -64,8 +73,10 @@ def create_batch(directory):
         run(kind="resolve", identifiers=identifiers)
         group = work.review.save_set({"mrns": identifiers})
         cohort = work.review.cohort({"set_id": group["id"], "module": "eyeExport"})
-        run(kind="eye_export", cohort_id=cohort["id"])
-        with work.eye_export.download({"cohort_id": cohort["id"], "mrns": patients}) as (path, name, missing):
+        # Older formats do not carry scans or prior approvals.
+        extra = {} if extended else {"scans": False, "approvals": False}
+        run(kind="eye_export", cohort_id=cohort["id"], **extra)
+        with work.eye_export.download({"cohort_id": cohort["id"]}) as (path, name, missing):
             assert missing == 0
             return shutil.copyfile(path, directory / name), patients
     finally:
@@ -90,7 +101,8 @@ def browser_test(preview):
                 return route.abort()
             path = urlsplit(url).path
             if path.endswith(("/tasks/start", "/analysis/start", "/queue", "/retina/refresh",
-                              "/accounts/login", "/pacs/open", "/sheet-sync/run", "/surgery/preview")):
+                              "/retina/reviews", "/retina/reviews_status", "/accounts/login",
+                              "/pacs/open", "/sheet-sync/run", "/surgery/preview")):
                 errors.append(("unexpected download or sync", path))
             route.continue_()
 
@@ -142,6 +154,17 @@ def browser_test(preview):
             expect(cataract.locator("#analysisResults")).to_contain_text("合成病歷")
             expect(cataract.locator("#analysisResults")).to_contain_text("0.4")
             expect(cataract.locator("#cataractUpdate")).to_be_hidden()
+            expect(cataract.locator(".cataract-result-heading")).to_contain_text(first)
+            cataract.get_by_role("button", name="SOAP+掃描病歷", exact=True).click()
+            cataract.locator("button[data-scan-reference]").filter(has_text="眼科紀錄").click()
+            scan = cataract.locator(".cataract-scans-preview")
+            expect(scan.locator("iframe")).to_be_visible()
+            expect(scan.locator("h3")).to_contain_text("眼科紀錄")
+            scan.get_by_role("button", name="數據擷取", exact=True).click()
+            biometry = cataract.locator("dialog.cataract-biometry-workspace[open]")
+            expect(biometry.get_by_role("checkbox", name="第 2 頁")).to_be_visible()
+            screenshot("scan")
+            biometry.get_by_role("button", name="關閉", exact=True).click()
             cataract.get_by_role("button", name="數值+醫囑報告", exact=True).click()
             expect(cataract.locator("#analysisResults")).to_contain_text("DBR, free charge")
             cataract.locator(".cataract-order-row").first.click()
@@ -153,11 +176,24 @@ def browser_test(preview):
             expect(find(".rt-day").first).to_be_visible()
             expect(find("#r-queue")).to_be_hidden()
             expect(find("#r-refresh")).to_be_hidden()
+            expect(find('#r-rows button[aria-current="true"]')).to_contain_text(first)
             find(".rt-report .rt-next").first.click()
-            expect(find(".rt-photo img").first).to_be_visible()
-            expect(find(".rt-photo img").first).to_have_js_property("complete", True)
-            assert find(".rt-photo img").first.evaluate("img => img.naturalWidth > 0")
+            oct_image = find('.rt-photo img[alt*="Microsonography"]').first
+            expect(oct_image).to_be_visible()
+            expect(oct_image).to_have_js_property("complete", True)
+            assert oct_image.evaluate("img => img.naturalWidth > 0")
             screenshot("retina")
+            find(f'#r-rows button[data-patient-mrn="{second}"]').click()
+            find(".rt-commands").get_by_role("button", name="事審記錄").click()
+            reviews = find(".rt-review-modal")
+            expect(reviews.locator(".rt-review")).to_have_count(1)
+            expect(reviews.locator(".rt-ivi-eye")).to_have_text("OS")
+            expect(reviews.locator(".rt-review-drug")).to_contain_text("Vabysmo")
+            expect(reviews.locator(".rt-review-count")).to_have_text("3支")
+            reviews.locator("summary").click()
+            expect(reviews.locator("pre")).to_have_text("IVI-V OS")
+            screenshot("approval")
+            reviews.locator(".rt-close").click()
             page.locator('[data-tool="glaucoma"]').click()
             expect(find("#g-reason")).to_have_text("本機檢閱")
             expect(find("#r-rows button")).to_have_count(2)
@@ -258,7 +294,7 @@ def main():
             assert not attempts
         finally:
             manager.close()
-    print("Offline ZIP, review, reports, four tools, narrow layout, handoff and read-only reopening passed.")
+    print("Offline ZIP, review, scan PDF, OCT, approvals, four tools, narrow layout, handoff and read-only reopening passed.")
 
 
 if __name__ == "__main__":

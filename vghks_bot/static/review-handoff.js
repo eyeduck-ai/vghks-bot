@@ -99,7 +99,8 @@ window.ReviewHandoff=(()=>{
    await refresh();validate(source);$("#handoffDialog").close();
    if(!openAfter)say("已加入"+names[module]+"待處理清單");
    else if(module==="review")await window.ToolWorkspace.open("review",root.eye_offline?{...result.worklist,focus_mrn:result.focus_mrn}:result.worklist);
-   else await openModule(result.cohort.id,module,module==="eyeExport"?{}:{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
+   else if(module==="eyeExport")await window.ToolWorkspace.open(module,result.worklist);
+   else await openModule(result.cohort.id,module,{focusMrn:source.mrns[0],selectedOnly:module==="cataract"});
    return result;
   }catch(error){if(error.name!=="AbortError"&&source===context&&source.account===account)$("#handoffStatus").textContent=error.message;throw error;}
   finally{busy=false;for(const id of ["handoffAdd","handoffOpen"])$("#"+id).disabled=!!root.read_only;}

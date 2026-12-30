@@ -1,0 +1,21 @@
+.eye-scope {
+  min-inline-size:0;
+  margin:12px 0;
+  padding:10px 16px 12px;
+  border:1px solid var(--ui-border);
+  border-radius:8px;
+  font-size:14px;
+}
+.eye-scope legend {font-weight:600;padding:0 5px}
+.eye-scope-head {display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--ui-border);padding-bottom:5px}
+.eye-scope-head span {font-size:13px;color:var(--ui-accent)}
+.eye-scope-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(188px,100%),1fr));gap:2px 14px;padding-top:6px}
+.eye-scope label {display:flex;align-items:center;gap:8px;margin:0;min-height:32px;font-weight:400;cursor:pointer}
+.eye-scope label[hidden] {display:none}
+.eye-scope input[type=checkbox] {flex:none;min-width:0;width:16px;height:16px;margin:0;accent-color:var(--ui-accent)}
+.eye-scope>label {margin-top:7px;padding-top:7px;border-top:1px solid var(--ui-border)}
+@media(max-width:540px){
+  .eye-scope {padding:6px 10px 9px;font-size:13px}
+  .eye-scope-grid {grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr));gap:2px 8px}
+  .eye-scope label {line-height:1.3}
+}

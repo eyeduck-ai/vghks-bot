@@ -79,6 +79,14 @@ class OrderScope:
         return saved <= step["saved_at"] and (order_visit_key(case) in keys if case else history == selector)
 
 
+def current_index(case, step):
+    """Only nonempty historical case indexes are reusable beyond the current day."""
+    day = today()
+    historical = case and case.visit_date and case.visit_date < day - timedelta(days=CACHE.order_history_days)
+    oldest = day - timedelta(days=CACHE.order_history_days if historical and step["payload"] else 0)
+    return oldest.isoformat() <= step["saved_at"][:10] <= day.isoformat()
+
+
 def shared_index(scope, operation, source, case, *, refresh_day="", refresh_end=""):
     """Scope proof includes the encounter selectors, never the login's HID."""
     ctx = scope.ctx
@@ -100,12 +108,7 @@ def shared_index(scope, operation, source, case, *, refresh_day="", refresh_end=
 
     def load():
         step = store.step(mrn, key)
-        if not order_index_complete(step):
-            return None
-        day = today()
-        historical = case and case.visit_date and case.visit_date < day - timedelta(days=CACHE.order_history_days)
-        oldest = day - timedelta(days=CACHE.order_history_days if historical and step["payload"] else 0)
-        if not oldest.isoformat() <= step["saved_at"][:10] <= day.isoformat():
+        if not order_index_complete(step) or not current_index(case, step):
             return None
         try:
             if not scope.matches(case, selector, step):

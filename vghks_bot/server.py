@@ -154,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             "/glaucoma-events.js": ("glaucoma-events.js", "text/javascript; charset=utf-8"),
             "/glaucoma.js": ("glaucoma.js", "text/javascript; charset=utf-8"),
             "/eye-export.js": ("eye-export.js", "text/javascript; charset=utf-8"),
+            "/eye-options.js": ("eye-options.js", "text/javascript; charset=utf-8"),
+            "/eye-options.css": ("eye-options.css", "text/css; charset=utf-8"),
             "/eye-export.css": ("eye-export.css", "text/css; charset=utf-8"),
             "/glaucoma-capture.js": ("glaucoma-capture.js", "text/javascript; charset=utf-8"),
             "/glaucoma.css": ("glaucoma.css", "text/css; charset=utf-8"),

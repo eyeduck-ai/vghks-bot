@@ -8,9 +8,12 @@ from vghks_sdk.models import PdfAttachmentRef
 
 from .analysis_fetch import clean, model
 from .analysis_store import digest
+from .bot_store import fresh
 from .connection_state import should_pause
+from .ophthalmic_orders import is_eye_visit
 from .scanner import Cancelled, safe_failure
 from .storage import StorageError
+from .tool_policy import CACHE
 
 
 def scan_id(ref):
@@ -106,7 +109,7 @@ class ScanArchive:
             case = model(VisitCase, raw)
             if case.patient_mrn != mrn:
                 raise ValueError("掃描病歷的就診索引與病人不符。")
-            if case.case_type == "O" and "眼科" in case.section_name:
+            if case.case_type == "O" and is_eye_visit(raw):
                 cases.append(case)
         return sorted({case.identity: case for case in cases}.values(),
                       key=lambda case: (case.visit_date.isoformat() if case.visit_date else "", case.identity), reverse=True)
@@ -132,21 +135,31 @@ class ScanArchive:
             refs.append(ref)
         return tuple(dict.fromkeys(refs))
 
-    def _case_refs(self, mrn, case):
+    def _case_refs(self, mrn, case, *, verify_visit=False):
         key = "scans-case:" + digest(case.identity)
         step = self.store.step(mrn, key)
         if step:
+            if verify_visit and (step["kind"] != "scan_index" or step["account"] != self.app.username
+                                 or step["assessment"].get("complete") is False or step["assessment"].get("issues")):
+                raise ValueError("無法核對單次掃描病歷來源。")
             return self._refs(step["payload"], case.mrn)
         from .review import case_key
 
         saved = self.app.store.library.get_record(case_key(case), include_versions=False)
         structure = saved.get("soap_structure") if saved and saved.get("mrn") == mrn else None
         if isinstance(structure, dict) and isinstance(structure.get("scanned_pdf_refs"), list):
+            if verify_visit and not self.app.resources.cached_soap_record(
+                    saved, mrn, case, allow_stale=True, allow_partial=True):
+                return None
             return self._refs(structure["scanned_pdf_refs"], case.mrn)
         return None
 
     def case_data(self, mrn, reference):
         case = self.case(mrn, reference)
+        if self.app.eye_offline:
+            from .eye_scans import catalog
+
+            return catalog(self, mrn, case=case)[0]
         refs = self._case_refs(mrn, case)
         try:
             history, _ = self._history_refs(mrn)
@@ -163,6 +176,8 @@ class ScanArchive:
         step = self.store.step(mrn, "scans-history")
         if not step:
             return None, False
+        if step["kind"] != "scan_index" or step["account"] != self.app.username:
+            raise ValueError("歷年掃描索引與帳號不符。")
         payload = step["payload"]
         upgraded = isinstance(payload, dict) and payload.get("schema") == 2
         records = payload.get("records") if upgraded else payload
@@ -188,11 +203,19 @@ class ScanArchive:
         return ref
 
     def _asset_entry(self, mrn, identifier):
-        step = self.store.step(mrn, "scan-asset:" + identifier)
-        if step:
+        key = "scan-asset:" + identifier
+        with self.store.library.read_snapshot() as db:
+            step = self.store.step(mrn, key)
+            if (not step or step["account"] != self.app.username or step["kind"] != "asset"
+                    or step["assessment"].get("complete") is False or step["assessment"].get("issues")):
+                return None
             try:
-                self.store.asset(step["payload"]["digest"])
-                return step
+                asset = step["payload"]
+                path, mime = self.store.asset(asset["digest"])
+                if (not path.is_symlink() and mime == asset["mime"] and db.execute(
+                        "SELECT 1 FROM analysis_asset_refs WHERE mrn=? AND key=? AND digest=?",
+                        (mrn, key, asset["digest"])).fetchone()):
+                    return step
             except (KeyError, TypeError, ValueError):
                 pass
         return None
@@ -221,8 +244,12 @@ class ScanArchive:
     def history_data(self, mrn):
         return self.history_catalog(mrn)[0]
 
-    def history_catalog(self, mrn):
+    def history_catalog(self, mrn, *, eye_cases=None):
         """Read the public history and its verified references in one pass."""
+        if self.app.eye_offline:
+            from .eye_scans import catalog
+
+            return catalog(self, mrn)
         cache_error = False
         try:
             history, upgraded = self._history_refs(mrn)
@@ -230,15 +257,24 @@ class ScanArchive:
             history, upgraded, cache_error = None, False, True
         link_error = False
         visits = None
-        try:
-            visits = self._visits(mrn)
-            cases = self._eye_cases(mrn, visits=visits or [])
-        except (ValueError, TypeError, KeyError):
-            cases, link_error = [], True
+        if eye_cases is not None:
+            from .review import case_key
+
+            cases = eye_cases
+            if any(case.patient_mrn != mrn or case.case_type != "O" or not is_eye_visit(
+                    {"section_code": case.section_code, "section_name": case.section_name}) for case in cases):
+                raise ValueError("掃描病歷的就診索引與病人不符。")
+        else:
+            try:
+                visits = self._visits(mrn)
+                cases = self._eye_cases(mrn, visits=visits or [])
+            except (ValueError, TypeError, KeyError):
+                cases, link_error = [], True
+        encounters = {}
         links, checked = {}, 0
         for case in cases:
             try:
-                refs = self._case_refs(mrn, case)
+                refs = self._case_refs(mrn, case, verify_visit=eye_cases is not None)
             except (ValueError, TypeError, KeyError):
                 link_error = True
                 continue
@@ -247,6 +283,8 @@ class ScanArchive:
             checked += 1
             for ref in refs:
                 links.setdefault(scan_id(ref), (ref, case))
+                if eye_cases is not None:
+                    encounters.setdefault(scan_id(ref), []).append(case_key(case))
         eye, pending, other, records, seen = [], [], [], [], set()
         references, assets = {}, {}
         for raw, ref in history or []:
@@ -254,7 +292,7 @@ class ScanArchive:
             linked = links.get(identifier)
             if identifier not in references:
                 references[identifier] = ref
-                assets[identifier] = self._asset(mrn, identifier)
+                assets[identifier] = self._asset(mrn, identifier) if eye_cases is None else None
             row = self._public(identifier, assets[identifier], raw, linked[1] if linked else None)
             key = (identifier, row["section_label"], row["category_label"], row["date"], row["record_type"])
             if key in seen:
@@ -267,7 +305,8 @@ class ScanArchive:
         for identifier, (ref, case) in links.items():
             if identifier not in references:
                 references[identifier] = ref
-                row = self._public(identifier, self._asset(mrn, identifier), case=case)
+                asset = self._asset(mrn, identifier) if eye_cases is None else None
+                row = self._public(identifier, asset, case=case)
                 row["eye"] = True
                 records.append(row)
                 eye.append(row)
@@ -279,7 +318,10 @@ class ScanArchive:
                 continue
             key = (row["section_label"], row["category_label"])
             categories[key] = categories.get(key, 0) + 1
-        visits_loaded = not link_error and visits is not None
+        if eye_cases is not None:
+            for row in eye:
+                row["cases"] = encounters.get(row["id"], [])
+        visits_loaded = not link_error and (visits is not None or eye_cases is not None)
         return {"records": records, "scans": eye, "other_history": other,
                 "unclassified": pending,
                 "categories": [{"section_label": section, "category_label": label, "count": count}
@@ -291,32 +333,51 @@ class ScanArchive:
                 "complete": upgraded,
                 "links_complete": visits_loaded and checked == len(cases)}, references
 
+    def acquire_index(self, mrn, *, force=False, recent=False, readiness=None):
+        """An explicit refresh and a background chart batch share PRQ scheduling."""
+        if self.app.eye_offline:
+            raise ValueError("離線測試資料庫無法補查掃描病歷。")
+
+        def load():
+            step = self.store.step(mrn, "scans-history")
+            if (not step or recent and not fresh(step["saved_at"], CACHE.today_seconds)
+                    or step["assessment"].get("complete") is False or step["assessment"].get("issues")):
+                return None
+            try:
+                _, upgraded = self._history_refs(mrn)
+            except (ValueError, TypeError, KeyError):
+                return None
+            return (step["payload"], step["saved_at"]) if upgraded else None
+
+        def fetch():
+            with self.app.sdk_factory(self.app.settings) as sdk:
+                if readiness:
+                    readiness.ensure(sdk, "prq")
+                history = sdk.records.get_upload_history(mrn)
+            if history.mrn != mrn:
+                raise ValueError("歷年掃描索引病人不符。")
+            rows = clean(history.scanned_records)
+            for row in rows:
+                self._validate_history_record(row, mrn)
+            return {"schema": 2, "records": rows}
+
+        def save(value, saved, _assessment):
+            self.store.save_step(mrn, "scans-history", "scan_index", value, self.app.username)
+            return value, saved
+
+        return self.app.resources.acquire(("scan_index",), mrn, "scans", load=load, fetch=fetch, save=save, force=force)
+
     def index(self, mrn, *, force=False):
         issues = []
         try:
-            _, upgraded = self._history_refs(mrn)
-        except (ValueError, TypeError, KeyError):
-            upgraded = False
-        if force or not upgraded:
-            try:
-                with self.app.sdk_factory(self.app.settings) as sdk:
-                    history = sdk.records.get_upload_history(mrn)
-                if history.mrn != mrn:
-                    raise ValueError("歷年掃描索引病人不符。")
-                rows = clean(history.scanned_records)
-                for row in rows:
-                    self._validate_history_record(row, mrn)
-                self.store.save_step(mrn, "scans-history", "scan_index",
-                                     {"schema": 2, "records": rows}, self.app.username)
-            except AuthenticationError:
+            self.acquire_index(mrn, force=force)
+        except (AuthenticationError, StorageError, Cancelled):
+            raise
+        except Exception as exc:
+            if should_pause(exc):
                 raise
-            except StorageError:
-                raise
-            except Exception as exc:
-                if should_pause(exc):
-                    raise
-                message, code = safe_failure(exc)
-                issues.append({"part": "歷年掃描索引", "code": code, "message": message})
+            message, code = safe_failure(exc)
+            issues.append({"part": "歷年掃描索引", "code": code, "message": message})
         return {"status": "partial" if issues else "ready", "issues": issues}
 
     def _fetch_visits(self, mrn):
@@ -389,6 +450,10 @@ class ScanArchive:
     def _verified_ref(self, mrn, identifier):
         if not isinstance(identifier, str) or len(identifier) != 64:
             raise ValueError("掃描檔案代碼不正確。")
+        if self.app.eye_offline:
+            if identifier in self.history_catalog(mrn)[1]:
+                return None
+            raise ValueError("掃描檔案不在已核對的病人索引。")
         try:
             history, _ = self._history_refs(mrn)
         except (ValueError, TypeError, KeyError):
@@ -416,14 +481,16 @@ class ScanArchive:
     def download(self, mrn, identifier):
         return self.download_verified(mrn, self._verified_ref(mrn, identifier))
 
-    def download_verified(self, mrn, ref):
+    def download_verified(self, mrn, ref, *, verify_asset=False):
         """Share preview and extraction downloads after account/patient scope verification."""
+        if self.app.eye_offline:
+            raise ValueError("離線測試資料庫無法補查掃描病歷。")
         resources = self.app.resources
         with resources.coalesce(mrn, ("pdf", digest(clean(ref))), ("orders", "scans"),
                                 getattr(self.app.gateway.local, "cancel", None)):
-            return self._verified_download(mrn, ref)
+            return self._verified_download(mrn, ref, verify_asset=verify_asset)
 
-    def _verified_download(self, mrn, ref):
+    def _verified_download(self, mrn, ref, *, verify_asset):
         from .clinical_resources import _intact
 
         identifier = scan_id(ref)
@@ -439,8 +506,10 @@ class ScanArchive:
         def fetch():
             nonlocal repair
             value = self._download_ref(ref)
+            if verify_asset and not value.content.startswith(b"%PDF-"):
+                raise ValueError("掃描病歷不是 PDF。")
             path = self.store.assets / value.sha256
-            repair = path.exists() and not _intact(path, value.sha256, value.size)
+            repair = path.is_symlink() or (path.exists() and not _intact(path, value.sha256, value.size))
             return value
 
         def save(value, saved, _assessment):
@@ -448,6 +517,14 @@ class ScanArchive:
                 asset = self.store.save_asset(mrn, "scan-asset:" + identifier, value, self.app.username, repair=repair)
             return asset, saved
 
-        result = self.app.resources.acquire(("scan_asset", identifier), mrn, "scans", load=load,
-                                            fetch=fetch, save=save)
+        def read(force):
+            return self.app.resources.acquire(("scan_asset", identifier), mrn, "scans", load=load,
+                                              fetch=fetch, save=save, force=force)
+
+        result = read(False)
+        if verify_asset and result.source == "cache":
+            asset = result.value
+            sha = asset["digest"]
+            if asset["mime"] != "application/pdf" or not _intact(self.store.assets / sha, sha, asset.get("size")):
+                result = read(True)
         return {"status": "ready", "asset": result.value, "cached": result.source != "network"}

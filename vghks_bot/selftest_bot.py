@@ -401,6 +401,7 @@ def self_test(report_path: Path) -> int:
                             "/glaucoma-export.js", "/glaucoma-paper.css",
                             "/glaucoma-events.js", "/glaucoma.js", "/glaucoma.css", "/glaucoma-trend.js", "/glaucoma-trend.css",
                             "/glaucoma-capture.js", "/eye-export.css", "/eye-export.js",
+                            "/eye-options.js", "/eye-options.css",
                             f"/tools?module=eyeExport&account={first}",
                             f"/tools?module=glaucoma&account={first}",
                             "/cataract-biometry.css", "/cataract-biometry.js", "/cataract-scans.css",

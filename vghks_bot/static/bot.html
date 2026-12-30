@@ -7,6 +7,7 @@
  <link rel="icon" href="/favicon.svg">
  <link rel="stylesheet" href="/palette.css">
  <link rel="stylesheet" href="/bot.css">
+ <link rel="stylesheet" href="/eye-options.css">
  <link rel="stylesheet" href="/progress.css">
  <link rel="stylesheet" href="/choices.css">
  <link rel="stylesheet" href="/surgery-system.css">
@@ -44,6 +45,7 @@
  <script src="/review-notes.js" defer></script>
  <script src="/databases.js" defer></script>
  <script src="/monitor-ui.js" defer></script>
+ <script src="/eye-options.js" defer></script>
  <script src="/tool-workspace.js" defer></script>
  <script src="/approvals.js" defer></script>
  <script src="/earnings.js" defer></script>
@@ -188,13 +190,8 @@
    <p id="toolIdentifierHelp" class="caption">每筆輸入後按空白或 Enter 核對，也可貼上多筆；請完成查核或移除失敗項目後再開始。</p><div id="toolIdentifierPending" class="patient-lookup-pending-list" role="status" aria-live="polite" aria-label="正在查核的識別號碼"></div><div id="toolResolveResult" role="status"></div><div id="toolLookupErrors" role="status"></div><div id="toolSelectionSummary" class="patient-chip-list" aria-label="目前已選病人"></div>
    <div id="eyeExportOptions" hidden>
     <button type="button" id="eyeResumeLookup" hidden>繼續查核</button>
-    <p>抓取基本資料、歷次眼科門診 SOAP 與數值、全科歷年數值、歸類為眼科的醫囑及報告、眼科手術紀錄。</p>
-    <div class="actions" id="eyeFileOptions">
-     <label class="check"><input type="checkbox" id="eyeOrderFiles" checked>醫囑附件與影像</label>
-     <label class="check"><input type="checkbox" id="eyeSurgeryFiles" checked>手術紀錄 PDF</label>
-     <label class="check"><input type="checkbox" id="eyeAllSurgeries">包含其他科別手術</label>
-    </div>
-    <p class="caption">先沿用本機資料，再依 SDK 限速補查。附件較多時可取消勾選。ZIP 內含可識別病人資料，僅限授權環境使用。</p>
+    <fieldset class="eye-scope" id="eyeFileOptions"><legend>抓取項目</legend></fieldset>
+    <p class="caption">先沿用本機資料，再依 SDK 限速補查。IVI 事審僅支援數字病歷號。下載時可再縮小範圍。ZIP 含可識別病人資料，僅限授權環境使用。</p>
    </div>
    <p id="toolLookupHint" class="caption" role="status" hidden></p><form id="toolStartForm"><input id="toolKind" type="hidden" value="review"><div class="tool-launch"><p id="toolSettingsSummary" class="caption"></p><div class="actions"><button id="toolFetchSoap" type="button" hidden>取得／更新此集合 SOAP</button><button id="toolStart" class="primary" disabled>開始檢閱</button></div></div></form><div id="toolLaunchProgress" role="status"></div></div><div id="toolSoapProgress" role="status" hidden></div>
   </section><section id="toolPage" class="page" hidden><p class="empty">選取病人後開始使用工具。</p></section>

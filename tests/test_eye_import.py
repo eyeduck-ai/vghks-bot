@@ -159,7 +159,18 @@ class EyeImportTests(unittest.TestCase):
         self.factory.assert_not_called()
 
     def test_v1_missing_optional_visit_fields_and_denied_patient(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive, _ = create_batch(Path(directory), extended=False)
+            self.zip = archive.read_bytes()
+
         def legacy(files, patients, index):
+            index["schema"] = "vghks-eye-export-v1"
+            index["options"] = {k: index["options"][k] for k in ("order_files", "surgery_files", "all_surgeries", "contacts")}
+            for patient in patients:
+                patient.update(schema=index["schema"])
+                patient.pop("approvals", None)
+                patient.pop("scans", None)
+                patient.pop("scans_checked_at", None)
             for visit in patients[0]["visits"]:
                 visit.pop("lookup_mrn")
             for order in patients[0]["orders"]:
