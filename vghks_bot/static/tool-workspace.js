@@ -14,7 +14,6 @@ window.ToolWorkspace=(()=>{
   const count=value=>value?.member_count??value?.members_count??value?.members?.length??0;
   function requireChecked(){
     if(lookup.hasBlockers())throw new Error("尚有識別號碼未完成查核，請先完成輸入並等候查核結果。");
-    if(lookupErrors.count())throw new Error("有查核失敗的識別號碼，請重試或明確移除後再開始。");
   }
   async function ensureMembers(){
     if(!group||Array.isArray(group.members))return group;
@@ -128,17 +127,17 @@ window.ToolWorkspace=(()=>{
   }
   function render(){
     window.SheetSyncUI?.visibility(page,kind);
-    const isReview=kind==="review",hasResult=!!activeTask||resultKind===kind,inputState=lookup.state(),blocked=inputState.blocked||!!lookupErrors.count();
+    const isReview=kind==="review",hasResult=!!activeTask||resultKind===kind,inputState=lookup.state(),errors=lookupErrors.count();
     $("#toolKind").value=kind;toolOptions();
     $("#toolReviewOptions").hidden=!!work?.eye_offline||!(isReview||kind==="surgery"&&soapSetup);$("#reviewOptions").hidden=$("#toolReviewOptions").hidden;
     $("#toolPage").firstElementChild.hidden=!!count(group);
     $("#toolSoapProgress").hidden=kind!=="surgery"||group?.id!==soapSetId;
-    $("#toolSelectedCount").textContent=(!setupOpen&&activeTask?count(activeTask)+" 位病人"+(isReview?" · "+(labels[activeTask.status]||activeTask.status):""):count(group)?count(group)+" 位病人":"尚未選擇病人")+(inputState.pendingCount?` · ${inputState.pendingCount} 筆${inputState.held?"待續查":"查核中"}`:"")+(lookupErrors.count()?` · ${lookupErrors.count()} 筆查核失敗`:"")+(inputState.draft.trim()?" · 輸入尚未查核":"");
-    const hint=inputState.held?"查核已暫停。確認院內連線及查詢限制後，可繼續尚未查核的號碼。":inputState.composing?"請完成文字輸入後再開始。":inputState.draft.trim()?"請按 Enter 或稍候完成查核後再開始。":inputState.pendingCount?`尚有 ${inputState.pendingCount} 筆查核中，完成後即可開始。`:lookupErrors.count()?"請重試或移除查核失敗的號碼後再開始。":"";
+    $("#toolSelectedCount").textContent=(!setupOpen&&activeTask?count(activeTask)+" 位病人"+(isReview?" · "+(labels[activeTask.status]||activeTask.status):""):count(group)?count(group)+" 位病人":"尚未選擇病人")+(inputState.pendingCount?` · ${inputState.pendingCount} 筆${inputState.held?"待續查":"查核中"}`:"")+(errors?` · ${errors} 筆查核失敗`:"")+(inputState.draft.trim()?" · 輸入尚未查核":"");
+    const hint=window.PatientTokens.lookupHint(inputState,errors,count(group));
     $("#toolLookupHint").hidden=!hint;if($("#toolLookupHint").textContent!==hint)$("#toolLookupHint").textContent=hint;
     if(setupOpen)$("#toolSelectionSummary").replaceChildren(...(group?.members||[]).map(patient=>patientChip(patient,()=>{lookup.forget(patient.mrn);return group.worklist_module?removeWorklist([patient.mrn]):editMembers(group.members.filter(member=>member.mrn!==patient.mrn));})));else $("#toolSelectionSummary").replaceChildren();
     $("#toolIdentifier").disabled=!!work?.eye_offline||starting||!!group&&!Array.isArray(group.members);
-    $("#toolClearPatients").disabled=starting||!count(group)&&!blocked||!!root.read_only&&!!group?.worklist_module;
+    $("#toolClearPatients").disabled=starting||!count(group)&&!inputState.blocked&&!errors||!!root.read_only&&!!group?.worklist_module;
     $("#toolSetupBody").hidden=!setupOpen;$("#toolSourcePanel").classList.toggle("setup-collapsed",!setupOpen);
     $("#toolEditSetup").hidden=!hasResult;setIcon($("#toolEditSetup"),"patients",setupOpen?"收起病人來源":"更換病人");$("#toolEditSetup").setAttribute("aria-expanded",String(setupOpen));
     $("#toolHeadingToggle").setAttribute("aria-expanded",String(setupOpen));$("#toolHeadingToggle").setAttribute("aria-label",names[kind]+"，"+(setupOpen?"收起":"展開")+"病人來源與設定");
@@ -157,10 +156,10 @@ window.ToolWorkspace=(()=>{
     $("#toolStart").textContent=isReview?(starting?"正在建立檢閱…":activeTask?"開始新檢閱":"開始檢閱"):
       archive?(canFetch?"開始批次抓取":"開啟本機資料"):"開啟"+names[kind];
     const savedTool=(kind==="glaucoma"||archive)&&group?.id||offlineCohort(kind);
-    $("#toolStart").disabled=starting||blocked||!count(group)||(root.read_only&&!savedTool)||(isReview&&!work?.online)||
+    $("#toolStart").disabled=starting||inputState.blocked||!count(group)||(root.read_only&&!savedTool)||(isReview&&!work?.online)||
       (archive&&canFetch&&!eyeScope?.valid());
     $("#toolFetchSoap").hidden=kind!=="surgery"||!!work?.eye_offline;$("#toolFetchSoap").textContent=soapSetup?"開始取得／更新 SOAP":"取得／更新此集合 SOAP";
-    $("#toolFetchSoap").disabled=starting||blocked||!count(group)||!work?.online||root.read_only;
+    $("#toolFetchSoap").disabled=starting||inputState.blocked||!count(group)||!work?.online||root.read_only;
     $("#toolRules").hidden=!(isReview||kind==="surgery"&&soapSetup);$("#toolRules").disabled=root.read_only;
     Choices.sync();
   }
@@ -302,7 +301,7 @@ window.ToolWorkspace=(()=>{
   }
   const lookup=window.PatientTokens.create({
     input:"toolIdentifier",kind:()=> "auto",request:api,batchTool:()=>kind==="eyeExport"?kind:"",
-    idleLookupMs:700,
+    clearButton:"toolClearPatients",
     canLookup:()=>!!account&&!!work?.online&&!root.read_only&&!starting&&(!group||Array.isArray(group.members)),status:"toolResolveResult",
     pendingContainer:"toolIdentifierPending",scope:()=>JSON.stringify([account,epoch,generation,kind]),onStateChange:()=>render(),
     onResolved:addResolved,

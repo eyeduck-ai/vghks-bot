@@ -123,8 +123,8 @@ py -3.11 -m venv .venv
 - 依[進階工具驗收表](ADVANCED_TOOLS.md#驗收)選測試，另見 [IVI 專項](RETINA_ANALYSIS.md#本機開發驗證)及[刀表契約](SHEET_SYNC.md#共用規格與驗收)。若本機有符合 `tests/fixtures/gas_contract.json` 的固定 GAS checkout，可為 `--checks-only` 或 `--build` 加上 `--gas-repo .build/gas-contract`。
 - `bot_retina_entry.py`、`bot_glaucoma_entry.py`、`bot_dialog_entry.py` 和兩支 `bot_eye_*` 案例需要 Edge 及 Python Playwright。可用 `--browser-python` 指向裝有 Playwright 的 Python，或用 `--preview-dir` 保存合成畫面。
 - `bot_dialog_entry.py` 在桌面滑鼠與窄版模擬觸控下開啟合成醫囑，檢查圓鈕旁的比較檔案數、一鍵開啟與返回焦點，以及進度浮窗、PDF、影像、清除確認與遮罩的操作順序。
-- `bot_sidebar_entry.py` 從病歷檢閱分三次轉送五位合成病人至白內障，驗證新開工具、留在原頁追加與重用原畫面時均能自動抓完，並核對優先顯示的病人。測試將病人間的等待時間設為零，實際間隔、排程和暫停另以 `test_cataract_queue.py` 驗證。
-- `bot_eye_export_entry.py` 以合成 SDK 驗收批次貼上、去重、前導零、群組全選與半選、醫囑表格的整列、整欄及單格勾選、7 個延伸項目另選、下載時縮小範圍、暫停與續跑、缺漏摘要、整批下載、爬蟲紀錄入口、窄畫面和唯讀重開。
+- `bot_sidebar_entry.py` 在窄畫面驗證關閉手動輸入視窗後可略過失敗項目並開始檢閱。另從病歷檢閱分三次轉送五位合成病人至白內障，驗證新開工具、留在原頁追加與重用原畫面時均能自動抓完，並核對優先顯示的病人。測試將病人間的等待時間設為零，實際間隔、排程和暫停另以 `test_cataract_queue.py` 驗證。
+- `bot_eye_export_entry.py` 以合成 SDK 驗收手打停頓後移焦查核、批次貼上、去重、前導零，以及保留失敗提示時仍只保存已核對的病人。另測群組全選與半選、醫囑表格的整列、整欄及單格勾選、7 個延伸項目另選、下載時縮小範圍、暫停與續跑、缺漏摘要、整批下載、爬蟲紀錄入口、窄畫面和唯讀重開。
 - `bot_eye_offline_entry.py` 從資料庫管理直接匯入合成 ZIP，在暫存資料庫驗收病歷檢閱的其他醫囑、跨科單次數值、住院就診及三類上傳 PDF，另查白內障掃描 PDF、IVI 事審與 OCT 影像、青光眼、刀表候選、轉送及唯讀重開。檢查全程未嘗試連線院內。
 - `bot_glaucoma_entry.py` 以合成 SDK 驗收自動排程、日期欄量測、視野單欄、雙檔比較、手動補登與刪除、自動擷取與逐頁核對、趨勢回看、窄畫面、跨工具返回和唯讀重開。`glaucoma_trend_ui.py` 直接用裝有 Playwright 的 Python 執行，離線驗證圖表互動、同日讀值去重及切換病人。
 - 修改共用配色時，使用 `bot_sidebar_entry.py` 檢查桌面、平板及手機的功能面板、作用中項目、收合與展開按鈕對比，以及檢閱與白內障的病人列。`bot_retina_entry.py` 檢查 IVI 畫面的目前病人、轉送勾選與主程式背景。兩者都可用 `--preview-dir` 儲存合成畫面。`bot_glaucoma_entry.py` 和 `retina_export_smoke.py` 核對離線研討報告與眼別標記。分別測兩種檢視一起輸出、只輸出時間軸、只輸出趨勢圖，檢查未選來源不帶入、RNFL 同頁配對與單眼隱藏差值、Fovea 特殊值、圖表回看多頁 PDF 和列印。使用裝有 Playwright 的 Python 執行 `tools/retina_dialog_smoke.py`、`tools/retina_trend_smoke.py` 和 `tools/retina_export_smoke.py`，確認九區眼別方向、核對標記、預設 CST 及離線分區切換。

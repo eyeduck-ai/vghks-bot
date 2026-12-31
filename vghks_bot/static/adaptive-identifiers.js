@@ -7,6 +7,15 @@ window.PatientTokens = (() => {
   const normalize = value => String(value || "").normalize("NFKC").trim();
   const tokenKey = (token, mode) => mode + ":" + normalize(token).toUpperCase();
 
+  function lookupHint(state, errors, selected) {
+    if (state.held) return "查核已暫停。確認院內連線及查詢限制後，可繼續尚未查核的號碼。";
+    if (state.composing) return "請完成文字輸入後再開始。";
+    if (state.draft.trim()) return "輸入完成後，按 Enter、空白鍵或離開輸入框即可查核。";
+    if (state.pendingCount) return `尚有 ${state.pendingCount} 筆查核中，請等候查核完成。`;
+    if (!errors) return "";
+    return selected ? "開始時會略過查核失敗的號碼。" : "尚未選擇病人，請重試或加入其他病人。";
+  }
+
   function createErrors({container, onOpen, onRetry, onChange}) {
     const host = document.getElementById(container), errors = new Map();
     function render() {
@@ -54,10 +63,10 @@ window.PatientTokens = (() => {
   }
 
   function create({input, kind, request, canLookup, status, onResolved, onFailed, onStateChange,
-                   pendingContainer, scope, idleLookupMs = 0, batchTool}) {
+                   pendingContainer, scope, clearButton, batchTool}) {
     const field = document.getElementById(input);
     const progress = document.getElementById(status);
-    let queue = [], busy = false, held = false, generation = 0, idleTimer = 0, composing = false;
+    let queue = [], busy = false, held = false, generation = 0, composing = false;
     const pending = new Map(), resolved = new Map();
     const pendingId = pendingContainer || field.dataset?.pendingContainer;
     const pendingHost = pendingId ? document.getElementById(pendingId) : null;
@@ -92,6 +101,11 @@ window.PatientTokens = (() => {
         const token = normalize(raw);
         if (!token) continue;
         if (token.length > 32) {onFailed(token, "識別號碼最多 32 字。", mode); continue;}
+        // Match settings.parse_mrns per token so one malformed entry cannot reject the entire batch.
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(token)) {
+          onFailed(token, "號碼格式不符，請只輸入病歷號或身分證號。", mode);
+          continue;
+        }
         const key = tokenKey(token, mode);
         if (pending.has(key) || resolved.has(key)) continue;
         const row = {token, mode, key, tool};
@@ -109,12 +123,6 @@ window.PatientTokens = (() => {
       const remainder = complete ? "" : parts.pop() || "";
       field.value = remainder;
       enqueue(parts.filter(Boolean));
-    }
-
-    function scheduleIdle() {
-      clearTimeout(idleTimer);
-      if (!idleLookupMs || !field.value.trim() || composing) return;
-      idleTimer = setTimeout(() => {idleTimer = 0; if (!composing) consume(true);}, idleLookupMs);
     }
 
     async function pump() {
@@ -199,21 +207,26 @@ window.PatientTokens = (() => {
       }
     }
 
-    field.addEventListener("compositionstart", () => {composing = true; clearTimeout(idleTimer);notify();});
-    field.addEventListener("input", event => {if (!event.isComposing && !composing) {consume(); scheduleIdle();}notify();});
-    field.addEventListener("compositionend", () => {composing = false; consume(); scheduleIdle();notify();});
+    field.addEventListener("compositionstart", () => {composing = true; notify();});
+    field.addEventListener("input", event => {if (!event.isComposing && !composing) consume(); notify();});
+    field.addEventListener("compositionend", () => {composing = false; consume(); notify();});
+    field.addEventListener("blur", event => {
+      if (composing || field.disabled || document.hasFocus?.() === false) return;
+      if (clearButton && event.relatedTarget?.id === clearButton) return;
+      consume(true);
+    });
     field.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || composing) return;
       event.preventDefault();
-      clearTimeout(idleTimer);
       consume(true);
     });
     field.addEventListener("paste", event => {
       const pasted = event.clipboardData?.getData("text") || "";
-      if (!separator.test(pasted)) return;
-      event.preventDefault();
-      clearTimeout(idleTimer);
+      if (composing || !pasted) return;
       const start = field.selectionStart ?? field.value.length, end = field.selectionEnd ?? start;
+      // A single paste into part of a draft is still an edit.
+      if (!separator.test(pasted) && (start || end < field.value.length)) return;
+      event.preventDefault();
       consume(true, field.value.slice(0,start) + pasted + field.value.slice(end));
     });
 
@@ -230,7 +243,6 @@ window.PatientTokens = (() => {
       forget(mrn) {for (const [key, value] of resolved) if (value === mrn) resolved.delete(key);},
       reset() {
         generation++;
-        clearTimeout(idleTimer);
         composing = false;
         queue = [];
         held = false;
@@ -245,5 +257,5 @@ window.PatientTokens = (() => {
     };
   }
 
-  return {create, createErrors};
+  return {create, createErrors, lookupHint};
 })();

@@ -628,13 +628,24 @@ async function identifierTests(){
  errors.add("ａｂ１","合成錯誤","auto");errors.remove("auto:AB1");assert.equal(errors.count(),0,"error keys were not NFKC/case normalized");
  const before=starts.length;$("#lookupInput").value="DRAFT";await $("#lookupInput").emit("input");assert.equal(tokens.hasBlockers(),true);assert.equal(starts.length,before);
  await $("#lookupInput").emit("compositionstart");await $("#lookupInput").emit("keydown",{key:"Enter",keyCode:229,isComposing:true});assert.equal(starts.length,before);
- await $("#lookupInput").emit("compositionend");assert.equal(starts.length,before);tokens.reset();
- await $("#lookupInput").emit("paste",{clipboardData:{getData:()=>"P2\nP3"}});assert.equal(starts.at(-1).values.identifiers,"P2\nP3");assert.equal(tokens.state().pendingCount,2);tokens.reset();
+ await $("#lookupInput").emit("blur");assert.equal(starts.length,before,"blur submitted unfinished IME text");
+ await $("#lookupInput").emit("compositionend");assert.equal(starts.length,before);
+ c.document.hasFocus=()=>false;await $("#lookupInput").emit("blur");assert.equal(starts.length,before,"switching windows sent the draft");
+ c.document.hasFocus=()=>true;await $("#lookupInput").emit("blur");assert.equal(starts.at(-1).values.identifiers,"DRAFT");
+ assert.equal($("#lookupInput").value,"");assert.equal(tokens.state().pendingCount,1);tokens.reset();
+ await $("#lookupInput").emit("paste",{clipboardData:{getData:()=>"００１２３"}});
+ assert.equal(starts.at(-1).values.identifiers,"00123");tokens.reset();
+ $("#lookupInput").value="123";let intercepted=false;
+ await $("#lookupInput").emit("paste",{clipboardData:{getData:()=>"456"},preventDefault(){intercepted=true;}});
+ assert.equal(intercepted,false,"editing part of an identifier submitted it");tokens.reset();
+ await $("#lookupInput").emit("paste",{clipboardData:{getData:()=>"P2\n123?\nP3"}});
+ assert.equal(starts.at(-1).values.identifiers,"P2\nP3");assert.equal(tokens.state().pendingCount,2);
+ assert.equal(errors.count(),1);assert.match($("#lookupErrors").children[0].children[0].textContent,/123\?.*格式/);tokens.reset();
 }
 async function manualSelectionTests(){
  const s=surface(),c=s.context,$=s.$,source=fs.readFileSync("vghks_bot/static/bot.js","utf8"),calls=[];let saveGate;
  c.document.getElementById=id=>$("#"+id);c.document.createElement=tag=>s.node(tag);c.epoch=0;c.work={online:true};c.manualSave=null;
- c.selectedMRNs=()=>["P1"];c.allRows=()=>[];c.selected=new Set();c.manual=[{mrn:"P1"}];c.ranges=()=>[];
+ c.selectedMRNs=()=>c.manual.map(patient=>patient.mrn);c.allRows=()=>[];c.selected=new Set();c.manual=[{mrn:"P1"}];c.ranges=()=>[];
  c.api=async(path,values)=>{calls.push({path,values});return saveGate?saveGate.promise:{id:"SET"};};c.draftSave=()=>{};c.renderList=()=>{};c.addManualPatient=()=>{};
  c.JobProgress={pending(){},show(){},ready:async()=>{},wait:async()=>{}};
  s.run("vghks_bot/static/adaptive-identifiers.js");
@@ -643,8 +654,13 @@ async function manualSelectionTests(){
  c.updateCounts();assert.equal($("#useTools").disabled,false);
  $("#identifiers").value="P2";await $("#identifiers").emit("input");assert.equal($("#useTools").disabled,true);assert.match($("#manualLookupHint").textContent,/Enter/);
  await assert.rejects(c.saveCurrentSet(),/未完成查核/);assert.equal(calls.length,0,"draft identifier bypassed the manual start guard");
- $("#identifiers").value="";await $("#identifiers").emit("input");vm.runInContext('manualErrors.add("P2","合成失敗","mrn")',c);
- await assert.rejects(c.saveCurrentSet(),/失敗/);assert.equal(calls.length,0);vm.runInContext('manualErrors.clear()',c);
+ $("#identifiers").value="P2?";await $("#identifiers").emit("input");await $("#identifiers").emit("blur");
+ assert.equal($("#manualLookupErrors").children.length,1);assert.match($("#manualLookupHint").textContent,/略過/);
+ assert.equal($("#useTools").disabled,false);assert.equal($("#saveCollection").disabled,false);
+ await c.saveCurrentSet();assert.equal(calls.length,1);assert.equal(calls[0].path,"/sets/save");assert.equal(calls[0].values.mrns,"P1");
+ c.manual=[];c.updateCounts();assert.equal($("#useTools").disabled,true);assert.equal($("#saveCollection").disabled,true);
+ await assert.rejects(c.saveCurrentSet(),/請先選擇病人/);assert.equal(calls.length,1);
+ c.manual=[{mrn:"P1"}];vm.runInContext('manualErrors.clear()',c);
  saveGate=deferred();const saving=c.saveCurrentSet();assert.equal($("#identifiers").disabled,true);await assert.rejects(c.saveCurrentSet(),/正在保存/);
  // A scripted/queued input event must still be fenced even when the browser input is disabled.
  $("#identifiers").value="P3";await $("#identifiers").emit("input");saveGate.resolve({id:"SET"});await assert.rejects(saving,/未完成查核/);
@@ -695,9 +711,18 @@ async function toolSelectionTests(){
   await $("#toolIdentifierPending").children[0].children[2].emit("click");lookupGate.resolve({task_id:"REMOVED"});await tick();await tick();
   await $("#toolHeadingToggle").emit("click");assert.equal(c.selectedSet.members.length,3,"removed pending result joined the source");
   c.work.online=false;$("#toolIdentifier").value="00000998 ";await $("#toolIdentifier").emit("input");await tick();
-  assert.equal($("#toolLookupErrors").children.length,1);assert.equal($("#toolStart").disabled,true);assert.match($("#toolLookupHint").textContent,/重試或移除/);
-  const beforeError=requests.length;await $("#toolStartForm").emit("submit");await actions.at(-1);assert.equal(requests.length,beforeError,"failed identifier was silently dropped from a start");
-  await $("#toolLookupErrors").children[0].children[3].emit("click");c.work.online=true;ui.refreshSettings();
+  assert.equal($("#toolLookupErrors").children.length,1);assert.match($("#toolLookupHint").textContent,/略過/);
+  if(kind==="review")assert.equal($("#toolStart").disabled,true,"offline review was enabled");
+  c.work.online=true;ui.refreshSettings();assert.equal($("#toolStart").disabled,false);
+  assert.match($("#toolSelectedCount").textContent,/3 位病人.*1 筆查核失敗/);
+  if(kind==="surgery")assert.equal($("#toolFetchSoap").disabled,false);
+  if(kind==="review"){
+   startGate=deferred();startGate.resolve({task_id:"SKIP-FAILED"});
+   await $("#toolStartForm").emit("submit");await actions.at(-1);
+   const started=requests.filter(request=>request.path==="/tasks/start").at(-1).values;
+   assert.equal(started.kind,"review");assert.equal(started.set_id,groups[index].id);
+  }
+  await $("#toolLookupErrors").children[0].children[3].emit("click");
   const chip=$("#toolSelectionSummary").children[0];assert.equal(chip.querySelector(".patient-chip-name").textContent,"合成病人1");
   assert.equal(chip.querySelector(".patient-chip-mrn").textContent,"00000001");assert.match(chip["aria-label"],/移除病人.*00000001/);
   await chip.run();assert.equal(c.selectedSet.members.length,2,"individual badge removal lost behavior");
@@ -705,6 +730,15 @@ async function toolSelectionTests(){
   assert.equal($("#toolStart").disabled,true);assert.equal($("#toolClearPatients").disabled,true);assert.equal(modules[kind].set_id,"");
   assert.equal(JSON.stringify(groups),original,"clearing deleted saved group members");
  }
+ $("#toolIdentifier").value="123";await $("#toolIdentifier").emit("input");
+ const beforeClear=requests.length;await $("#toolIdentifier").emit("blur",{relatedTarget:{id:"toolClearPatients"}});
+ assert.equal(requests.length,beforeClear,"clearing the list sent a draft for lookup");
+ await $("#toolClearPatients").emit("click");
+ await $("#toolIdentifier").emit("paste",{clipboardData:{getData:()=>"123?"}});
+ assert.equal($("#toolStart").disabled,true);assert.equal($("#toolClearPatients").disabled,false);
+ const beforeEmpty=requests.length;await $("#toolStartForm").emit("submit");await actions.at(-1);
+ assert.equal(requests.length,beforeEmpty,"started with only failed identifiers");
+ await $("#toolClearPatients").emit("click");assert.equal($("#toolLookupErrors").children.length,0);
  await ui.open("review",groups[0]);const task={id:"R1",set_id:groups[0].id,members:groups[0].members,status:"running",mode:"latest",cutoff:"2026-10-06"};
  ui.adoptReview(task);await $("#toolEditSetup").emit("click");
  lookupGate=deferred();$("#toolIdentifier").value="00000999 ";await $("#toolIdentifier").emit("input");await tick();

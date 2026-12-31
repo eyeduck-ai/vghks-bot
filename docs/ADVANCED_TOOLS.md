@@ -77,6 +77,8 @@ def read_measurement(workspace, cohort_id, mrn, case, readiness):
 
 ## 介面與轉送
 
+門診「手動加入病人」和進階工具「病人來源」共用 `adaptive-identifiers.js` 的 `PatientTokens`。手動輸入時，按 Enter、輸入分隔符號或將焦點移到頁內其他位置才查核。貼上完整號碼可直接查核。草稿、輸入法組字和待查核項目（含暫停待續）會阻擋開始。只有 `resolved` 的新病人會加入清單，失敗項目保留提示、重試和移除操作。保存或開始時仍須有病人，後端照常重驗成員。
+
 | 操作 | 沿用方式 |
 | --- | --- |
 | 主畫面 | 使用 `workspace-shell.css`、`workspace-content.css`、`workspace-sidebar.js` 和 `clinical-ui.css`。保留標題、病人數與修改清單入口。 |

@@ -213,6 +213,13 @@ def browser_test(preview):
                 if width == 1440:
                     check_scrolled(page, page.locator("#patientsPage"), page.locator("#sidebarCollapse"),
                                    page.locator("#sidebarExpand"))
+                if width == 390:
+                    page.locator("#manualOpen").click()
+                    page.locator("#identifiers").fill("123?")
+                    page.locator('[data-close="manualDialog"]').click()
+                    expect(page.locator("#manualDialog")).to_be_hidden()
+                    expect(page.locator("#manualLookupHint")).to_contain_text("略過")
+                    expect(page.locator("#useTools")).to_be_enabled()
                 page.locator("#useTools").click()
                 page.locator("#toolStart").click()
                 expect(page.locator(".review-handoff-check").first).to_be_visible()

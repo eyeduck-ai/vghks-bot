@@ -133,6 +133,20 @@ def browser_test(preview):
             page.locator("#eyeResumeLookup").click()
             expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
             expect(page.locator("#toolStart")).to_be_enabled()
+            field = page.locator("#toolIdentifier")
+            field.press_sequentially("123")
+            page.wait_for_timeout(900)  # Pause beyond the former 700 ms automatic lookup.
+            expect(field).to_have_value("123")
+            expect(page.locator("#toolStart")).to_be_disabled()
+            assert len([v for v in calls if v.get("kind") == "resolve"]) == 2
+            field.press_sequentially("456")
+            expect(field).to_have_value("123456")
+            with page.expect_request("**/tasks/start") as lookup:
+                field.press("Tab")
+            assert lookup.value.post_data_json["identifiers"] == "123456"
+            expect(field).to_have_value("")
+            expect(page.locator("#toolLookupErrors")).to_contain_text("123456")
+            expect(page.locator("#toolStart")).to_be_enabled()
             expect(page.locator("#eyeSelectAll")).to_be_checked()
             expect(page.locator("#eyeFileOptions [data-option]")).to_have_count(28)
             expect(page.locator("#eyeFileOptions [data-option]:checked")).to_have_count(20)
@@ -202,7 +216,9 @@ def browser_test(preview):
             expect(page.locator("#eyeSelectExtended")).to_have_js_property("indeterminate", True)
             screenshot("source")
             page.locator("#eyeAllSurgeries").check()
-            page.locator("#toolStart").click()
+            with page.expect_request("**/sets/save") as saving:
+                page.locator("#toolStart").click()
+            assert saving.value.post_data_json["mrns"].splitlines() == [FIRST, SECOND]
             expect(find("#batch-action")).to_have_text("暫停")
             expect(find("#download")).to_be_disabled()
             launcher = page.locator("#utilityButton")
@@ -243,7 +259,8 @@ def browser_test(preview):
                 expect(find(f'#breakdown dt:has-text("{title}") + dd')).to_contain_text("1 份")
             expect(find("#breakdown")).not_to_contain_text("出院病歷")
             find("#coverage summary").click()
-            assert [v.get("batch_tool") for v in calls if v.get("kind") == "resolve"] == ["eyeExport"] * 2
+            lookups = [v.get("batch_tool") for v in calls if v.get("kind") == "resolve"]
+            assert lookups == ["eyeExport", "eyeExport", None]
             assert [v["order_fundus_files"] for v in calls if v.get("kind") == "eye_export"] == [False]
             check_extended(next(v for v in calls if v.get("kind") == "eye_export"))
             find("#download").click()
@@ -417,6 +434,8 @@ def main():
                 def lookup(mrn, **options):
                     if mrn == "000099":
                         raise RequestError("synthetic throttle", status_code=429, category="HTTP", retry_safe=True)
+                    if mrn == "123456":
+                        raise ValueError("查無此合成病人。")
                     return profile(mrn, **options)
 
                 def pause(task_id):

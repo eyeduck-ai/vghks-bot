@@ -398,9 +398,9 @@ function renderList(){
  updateCounts();
 }
 function updateCounts(){
- const n=selectedMRNs().length,state=manualLookup.state(),errors=manualErrors.count(),saving=manualSave?.account===account&&manualSave?.epoch===epoch,blocked=state.blocked||!!errors||saving;
+ const n=selectedMRNs().length,state=manualLookup.state(),errors=manualErrors.count(),saving=manualSave?.account===account&&manualSave?.epoch===epoch,blocked=state.blocked||saving;
  $("#selectionCount").textContent=`已選 ${n} 位病人`+(state.pendingCount?` · ${state.pendingCount} 筆查核中`:"")+(errors?` · ${errors} 筆查核失敗`:"")+(state.draft.trim()?" · 輸入尚未查核":"");
- const hint=state.composing?"請完成文字輸入後再開始。":state.draft.trim()?"請按 Enter 完成查核後再開始。":state.pendingCount?`尚有 ${state.pendingCount} 筆查核中，完成後即可開始。`:errors?"請重試或移除查核失敗的號碼後再開始。":"";
+ const hint=window.PatientTokens.lookupHint(state,errors,n);
  $("#manualLookupHint").hidden=!hint;if($("#manualLookupHint").textContent!==hint)$("#manualLookupHint").textContent=hint;
  for(const id of ["saveCollection","useTools"])$("#"+id).disabled=!n||blocked;
  for(const button of $$("[data-use-tool]"))button.disabled=!n||blocked;
@@ -408,7 +408,7 @@ function updateCounts(){
 }
 function requireManualChecked(){
  if(manualLookup.hasBlockers())throw new Error("尚有識別號碼未完成查核，請先完成輸入並等候查核結果。");
- if(manualErrors.count())throw new Error("有查核失敗的識別號碼，請重試或明確移除後再開始。");
+ if(!selectedMRNs().length)throw new Error("請先選擇病人。");
 }
 async function saveCurrentSet(){
  requireManualChecked();
@@ -1136,6 +1136,10 @@ const manualLookup=window.PatientTokens.create({
  onFailed:(token,message,mode,taskId)=>manualErrors.add(token,message,mode,taskId),
 });
 $("#manualOpen").addEventListener("click",()=>{dialog("manualDialog");manualLookup.focus();});
+// Let closing the dialog blur the field. Showing lookup rows on mouse-down moves the close button before the click.
+$('#manualDialog [data-close]').addEventListener("mousedown",event=>{
+ if(event.button===0&&document.activeElement===$("#identifiers"))event.preventDefault();
+});
 $("#saveCollection").addEventListener("click",()=>act(async()=>{await saveCurrentSet();await refresh();say("病人集合已保存。");}));
 $("#useTools").addEventListener("click",()=>act(async()=>{const selectedAccount=account,revision=epoch,group=await saveCurrentSet();await refresh();if(selectedAccount!==account||revision!==epoch)return;requireManualChecked();openTools(group);}));
 $("#selectedTags").addEventListener("click",()=>openPatientTags(selectedMRNs()));
