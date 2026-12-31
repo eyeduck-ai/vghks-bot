@@ -129,7 +129,12 @@ def browser_test(preview):
             expect(page.locator("#toolIdentifierPending .patient-lookup-state")).to_have_text(["待續查", "待續查"])
             expect(page.locator("#toolStart")).to_be_disabled()
             assert len([v for v in calls if v.get("kind") == "resolve"]) == 1
-            page.locator('#toolLookupErrors [aria-label="移除失敗紀錄 000099"]').click()
+            dismiss = page.locator('#toolLookupErrors [aria-label="移除失敗紀錄 000099"]')
+            expect(dismiss.locator('svg.icon[aria-hidden="true"]')).to_be_visible()
+            expect(dismiss).to_have_attribute("title", "移除此則警告")
+            dismiss.click()
+            expect(page.locator("#toolLookupErrors")).not_to_contain_text("000099")
+            expect(page.locator("#toolIdentifierPending .patient-lookup-token")).to_have_text([FIRST, SECOND])
             page.locator("#eyeResumeLookup").click()
             expect(page.locator("#toolSelectedCount")).to_have_text("2 位病人")
             expect(page.locator("#toolStart")).to_be_enabled()

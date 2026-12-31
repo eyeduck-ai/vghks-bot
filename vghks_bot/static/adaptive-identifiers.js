@@ -36,7 +36,8 @@ window.PatientTokens = (() => {
           row.append(retry);
         }
         const dismiss = document.createElement("button");
-        dismiss.type = "button"; dismiss.className = "quiet"; dismiss.textContent = "移除";
+        dismiss.type = "button"; dismiss.className = "quiet";
+        setIcon(dismiss, "close", "移除此則警告");
         dismiss.setAttribute("aria-label", "移除失敗紀錄 " + error.token);
         dismiss.addEventListener("click", () => remove(key)); row.append(dismiss);
         return row;

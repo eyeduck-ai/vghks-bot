@@ -249,6 +249,14 @@ def browser_test(preview):
                 if width == 1440:
                     check_cataract_handoff(page)
                 page.locator('[data-page="patients"]').click()
+                if width == 390:
+                    page.locator("#manualOpen").click()
+                    dismiss = page.get_by_role("button", name="移除失敗紀錄 123?", exact=True)
+                    expect(dismiss.locator("svg.icon")).to_be_visible()
+                    dismiss.press("Enter")
+                    expect(page.locator("#manualLookupErrors")).to_be_empty()
+                    expect(page.locator("#manualMembers input:checked")).to_have_count(24)
+                    page.locator('[data-close="manualDialog"]').click()
                 page.locator('[data-use-tool="cataract"]').click()
                 page.locator("#toolStart").click()
                 pane = page.frame_locator("#cataractFrame")
